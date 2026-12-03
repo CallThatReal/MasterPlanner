@@ -6,7 +6,7 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-V0.4 supports 1,512 of the game's 3,253 assigned mastery objectives.
+MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1.
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives.
@@ -38,7 +38,7 @@ Combat acquisition, fixed upgrade transactions, shop purchases and passive Farmi
 
 Food consumption, survival and AFK safety are not estimated. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
 
-Unsupported mastery objectives do not receive Plan buttons. Detailed calculation assumptions and skill-specific limitations are documented in `docs/`.
+Unsupported mastery objectives do not receive Plan buttons. See [Estimation](docs/ESTIMATION.md) for calculation methods and skill-specific limitations.
 
 ## Gameplay Integrity
 
@@ -75,11 +75,11 @@ Run these commands from the repository root in PowerShell:
 
 | Command | Description |
 |---|---|
-| `.\build.cmd` | Build the solution in Release configuration. |
-| `.\test.cmd` | Run automated tests; supports focused filters. |
-| `.\package.cmd` | Create and verify the addon ZIP. |
+| `.\scripts\build.cmd` | Build the solution in Release configuration. |
+| `.\scripts\test.cmd` | Run automated tests; supports focused filters. |
+| `.\scripts\package.cmd` | Create and verify the addon ZIP. |
 
-The V0.4 standalone migration passed all 225 automated tests. Release builds and representative in-game checks passed with the public loader, within the documented estimate limitations.
+See [Development](docs/DEVELOPMENT.md) for dependency paths and versioned builds.
 
 ## Acknowledgements
 
@@ -94,3 +94,7 @@ MasterPlanner is developed openly for the benefit of the Melvor Idle 2 community
 MasterPlanner is an unofficial project and is not affiliated with the developers of Melvor Idle 2. Proprietary game assemblies and third-party loader binaries are not distributed with the addon.
 
 Developed with AI-assisted implementation, human-directed requirements and architecture, and human acceptance testing. MasterPlanner is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later). The game-facing addon includes a narrow linking exception for independently obtained Melvor Idle 2 and Melvor Mod Loader. MasterPlanner.Core remains under GPL-3.0-or-later without that exception. See [LICENSE](LICENSE) and [LICENSE-EXCEPTION](LICENSE-EXCEPTION) for the full licensing terms.
+
+Copyright (C) 2026 MasterPlanner contributors.
+
+Public binary releases will provide access to their exact Corresponding Source, including the covered source code, required build and installation files, and applicable license notices, at no additional charge. Source access instructions will accompany each download. The game and loader must be obtained separately under their own terms.

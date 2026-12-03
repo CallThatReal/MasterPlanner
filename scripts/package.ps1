@@ -22,7 +22,7 @@ $fileNames = @('MasterPlanner.dll', 'MasterPlanner.Core.dll')
 $files = foreach ($name in $fileNames) {
     $path = Join-Path $build $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "Missing Release output $name. Run build.cmd first."
+        throw "Missing Release output $name. Run .\scripts\build.cmd first."
     }
     Get-Item -LiteralPath $path
 }

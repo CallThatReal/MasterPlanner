@@ -1,0 +1,232 @@
+# Estimation
+
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. These are expected values; actual results vary with random outcomes, progression and changing bonuses.
+
+## Contents
+
+- [General assumptions](#general-assumptions)
+- [Woodcutting](#woodcutting)
+- [Mining](#mining)
+- [Fishing](#fishing)
+- [Hunting](#hunting)
+- [Thieving](#thieving)
+- [Agility](#agility)
+
+## General assumptions
+
+Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. No Preservation assumes zero preservation throughout applicable dependencies while retaining other modifiers; it does not guarantee sufficient materials against every random outcome.
+
+Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
+
+The mechanical references from [MI2 Calculator](https://mi2.ziboune.com/#home) inform parts of the model. Estimates use native effective statistics where available and retain assumptions where interactions cannot be verified.
+
+
+## Woodcutting
+
+Woodcutting estimates use the live wrapper's effective maximum tree health, hit interval, primary log yield and modifier chances. The model starts each tree at full health and credits one primary reward per completed cut. Primary log acquisition excludes incidental rewards and starts from full tree health. Gold-value objectives include applicable incidental rewards as described below.
+
+### Hits per tree
+
+The model treats an ordinary hit as one damage. For a standalone Double Damage or Weak Spot roll with chance `p` and total damage `d`, expected hits at remaining health `h` follow `E(h) = 1 + (1 − p) × E(h − 1) + p × E(max(0, h − d))`, with `E(0) = 0`.
+
+- Double Damage uses `d = 2`.
+- Weak Spot uses `d = floor(3 + 0.1 × effective max HP)`. The tooltip establishes the damage formula. Rounding down and treating it as total hit damage are modeling assumptions.
+- Instant Cut uses `[1 − (1 − p)^H] / p` expected hits for a tree with `H` HP. At confirmed zero chance, it takes `H` hits.
+
+When multiple hit modifiers are active, the expected scenario uses the lowest of their standalone hit estimates. This credits one speedup without assuming joint rolls or stacked damage. The conservative scenario uses one hit per HP. Missing hit modifier values leave expected timing unavailable when they could affect the result.
+
+### Logs and duration
+
+Let `Q` be the effective primary quantity including the flat extra quantity `F`, and `p` the output doubling chance. Expected yield per tree is `Q + (Q − F) × p`. Flat extras are granted after output doubling. Confirmed zero doubling requires only `Q`; missing doubling leaves expected yield unavailable. The conservative scenario uses `Q` and excludes random doubling.
+
+The planner rounds the shortage divided by yield up to whole trees, then multiplies by the hits estimate and effective hit interval. The output estimate assumes the same primary reward rules regardless of how the tree reaches zero HP.
+
+### Damage and gold-value objectives
+
+Damage objectives credit applied damage up to remaining tree HP and stop at the target, including a partial final tree. Instant Cut is assumed to credit remaining HP. Forecasts start from a fresh tree and use the strongest standalone speedup.
+
+Gold-value objectives include primary products, sticks, nests and seeds at native base sell values. Effective per-hit and per-cut reward chances and eligible doubling are applied once, including rewards on finishing hits and Instant Cut. Finite Overgrowth stacks are tracked independently per bush; the final stack boosts both finishing-hit and cut rewards. Replenishment is not forecast. Whole-cut timing is approximate because the objective can finish mid-cut and rare rewards can cause substantial variance.
+
+## Mining
+
+The planner uses effective Mining stats from the live activity wrapper. The same break model drives rock-break mastery, primary product acquisition and GP-value mastery.
+
+### Time per break
+
+For each fresh rock, the model starts the break bar at effective minimum prospecting `s`. Each hit has an early break chance `p`. A failed roll advances the bar by `p`. The forced-break threshold is 0.9999.
+
+For `p > 0`, the hit cap is `N = max(1, ceil((0.9999 − s) / p))`. Expected hits are `[1 − (1 − p)^N] / p`. Starting at or above the threshold, or having a guaranteed early break, takes one hit. Zero break chance below the threshold leaves the duration unavailable. Estimates start from a fresh rock and use the effective interval.
+
+### Product per break
+
+Let `Q` be the effective on-break quantity, `B` its base portion before flat bonuses, and `d`, `h` and `e` the effective doubling, Shatter and extra-product chances. The expected yield is `(Q − B) + (B + e) × (1 + d) × (1 + 2h)`. The model treats the rolls as independent. The model adds the +1 before doubling and Shatter. Flat bonuses stay outside both multipliers pending verification. The primary reward is awarded once per break.
+
+### GP objectives and sightings logs
+
+GP estimates apply native base sell prices to primary yield, effective hit rewards on every hit including the breaking hit, and one bonus bar per successful bar roll. Bonus bar mastery credit is assumed. Bonus Stone awards one item and can double. Ordinary Geode doubling is included. Scorched Geodes and other incidental rewards use undoubled values pending verification. Incidental rewards receive no assumed Shatter benefit. An active bonus Essence chance makes the GP estimate unavailable until the item selection and quantity are verified. Dedicated incidental-reward objectives remain deferred.
+
+The planner rounds to whole breaks. A hit reward can finish a GP objective earlier. The conservative scenario excludes beneficial random output rolls and uses the guaranteed hit cap. A missing or invalid chance leaves the expected yield unavailable, while a confirmed zero contributes zero.
+
+Sightings routes budget one log per hit, successful or otherwise. The last equipped log still grants the full hit rewards. Estimates use equipped logs first, then separately reserve bank stock across dependencies. Mining stops when equipped logs run out. The forecast assumes the player manually equips more and resumes with the same prospecting progress. If stock is short, the time is conditional on supplying the missing logs and excludes obtaining or equipping them. The expected log requirement rounds up expected hits. Actual use varies with break rolls. General temporary modifier depletion and game tick quantization are outside this model.
+
+## Fishing
+
+Catch counts, item yields and GP mastery use the same final catch distribution. An ordinary draw uses the effective fish chance multiplied by each fish's share of positive catch weights. Item and GP forecasts use the midpoint of each applicable quantity range and apply ordinary doubling once. An expected cast uses the midpoint of the effective interval range. The conservative estimate uses the maximum interval and guaranteed rewards. It gives no credit for beneficial redraws, doubling or special duplication.
+
+### Priority and junk
+
+- The native Priority Fishing help says to keep the first draw if it matches the priority fish. Every other result gets one ordinary redraw, which replaces the first result. If the priority fish has ordinary probability `p`, multiply the ordinary expected target yield by `2 − p` for the priority fish or `1 − p` for another fish. This also applies to a single-species spot when the first draw can yield junk.
+- With no priority fish, the model treats a successful junk reroll as one ordinary redraw with no further retries. Multiply ordinary expected target yield by `1 + effective junk chance × effective junk reroll chance`. Priority Fishing takes precedence, so the model credits no additional junk reroll when priority is active. Redraws use the same cast interval.
+- The calculator treats a missing chance as unavailable when it could affect the estimate. Confirmed zero junk chance or zero reroll chance eliminates the extra redraw. Only the final ordinary draw can award Junk.
+
+### GP mastery
+
+All six objectives use native base sell value for each awarded fish, Junk and special item. The model uses one Junk item before doubling. When Junk converts to GP, currency replaces the item and credits mastery without extra doubling. Fractional conversion payouts remain unavailable because rounding has not been verified.
+
+The special table runs once per completed cast, independently of the final fish or Junk outcome. Use effective quantities and chances, order by increasing effective chance, retain native row order for ties, and award the first success. Ameria Major 1 duplicates that award. The expected special value multiplies by both the ordinary doubling factor and the effective duplication factor. The combination and special order are modeling assumptions. Rare high-value items can make live completion times vary substantially. Quest-only spots are excluded and dedicated incidental-reward objectives remain deferred.
+
+### Finite bait
+
+The model budgets one bait per cast, including failed catches, with no extra cost for retries. The last bait applies to the full cast. After the guaranteed coverage runs out, forecasts continue using unbaited rates. Preservation can extend live coverage. It contributes no guaranteed casts to the model. Fishing branches share bait with other dependency inputs and release reservations when a route is rejected.
+
+Stocked-bait forecasts require reconciled effective baited and unbaited statistics. Selected bait with zero stock uses ordinary rates. The planner does not change the native selection.
+
+Fishing mastery plans default to the native bait choice. The planner selector offers None and the native compatible bait list, with current stock beside each bait. A planner choice persists across refreshes and compatible Fishing spots while the window stays open. Zero-stock choices forecast unbaited casts until stock becomes available. Selecting None removes the native bait contribution for the estimate.
+
+Alternative bait forecasts remove only attributable native modifiers and apply the planner bait's structured bonus against the same live totals. Chance changes must reconcile with the native fish, junk or special reward values. Ambiguous chance formulas or unsupported modifier definitions leave the affected forecast unavailable. The selector applies to catch-count and GP mastery. Fishing used in production dependencies continues to use native bait settings and existing shared stock reservations.
+
+## Hunting
+
+The planner starts a fresh hunt using current effective statistics. Each hunt has capped surveying, initial tracking and one or more trapping attempts. Tracking actions always succeed. A failed attempt retracks unless it triggers an immediate reattempt. A successful capture resets the consecutive-failure bonus.
+
+### Timing and rewards
+
+Expected timing uses midpoints for effective tracking and trapping intervals. Surveying uses the effective scalar interval and succeeds by the third attempt. Effective initial tracking steps are modeled as inclusive uniform once discovered. Undiscovered animals use four times the effective maximum, and retracking adds the effective minimum. Tracking step skipping affects the number of actions and each action awards journal XP once.
+
+With fresh trapping success chance `p` and a verified flat bonus `b` per consecutive failure, attempt `k + 1` succeeds with probability `min(1, p + k × b)`. Expected attempts sum the probabilities of reaching each attempt. With zero bonus the model reduces to `1 / p` attempts. The conservative path uses upper endpoints and requires guaranteed trapping. Progression starts from effective stats, then applies future journal bonuses to subsequent actions. Already rolled targets and intervals are retained.
+
+Item acquisition retains its existing effective primary quantity × reward chance and rounds up to whole captures. Ordinary capture objectives count one per success regardless of reward quantities or existing stock.
+
+### Failure-free mastery
+
+The exact-animal goals count only successful first trapping attempts. Finishing a hunt after a failed trap still uses time, traps and enabled bait, awards journal XP and can discover the animal. Clean Trapless captures qualify. The forecast treats survey misses as irrelevant to qualification and assumes an immediate reattempt after a failed trap remains ineligible. Both assumptions remain unverified.
+
+At a fixed level, expected time and attempts per credit equal the full hunt averages divided by first-attempt success chance. Finite bait coverage follows the attempt distribution through qualifying and nonqualifying hunts. If the exact forecast reaches its work limit, the marked approximation advances journal XP and expected credit in whole-hunt batches. Finite bait savings can be understated when coverage exceeds the work limit or the approximate batches leave fractional expected credit.
+
+### Bait-required mastery
+
+Only successful attempts using the animal's preferred bait earn credit. A successful attempt that spends the final bait qualifies. If the final bait is spent on a failed attempt, an ensuing unbaited capture earns no credit. The completion forecast assumes replenishment as needed and prices every attempt at its effective baited interval, including failures. The material estimate rounds up expected bait use without preservation credit. Eligible Trapless plans budget bait only. Physical trap requirements use effective trap preservation and the minimum starting supply. The estimate excludes obtaining additional supplies.
+
+The animal's designated trap family stays the same when switching between a compatible trap and Trapless. Family-scoped modifiers therefore stay in the effective totals used by bait and journal reconstruction. Item-scoped modifiers require separate attribution. A source tied to a different physical item blocks a substitution when its contribution cannot be reconciled.
+
+### GP mastery
+
+All six GP objectives use native base sell prices for every effective primary product and Survey Findings. At journal level `L`, the model uses the MI2 Calculator Mechanics Guide's two independent uniform size and weight rolls from `0.5 + L/100` to `1.3 + L/100`. Their mean is triangular. The forecast integrates the whole-number payout over that distribution, applying the minimum of one and flooring before multipliers.
+
+Ordinary doubling and rare capture doubling stack independently. The rare roll is made at entry to trapping and retained through retries. Species eligibility is resolved from native conditions. Quest animals and species are excluded. Ordinary locked animals remain selectable with their prerequisites. Species collectable value is omitted pending credit verification. Survey Findings can roll on each survey, including the final survey, until the first finding. The model checks rewards in native order, assumes one successful finding per hunt, and applies ordinary doubling. It values the awarded container at base sell price. Primary and survey credit use the level at the award event. A capture's XP applies to subsequent actions.
+
+The planner accumulates expected GP over whole hunts while forecasting time, trapping attempts, bait and future journal levels. Short forecasts can integrate reward changes within a hunt. Larger forecasts or requests exceeding the search budget average journal gains and batch hunts at each level. Plans can finish earlier in practice if a survey or rare payout reaches the goal before the forecast's final capture. Temporary modifiers such as tools, potions and Aurora stay fixed at snapshot values. Alternate trap doubling is reconciled against native modifier sources, including the Black Spirit Box's failure penalty. Unreconciled reward statistics leave the GP estimate unavailable.
+
+### Traps, bait and unavailable estimates
+
+Every trapping attempt can consume one trap, including failures. Expected trap stock is expected attempts multiplied by one minus effective trap preservation, rounded up. At least one trap is required to start. The planner reserves the rounded expected consumption across production branches. Guaranteed preservation still requires starting stock, which can be reused in a later branch. No Preservation and conservative calculations budget full trap consumption. Expected preservation is a planning estimate and stock can run out sooner. Mastery estimates can be conditional on obtaining missing traps and exclude acquisition time. Production dependencies stay untimed when trap stock is insufficient.
+
+The calculator models finite bait across trapping attempts when the effective baited and unbaited ranges can be reconciled. It budgets one bait per attempt, includes failures, and gives no preservation credit to bait. Exhaustion can occur before a retry. Enabled bait with zero stock uses the unbaited estimate.
+
+Animal choices follow the native Hunting configuration order. Trap choices come from the live compatible list, include zero-stock options, and default to the native choice when available or the first compatible choice with satisfied requirements. Supported animals also offer Trapless Hunting with any unmet native prerequisites shown. No trap selected is distinct from enabled Trapless Hunting. Planner choices never change the native trap or bait settings.
+
+The native wrapper supplies effective values for its current setup only. Alternative traps and Trapless Hunting are forecast when their effective stats can be reconciled. A live failure streak is normalized using attributable native bonuses. Unconditional flat failure bonuses are supported when no increased trapping chance changes their contribution. Dedicated rare-capture and incidental objectives remain outside this model.
+
+### Initial GP recommendation
+
+The initial recommendation compares eligible unlocked animals, compatible traps or Trapless setups, and compatible bait choices using expected remaining completion time. Physical traps must be stocked or obtainable through currently accessible acquisition routes. Obtainable shortages do not add acquisition time to the estimate. Manual choices take precedence and persist during the session. Unreconciled configurations are excluded from ranking.
+
+## Thieving
+
+The planner covers 58 ordinary target-type objectives, 16 heist-count objectives, six GP objectives with ordinary and heist routes, ordinary rare-item objectives and 20 heist completion-item objectives in v0.11.8. Target-type goals apply both native location and target-type filters. Item goals use the exact reward ID and native progress. Quest-only routes are excluded. Locked routes retain native recipe, location and access requirements, including the lockpick-or-key alternatives.
+
+Timed plans use effective success chance and attempt interval from the live wrapper. Failed attempts add effective stun time weighted by failure chance and stun avoidance. Each ordinary primary success earns one target-count credit. The forecast uses current effective stats, including native distractions, and holds temporary modifiers fixed. It assumes uninterrupted play and does not forecast food, survival, recovery or death.
+
+### Rewards
+
+Currency, common loot and rare loot use independent gates. Each item table selects one weighted row. The model averages the inclusive quantity range after flooring each quantity with Fortune, then applies ordinary item doubling once. Currency uses its effective payout range and does not double. GP mastery credits awarded currency and the base sell value of awarded items.
+
+Ko Major 2 does not add target-count credit. All secondary loot counts for GP, and secondary-item credit is assumed. The available public data does not resolve whether the selected primary target can be rolled again or how secondary success checks work. GP estimates therefore include only the primary target's rewards when Ko may apply, with a visible exclusion. Rare-item odds likewise cover the selected target only.
+
+Rare-item plans show source, location, remaining progress, the chance on a successful pickpocket and the chance per attempt. They have no completion timer.
+
+### Lockpicks
+
+Lockpick routes budget one per attempt, including failures. Equipped stock is used first. Bank stock requires manual replenishment, and missing stock is shown separately. Timing is conditional on supplying the required lockpicks and excludes obtaining or equipping them. A matching equipped reusable key retains its native bonuses and avoids lockpick usage. Estimates do not equip keys or replenish lockpicks.
+
+### Heists
+
+One completed heist earns one count credit. Failures retain the current stage and stopping resets it. Only the matching active heist contributes partial progress, and only to the first completion. The forecast uses the native effective stage count and holds it fixed, including when a new reduction could unlock during the plan.
+
+A successful action advances one stage or two on a skip, capped at completion. Each success awards ordinary loot once, including the finishing action. Completion adds one weighted reward, assumed to follow ordinary Fortune flooring and item doubling. The estimate works out the expected successful actions needed to finish, divides by effective success chance, and adds expected failure stun time. The displayed attempt count rounds up. Duration uses the unrounded expectation.
+
+Heist GP forecasts include ordinary and completion rewards and round to the first whole completion whose accumulated expected value meets the target. Actual progress can reach the target mid-heist. Completion-item plans show the weighted chance per completed heist and have no completion timer.
+
+### Recursive item acquisition
+
+Ordinary and heist loot can supply production shortages as incidental sources. Each estimate uses the requested item's weighted quantity, the full table's weight and the effective reward gates. A heist with a completion contribution is budgeted in complete runs starting from stage zero. Stage loot alone can meet a target before completion. Random yields are expected values. For one missing item, the expected attempts are `1 / p`, where `p` is the probability of at least one qualifying item per attempt. Larger stacks and doubling do not shorten first-arrival time. Bulk requirements use expected yield. Conservative item estimates are unavailable.
+
+Recursive branches share equipped and bank Lockpick balances. Each route budgets one pick per expected attempt, rounded up, including failed attempts. Banked picks require manual replenishment and actual usage can exceed the estimate. The planner keeps native access alternatives, including equipped reusable keys. It excludes time spent obtaining or equipping additional picks and leaves missing picks as external supplies.
+
+Only excess of the requested item is credited for later branches. The planner does not plan acquiring Lockpicks as a route prerequisite, assembling or equipping keys, hypothetical equipment bonuses, projected byproduct reuse, new stage reductions or Ko secondary rewards. Standalone mastery item views still show odds without a timer.
+
+## Agility
+
+Master Planner supports the 24 v0.11.8 course-completion objectives for Arenas 1–4, Ashen Lands Trail, Dense Cave Trail and Torag Grounds Trail. The planner reads the exact course statistic and uses the native remaining completion count. It shows native unlock requirements, including map discoveries. Quest-only courses are excluded by structured requirements.
+
+### Timing
+
+Forecasts start at the first obstacle of a fresh course. The planner reads effective obstacle intervals, success, retry and skip chances from the live path. It holds current technique levels and other modifiers fixed. A failed obstacle restarts the course unless a retry keeps the same obstacle. On success a skip bypasses the next obstacle without spending its interval. A skip from the penultimate obstacle can finish the course. The solver accounts for repeat attempts and restarts without simulating gameplay.
+
+Arena estimates have not been verified through live Arena gameplay. Paths with constructed shortcuts or unavailable effective inputs have no time estimate. Damaging failures are flagged where readable. Food, survival, interruptions and existing partial runs are outside this model.
+
+### Entry costs
+
+The model assumes a fresh run or restart requires an entry and an obstacle retry does not. Preservation rolls once per entry and covers the whole cost. The planner rounds expected paid entries up to a whole entry before multiplying by the cost, with a minimum budget of one full entry even at 100% preservation. Duration still uses the unrounded expectation. Actual consumption can be higher.
+
+Entry rows show the nominal starting cost, current stock, and estimated requirements or shortages when available. Time spent obtaining entry supplies is excluded. The planner does not purchase tickets or model their acquisition.
+
+### Arena Reward Tokens
+
+Master Planner supports all five Arena Reward Token mastery objectives. The Arena selector uses native course definitions with a matching completion reward and retains locked Arenas with their prerequisites. Installed base token rewards for Arenas 1–4 are 22, 37, 108, and 206 per completion. The planner matches the effective completion row to the native token ID and uses its quantity. Missing or ambiguous effective rows remain untimed.
+
+The estimate assumes mastery credits actual awarded tokens, including doubled rewards. The effective quantity includes applicable quantity modifiers. The forecast applies the separate doubling chance once, then divides native remaining mastery progress by expected tokens per completion and rounds up to whole completions before forecasting time and tickets. Banked tokens do not count toward the objective. Arena reward estimates remain unverified in live gameplay. Technique levels, timed rewards, and shortcut construction remain outside scope.
+
+### Agility Marks
+
+Master Planner supports all six Agility Mark mastery objectives. Eligible paths have a native Mark obstacle-reward definition. The planner reads the matching effective path reward row and effective doubling and retention stats. Missing or ambiguous values leave the estimate unavailable. On opening, the selector prefers the shortest available forecast among unlocked paths. Manual choices survive refresh. Locked paths remain visible with their prerequisites.
+
+The forecast starts fresh, with no pending reward, and holds technique levels and modifiers fixed. A completion can place a reward on the next run. Placement is assumed uniform across the ordered path obstacles. Passing or skipping the assigned obstacle collects it, including on runs that fail later. An earlier failure loses the reward even when the obstacle is retried, unless Ko retention applies. A retained reward stays on its assigned obstacle across retries and restarts.
+
+The estimate uses each placement's probability of collection before the next completion. It counts the initial run needed to seed a reward and stops at the final collection. Prefer native placement-specific quantities. If the native obstacle row is absent or repeats the path quantity, use the attributable Jumping bonus when Jumping level meets or exceeds effective obstacle difficulty, regardless of the obstacle's technique. Account for contributions already represented in the path row. Apply the flat bonus before the percentage quantity modifier and rounding, with doubling applied once after collection. If the modifier calculation cannot be reconciled with the effective path row, the estimate is unavailable.
+
+The forecast rounds up the number of collections using the expected quantity weighted by placement and collection chance. It does not model the full distribution of mixed quantities and doubled awards. Entry supply budgeting follows the shared course model. Banked Marks do not reduce the objective.
+
+### Technique progression
+
+A selected-path forecast tracks technique progression. It reads overall Agility XP and all five technique XP tracks, including current XP, native thresholds, and caps. It uses the path's effective overall award and its native technique award map. Whole completions advance all unlocked tracks together. A level or unlock crossed by a completion affects subsequent runs. A track stops receiving projected XP once capped. Any overshoot on the crossing completion is retained in the snapshot.
+
+The forecast evaluates the selected course's structured requirements and display conditions. It projects typed Agility and individual technique level gates and carries other conditions forward at their current truth values, including external prerequisites and OR alternatives. It does not simulate finding maps, paying entry costs, building shortcuts, spending supplies, or unlocking equipment. Paths with paid entry or built shortcuts are outside this selected-path technique model.
+
+The reader subtracts only attributable, currently applied technique bonuses from the raw retry, skip, interval, and trap success inputs. The engine then applies qualifying bonuses once per obstacle, using effective difficulty and the projected technique levels. It reconstructs non-trap success using the MI2 Calculator Mechanics Guide's technique formula and compares all reconstructed values with native current obstacle values before forecasting. It models percentage interval changes from the base duration and clamps projected chance totals to their supported ranges. Unreconciled or unreadable data leaves a path unavailable. Equipment and unrelated modifiers remain fixed. Jumping's Mark quantity bonus is outside technique timing.
+
+Exact threshold transitions and modifier attribution during gameplay remain incompletely verified.
+
+#### Adaptive course selection
+
+Recommended routes also forecast sequences of courses. It reevaluates eligible, reconciled paths after each whole-course batch reaches an XP threshold. Course awards credit overall and secondary XP simultaneously. Typed level gates can open a technique or path, and the search can take an overall-XP bridge before productive training. External unmet conditions remain in force. The model accepts explicit level-gated cap increases and can bridge to those gates. The installed definitions and public APIs expose current and defined technique caps, but no verified overall-Agility-to-cap rule. Native snapshots therefore retain current caps.
+
+A bounded search compares alternative course sequences and retains a completed route when available. It may discard a faster alternative, so recommendations are not guaranteed globally optimal.
+
+The planner uses this search for Recommended Route on the 25 individual technique objectives. The planner shows the first suggested course and path. A manually chosen path uses a selected-path forecast. Refresh reads the character's current progress and preserves that selection. The five combined technique objectives are excluded.
+
+#### Overall Agility and Arena tickets
+
+Overall Agility objectives may include Arenas when the player enables them. Recommended and manual routes estimate completion time independently of current ticket stock. Recommended Route compares free and paid courses by completion time. A route may continue using Arenas past the current bank balance.
+
+The shared entry model includes restart charges and effective preservation. Expected paid entries round up per batch. The displayed stock comparison uses the total expected consumption and reserves full nominal entry stock at the start of each batch. At 100% preservation an entry still requires starting stock, even though its estimated consumption is zero. Actual consumption can vary. Completion time excludes obtaining additional tickets. Future ticket purchases and Night Sprint rewards do not contribute to stock. The success filter applies to free and paid paths, and paid routes with unreconciled stats or unknown preservation are unavailable.
