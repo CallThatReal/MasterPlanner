@@ -1,0 +1,27 @@
+# Copyright (C) 2026 MasterPlanner contributors.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Core CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Core and tests
+        run: dotnet build tests/MasterPlanner.Core.Tests/MasterPlanner.Core.Tests.csproj --configuration Release
+      - name: Run permanent tests
+        run: dotnet run --project tests/MasterPlanner.Core.Tests/MasterPlanner.Core.Tests.csproj --configuration Release --no-build

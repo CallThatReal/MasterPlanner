@@ -1,0 +1,5 @@
+# MasterPlanner Linking Exception
+
+Under Section 7 of GPLv3, permission is granted to link and distribute the MasterPlanner addon with independently obtained Melvor Idle 2 and Melvor Mod Loader libraries, without requiring those libraries to be licensed under the GPL.
+
+MasterPlanner's own code remains subject to GPL-3.0-or-later. This exception does not grant redistribution rights for either external dependency and does not apply to MasterPlanner.Core.

@@ -1,0 +1,32 @@
+// Copyright (C) 2026 MasterPlanner contributors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Collections.Generic;
+
+namespace MasterPlanner.Core;
+
+public sealed record EffectiveArtisanRecipeSnapshot(
+    string EntityId,
+    string RecipeId,
+    bool IsSelected,
+    bool IsRunning,
+    EffectiveArtisanRecipeStats? Stats);
+
+public sealed record CookingOutcomeSnapshot(double? RawSuccessChance, double? RawPreservationOnFailure);
+
+public sealed record HerbloreBrewingSnapshot(int? BottlesPerBatch, double? RawPreparingInterval,
+    double? RawHeatingInterval, double? RawStirringInterval, double? RawBottlingInterval);
+
+public sealed record EffectiveArtisanRecipeStats(
+    IReadOnlyList<RecipeItemIngredient>? ItemCosts,
+    IReadOnlyList<RecipeCurrencyIngredient>? CurrencyCosts,
+    IReadOnlyList<RecipeProduct>? Products,
+    double? RawInterval,
+    int? Steps,
+    double? RawDoubling,
+    double? RawPreservation,
+    double? RawStepSkipping)
+{
+    public CookingOutcomeSnapshot? Cooking { get; init; }
+    public HerbloreBrewingSnapshot? Herblore { get; init; }
+}

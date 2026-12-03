@@ -1,0 +1,23 @@
+<!-- Copyright (C) 2026 MasterPlanner contributors. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <MasterPlannerTestRunner>true</MasterPlannerTestRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MasterPlanner.Core\MasterPlanner.Core.csproj" />
+    <Compile Include="..\..\src\MasterPlanner\PlanButtonLayout.cs" Link="PlanButtonLayout.cs" />
+    <Compile Include="..\..\src\MasterPlanner\MasteryCompletion.cs" Link="MasteryCompletion.cs" />
+    <Compile Include="..\..\src\MasterPlanner\MasteryPlanSelection.cs" Link="MasteryPlanSelection.cs" />
+    <Compile Include="..\..\src\MasterPlanner\EquipmentLoot.cs" Link="EquipmentLoot.cs" />
+    <Compile Include="..\..\src\MasterPlanner\ProductionPlanLabels.cs" Link="ProductionPlanLabels.cs" />
+    <Compile Include="..\..\src\MasterPlanner\HuntingFailureBonusResolver.cs" Link="HuntingFailureBonusResolver.cs" />
+    <Compile Include="..\..\src\MasterPlanner\HuntingSetupResolver.cs" Link="HuntingSetupResolver.cs" />
+    <Compile Include="..\..\src\MasterPlanner\HuntingBaitRates.cs" Link="HuntingBaitRates.cs" />
+  </ItemGroup>
+</Project>

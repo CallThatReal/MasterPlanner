@@ -1,0 +1,32 @@
+// Copyright (C) 2026 MasterPlanner contributors.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-MasterPlanner-Linking-Exception
+
+using MelvorModLoader;
+using MasterPlanner.GameIntegration;
+
+namespace MasterPlanner;
+
+public sealed class MasterPlannerMod : IMod
+{
+    public void OnLoad(ModContext context)
+    {
+        var plan = new MasteryPlan(context);
+        var monitor = new CharacterMonitor(context, (_, _) => plan.Clear(), (game, state) =>
+        {
+            switch (state)
+            {
+                case CharacterState.Loaded:
+                    plan.Refresh(game);
+                    break;
+                case CharacterState.Offline:
+                    plan.Suspend();
+                    break;
+                default:
+                    plan.Clear();
+                    break;
+            }
+        });
+        monitor.Start("MasterPlannerRefresh");
+        context.Log("Mastery Plan integration initialized for item-gained, Beastcrafting step, Cooking, artisan recipe creation, tagged Runecrafting, Herblore brewing, and Firemaking objectives.");
+    }
+}

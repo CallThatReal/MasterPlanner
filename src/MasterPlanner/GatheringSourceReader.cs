@@ -1,0 +1,455 @@
+// Copyright (C) 2026 MasterPlanner contributors.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-MasterPlanner-Linking-Exception
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
+using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Data.Items;
+using GamesByMalcs.Melvor2.Entities.Bank;
+using GamesByMalcs.Melvor2.Entities.Fishing;
+using GamesByMalcs.Melvor2.Entities.Hunting;
+using GamesByMalcs.Melvor2.Entities.Mining;
+using GamesByMalcs.Melvor2.Entities.Mining.Triggers;
+using GamesByMalcs.Melvor2.Entities.Quests;
+using GamesByMalcs.Melvor2.Entities.Woodcutting;
+using GamesByMalcs.Melvor2.Modifiers;
+using MelvorModLoader;
+using MasterPlanner.Core;
+using MasterPlanner.GameIntegration;
+
+namespace MasterPlanner;
+
+internal static class GatheringSourceReader
+{
+    public static IEnumerable<GatheringActivitySnapshot> Read(Game game, bool includeNativeHuntingBait = true)
+    {
+        if (!game.IsSaveLoaded || GameAccess.IsComputingOffline)
+            return [];
+
+        var components = game.Entities.GetAllObjects().SelectMany(entity => entity.Components.Values).ToArray();
+        return ReadWoodcutting(game, components.OfType<WoodcuttingActionComponent>())
+            .Concat(ReadMining(game, components.OfType<MiningActionComponent>()))
+            .Concat(ReadFishing(game, components.OfType<FishingActionComponent>()))
+            .Concat(ReadHunting(game, components.OfType<HuntingActionComponent>(), includeNativeHuntingBait))
+            .Where(source => !source.IsQuestOnly);
+    }
+
+    internal static IEnumerable<GatheringActivitySnapshot> ReadHuntingObjectives(Game game) =>
+        ReadHunting(game, game.Entities.GetAllObjects().SelectMany(entity => entity.Components.Values)
+            .OfType<HuntingActionComponent>(), includeNativeBait: false, objectivesOnly: true);
+
+    private static IEnumerable<GatheringActivitySnapshot> ReadWoodcutting(Game game,
+        IEnumerable<WoodcuttingActionComponent> components)
+    {
+        var activities = Join(game.Data.GetDataRegistryOutput<WoodcuttingRecipe>()?.GetAllObjects(), components,
+            component => component.Trees, recipe => recipe.Id);
+        foreach (var (recipe, component, tree) in activities)
+        {
+            var category = tree?.Category ?? recipe.Category;
+            var questOnly = ArtisanRecipeReader.HasQuestRequirements(recipe.Requirements, recipe.DisplayRequirements,
+                category?.Requirements, category?.DisplayRequirements);
+            var source = Source(component, "Woodcutting", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
+                ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements),
+                hasWrapper: tree is not null, hidden: tree?.IsHidden == true) with { IsQuestOnly = questOnly };
+            if (questOnly)
+            {
+                yield return source;
+                continue;
+            }
+            var stats = tree?.Stats;
+            var quantity = stats?.ProductQuantity?.Value;
+            var rewards = stats is null && source.IsAvailable ? null : ReadWoodcuttingRewards(recipe, tree, stats);
+            source = stats is null ? source.IsAvailable ? source : source with
+            {
+                RawHitInterval = recipe.BaseInterval,
+                EffectiveYield = recipe.Product.Quantity,
+                DoublableYield = recipe.Product.Quantity,
+                RawDoubling = 0,
+                Cycle = new WoodcuttingCycle(recipe.BaseMaxHealth, 0, 0, 0) { Rewards = rewards },
+                UsesBaseStats = true
+            } : source with
+            {
+                RawHitInterval = stats.Interval?.Value,
+                EffectiveYield = quantity,
+                DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
+                RawDoubling = stats.DoublingChance?.Total?.Value,
+                Cycle = new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
+                    stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value) { Rewards = rewards }
+            };
+            yield return source;
+
+            var incidentalIds = rewards?.Entries.Where(row => row.Chance > 0).Select(row => row.ItemId)
+                ?? recipe.RandomProductsPerHit.Concat(recipe.RandomProductsPerCut)
+                    .Where(row => row.Chance > 0).Select(row => row.Item.Id);
+            foreach (var itemId in incidentalIds.Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Effective Woodcutting bonus reward data is unavailable.");
+        }
+    }
+
+    private static WoodcuttingRewards ReadWoodcuttingRewards(WoodcuttingRecipe recipe, WoodcuttingTree? tree,
+        WoodcuttingActionStats? stats)
+    {
+        var effect = tree?.ActiveEffects.Values.FirstOrDefault(active =>
+            active.Effect.Id == "MelvorBase:BushOvergrowth" && active.StacksLeft > 0);
+        var stacks = stats is null ? 0 : effect?.StacksLeft ?? 0;
+        var primaryQuantity = stats is null ? recipe.Product.Quantity : stats.ProductQuantity?.Value;
+        var onHit = stats?.OnHitItemChances;
+        var onCut = stats?.OnCutItemChances;
+        var rows = new List<GatheringReward>();
+        if (primaryQuantity is { } quantity)
+            Add(recipe.Product.Item, GatheringRewardCadence.PrimaryProduct, quantity, 1,
+                nameof(WoodcuttingActionStats.FlatProductQuantity));
+        foreach (var product in stats is null ? recipe.RandomProductsPerHit : onHit?.Values.Select(node => node.Value) ?? [])
+            Add(product.Item, GatheringRewardCadence.OnHit, product.Quantity, product.Chance,
+                nameof(WoodcuttingActionStats.FlatOnHitItemQuantity));
+        foreach (var product in stats is null ? recipe.RandomProductsPerCut : onCut?.Values.Select(node => node.Value) ?? [])
+            Add(product.Item, GatheringRewardCadence.OnCompletion, product.Quantity, product.Chance,
+                nameof(WoodcuttingActionStats.FlatOnCutItemQuantity));
+        return new(stacks, rows.AsReadOnly(), primaryQuantity.HasValue && (stats is null || onHit is not null && onCut is not null));
+
+        void Add(Item item, GatheringRewardCadence cadence, int quantity, double chance, string stat)
+        {
+            rows.Add(new(item.Id, cadence, quantity, chance, GoldValue(item), OvergrowthQuantity(item, stat)));
+        }
+
+        int? OvergrowthQuantity(Item item, string stat)
+        {
+            if (stacks == 0)
+                return 0;
+            if (effect?.Bonuses is not { } bonuses)
+                return null;
+            if (!WoodcuttingActionStats.ModifiableStats.TryGetValue(stat, out var registered))
+                return null;
+            double quantity = 0;
+            foreach (var bonus in bonuses.Component.Where(bonus =>
+                         bonus.Stat.Name == registered.Name && bonus.Stat.StatsClassId == registered.StatsClassId))
+            {
+                if (bonus.LocalContext is not WoodcuttingActionModifierContext local || bonus.Condition is not null ||
+                    bonus.Scaling is not null || bonus.FromContext is not null)
+                    return null;
+                if ((local.Component is null || ReferenceEquals(local.Component, tree?.Component)) &&
+                    (local.Recipe is null || local.Recipe.Id == recipe.Id) &&
+                    (local.Category is null || local.Category.Id == recipe.Category.Id) &&
+                    (local.Item is null || local.Item.Id == item.Id))
+                    quantity += bonus.Value;
+            }
+            return quantity is >= 0 and <= int.MaxValue && Math.Truncate(quantity) == quantity ? (int)quantity : null;
+        }
+    }
+
+    private static IEnumerable<GatheringActivitySnapshot> ReadMining(Game game, IEnumerable<MiningActionComponent> components)
+    {
+        var activities = Join(game.Data.GetDataRegistryOutput<MiningRecipe>()?.GetAllObjects(), components,
+            component => component.Rocks, recipe => recipe.Id);
+        foreach (var (recipe, component, rock) in activities)
+        {
+            if (IsQuestMiningRecipe(recipe))
+                continue;
+            var category = rock?.Category ?? recipe.Category;
+            var source = Source(component, "Mining", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
+                ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements),
+                hasWrapper: rock is not null, hidden: rock?.IsHidden == true);
+            var stats = rock?.Stats;
+            var quantity = stats?.ProductQuantity?.Value;
+            var onHit = stats?.OnHitItemChances?.Values.Select(node => node.Value).ToArray();
+            var stoneChance = stats?.StoneItemChance?.Total?.Value;
+            var essenceChance = stats?.EssenceItemChance?.Total?.Value;
+            var barChance = stats?.BarItemChance?.Total?.Value;
+            var stoneItems = recipe.StoneItem is { } stone ? [stone] : component?.StoneItems ?? [];
+            var essenceItems = recipe.EssenceItem is { } essence ? [essence] : component?.EssenceItems ?? [];
+            var rows = new List<GatheringReward>();
+            foreach (var reward in onHit ?? [])
+                rows.Add(new(reward.Item.Id, GatheringRewardCadence.OnHit, reward.Quantity, reward.Chance, GoldValue(reward.Item))
+                    { EligibleForDoubling = reward.Item.Id == "MelvorBase:Geode" });
+            if (stoneChance is > 0 && stoneItems.Count == 1)
+                rows.Add(new(stoneItems[0].Id, GatheringRewardCadence.OnHit, 1, stoneChance.Value, GoldValue(stoneItems[0])));
+            if (barChance is > 0 && recipe.BarItem is { } bar)
+                rows.Add(new(bar.Id, GatheringRewardCadence.OnCompletion, 1, barChance.Value, GoldValue(bar))
+                    { EligibleForDoubling = false });
+
+            var limitation = essenceChance is > 0 ? "Bonus Essence is active. Its item selection and quantity are unverified, so the GP estimate is unavailable."
+                : onHit is null || essenceChance is not (>= 0 and <= 1) || stoneChance is not (>= 0 and <= 1) ||
+                    recipe.BarItem is not null && barChance is not (>= 0 and <= 1)
+                    ? "Effective Mining bonus reward chances are unavailable."
+                : stoneChance > 0 && stoneItems.Count != 1 ? "The bonus Stone item is unavailable." : null;
+            var logItem = component is null ? null : new[] { recipe.Requirements, recipe.DisplayRequirements }
+                .OfType<ConditionGroup>().SelectMany(group => group.Conditions).OfType<ToolbeltItemEquippedCondition>()
+                .Select(condition => condition.Item).FirstOrDefault(item =>
+                    item.Capabilities.TryGet<ToolbeltCapability>(out var capability) && capability.CanEquipQuantity &&
+                    capability.ConsumesOn?.OfType<MineRockTrigger>().Any(trigger => ReferenceEquals(trigger.Component, component) &&
+                        trigger.Recipe?.Id == recipe.Id && trigger.WasBroken is null && trigger.WasEarly is null &&
+                        trigger.Chance is null or 1 && trigger.Conditions?.Conditions.Count is null or 0) == true);
+            var logs = logItem is not null && component?.Entity is MiningEntity mining
+                ? new MiningSightingsLogs(logItem.Id, mining.Toolbelt.GetEquippedQuantity(logItem)) : null;
+
+            yield return stats is null ? source : source with
+            {
+                RawHitInterval = stats.Interval?.Value,
+                EffectiveYield = quantity,
+                DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
+                RawDoubling = stats.DoublingChance?.Total?.Value,
+                Cycle = new MiningCycle(stats.RockBreakChance?.Value, stats.MinimumProspecting?.Value,
+                    stats.ShatterChance?.Total?.Value, stats.AdditionalProductQuantityChance?.Total?.Value)
+                {
+                    Rewards = new(GoldValue(recipe.Product.Item), rows.AsReadOnly(), limitation),
+                    SightingsLogs = logs
+                }
+            };
+
+            var incidental = (onHit ?? recipe.RandomProductsPerHit.AsEnumerable())
+                .Where(product => product.Chance > 0).Select(product => product.Item);
+            if (barChance > 0 && recipe.BarItem is { } bonusBar)
+                incidental = incidental.Append(bonusBar);
+            if (stoneChance > 0)
+                incidental = incidental.Concat(stoneItems);
+            if (essenceChance > 0)
+                incidental = incidental.Concat(essenceItems);
+            foreach (var itemId in incidental.Select(item => item.Id)
+                         .Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Mining bonus reward timing is unavailable.");
+        }
+    }
+
+    internal static bool IsQuestMiningRecipe(MiningRecipe recipe) =>
+        new[] { recipe.Requirements, recipe.DisplayRequirements, recipe.Category?.Requirements, recipe.Category?.DisplayRequirements }
+            .OfType<ConditionGroup>().Any(group => group.Conditions.Any(condition =>
+                condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
+
+    private static decimal GoldValue(Item item) =>
+        item.SellsFor is { Quantity: > 0, Currency.Id: "MelvorBase:GoldPieces" } sell ? sell.Quantity : 0;
+
+    private static IEnumerable<GatheringActivitySnapshot> ReadFishing(Game game, IEnumerable<FishingActionComponent> components)
+    {
+        var activities = Join(game.Data.GetDataRegistryOutput<FishingRecipe>()?.GetAllObjects(), components,
+            component => component.Recipes, recipe => recipe.Id);
+        foreach (var (recipe, component, wrapper) in activities)
+        {
+            if (IsQuestFishingRecipe(recipe))
+                continue;
+            var location = wrapper?.Location ?? recipe.Location;
+            var source = Source(component, "Fishing", recipe.Id, recipe.DisplayName.Text, "",
+                ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, location?.Requirements, location?.DisplayRequirements),
+                hasWrapper: wrapper is not null);
+            var stats = wrapper?.Stats;
+            var interval = stats?.Interval?.Value;
+            var catches = recipe.RandomProducts.Items.Where(product => product.Weight > 0)
+                .Select(product => new FishingCatch(product.Item.Id, product.Weight, product.MinQuantity, product.MaxQuantity,
+                    GoldValue(product.Item))).ToArray();
+            var fishIds = catches.Select(catchOption => catchOption.ItemId).ToHashSet(StringComparer.Ordinal);
+            var rates = new FishingRates(interval?.Item1, interval?.Item2, stats?.FishChance?.Value,
+                FishingBaitReader.Total(stats?.DoublingChance), stats?.JunkChance?.Value, FishingBaitReader.Total(stats?.JunkRerollChance))
+            {
+                RawSecondSpecialChance = FishingBaitReader.Total(stats?.SecondSpecialItemChance),
+                RawJunkConversion = FishingBaitReader.Total(stats?.JunkToGP),
+                SpecialRewards = stats?.SpecialProductChances?.Values.Select(node =>
+                    new GatheringReward(node.Value.Item.Id, GatheringRewardCadence.OnCompletion,
+                        node.Value.Quantity, node.Value.Chance, GoldValue(node.Value.Item))).ToArray()
+            };
+            var incidental = (rates.SpecialRewards?.Select(reward => reward.ItemId)
+                ?? recipe.SpecialProducts.Select(product => product.Item.Id)).ToHashSet(StringComparer.Ordinal);
+            if (recipe.JunkItem is { } junk)
+                incidental.Add(junk.Id);
+            var baitComponent = component is null ? null : FishingBaitReader.FindComponent(component);
+            FishingBaitSupply? baitSupply = null;
+            if (baitComponent?.SelectedBait is { } item && baitComponent.Inventory.GetQuantity(item) is > 0 and var stock &&
+                component is not null && stats is not null)
+                baitSupply = new(item.Id, stock, 1, FishingBaitReader.WithoutBait(component, recipe, stats, baitComponent, item, rates));
+            var cycle = new FishingCycle(rates, Array.AsReadOnly(catches))
+            {
+                PriorityItemId = wrapper?.PriorityProduct?.Id,
+                Bait = baitSupply,
+                JunkSellValueGp = recipe.JunkItem is { } junkItem ? GoldValue(junkItem) : null
+            };
+            yield return source with { IsObjectiveOnly = true, Cycle = stats is null ? null : cycle };
+            foreach (var itemId in fishIds)
+                yield return source with
+                {
+                    ItemId = itemId,
+                    Cycle = stats is null ? null : incidental.Contains(itemId)
+                        ? cycle with { Limitation = "Fishing yield for junk or special products is unavailable." } : cycle
+                };
+            foreach (var itemId in incidental.Except(fishIds, StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Fishing yield for junk or special products is unavailable.");
+        }
+    }
+
+    internal static bool IsQuestFishingRecipe(FishingRecipe recipe) =>
+        new[] { recipe.Requirements, recipe.DisplayRequirements, recipe.Location?.Requirements, recipe.Location?.DisplayRequirements }
+            .OfType<ConditionGroup>().Any(group => group.Conditions.Any(condition =>
+                condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
+
+    private static IEnumerable<GatheringActivitySnapshot> ReadHunting(Game game, IEnumerable<HuntingActionComponent> components,
+        bool includeNativeBait, bool objectivesOnly = false)
+    {
+        game.Entities.TryGetObjectById("MelvorBase:Bank", out var bankEntity);
+        var bank = bankEntity as BankEntity;
+        var activities = Join(game.Data.GetDataRegistryOutput<HuntingAnimal>()?.GetAllObjects(), components,
+            component => component.Animals, animal => animal.Id);
+        foreach (var (animal, component, wrapper) in activities)
+        {
+            if (HuntingRewardReader.IsQuestAnimal(animal))
+                continue;
+            var location = wrapper?.Location?.Location ?? animal.Location;
+            var baitStock = animal.PreferredBait is { } bait ? bank?.Inventory.GetQuantity(bait) : 0;
+            var source = Source(component, "Hunting", animal.Id, animal.DisplayName.Text, "",
+                ArtisanRecipeReader.ReadRequirements(animal.Requirements, animal.DisplayRequirements, location?.Requirements, location?.DisplayRequirements),
+                hasWrapper: wrapper is not null);
+            var cycle = ReadCycle();
+            if (includeNativeBait && wrapper is not null && cycle is not null)
+                cycle = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, cycle, wrapper.UseBait, baitStock));
+            yield return source with { IsObjectiveOnly = true, Cycle = cycle };
+            if (objectivesOnly)
+                continue;
+            var primary = animal.Products.Where(product => product.Chance > 0)
+                .Select(product => product.Item.Id).ToHashSet(StringComparer.Ordinal);
+            var effective = wrapper?.Stats?.Products?.Values.Select(node => node.Value).ToArray();
+            foreach (var itemId in primary)
+            {
+                // Only time the primary award when the effective product has one unambiguous entry.
+                var matches = effective?.Where(product => product.Item.Id == itemId).ToArray();
+                var reward = matches is [var match] ? match : null;
+                yield return source with
+                {
+                    ItemId = itemId,
+                    EffectiveYield = reward?.Quantity,
+                    Cycle = cycle is null ? null : cycle with { RawRewardChance = reward?.Chance }
+                };
+            }
+
+            HuntingCycle? ReadCycle()
+            {
+                if (wrapper is not { Stats: { } stats })
+                    return null;
+                var limitation = HuntingLimitation(wrapper);
+                var (failureBonus, failureReason) = limitation is null ? ReadFailureBonus(wrapper) : (null, null);
+                var trappingChance = stats.TrappingSuccessChance?.Value;
+                if (limitation is null && wrapper.TrapFailCount > 0)
+                {
+                    if (failureBonus is { } increment)
+                    {
+                        var flat = stats.FlatTrappingSuccessChance;
+                        (trappingChance, limitation) = HuntingFailureBonusResolver.FreshChance(
+                            trappingChance, animal.BaseTrapSuccessChance,
+                            HuntingFailureBonusResolver.ReadTotal(flat?.Total?.Value, flat?.Sources?.Value?.Count),
+                            wrapper.TrapFailCount, increment);
+                    }
+                    else
+                    {
+                        limitation = failureReason ?? "The selected trap's consecutive-failure bonus is unreadable.";
+                    }
+                }
+                return new HuntingCycle(
+                    stats.SurveyInterval?.Value,
+                    stats.TrackingInterval?.Value,
+                    stats.TrackingSteps?.Value,
+                    stats.TrackingSuccessChance?.Value,
+                    stats.TrappingInterval?.Value,
+                    trappingChance,
+                    RawRewardChance: null,
+                    wrapper.TraplessEnabled ? null : wrapper.SelectedTrap?.Id,
+                    limitation)
+                {
+                    IsDiscovered = wrapper.JournalEntry?.IsDiscovered,
+                    JournalLevel = wrapper.JournalEntry?.Experience?.Level,
+                    RawSkipTrackingStepChance = HuntingFailureBonusResolver.ReadTotal(
+                        stats.SkipTrackingStepChance?.Total?.Value, stats.SkipTrackingStepChance?.Sources?.Value?.Count),
+                    RawTrappingReattemptChance = HuntingFailureBonusResolver.ReadTotal(
+                        stats.TrappingReattemptChance?.Total?.Value, stats.TrappingReattemptChance?.Sources?.Value?.Count),
+                    TraplessEnabled = wrapper.TraplessEnabled,
+                    RawTrapPreservation = HuntingFailureBonusResolver.ReadTotal(
+                        stats.PreservationChance?.Total?.Value, stats.PreservationChance?.Sources?.Value?.Count),
+                    RawConsecutiveFailureBonus = failureBonus,
+                    ConsecutiveFailureBonusLimitation = failureReason
+                };
+            }
+
+            var incidental = animal.SurveyingProducts.Concat(wrapper?.Stats?.SurveyingProducts?.Values.Select(node => node.Value) ?? [])
+                .Concat(effective ?? [])
+                .Concat(animal.RareSpecies?.Items.Where(entry => entry.Weight > 0 && !HuntingRewardReader.IsQuestSpecies(entry.Species))
+                    .SelectMany(entry => entry.Species.ExtraProducts) ?? []);
+            foreach (var itemId in incidental.Where(product => product.Chance > 0).Select(product => product.Item.Id)
+                         .Except(primary, StringComparer.Ordinal).Distinct(StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Hunting survey and rare species reward timing is unavailable.");
+        }
+    }
+
+    private static (double? Value, string? Reason) ReadFailureBonus(ActiveHuntingAnimal wrapper)
+    {
+        if (wrapper.TraplessEnabled)
+            return (0, null);
+        if (wrapper.SelectedTrap is not { } trap || !trap.Capabilities.TryGet<HuntingTrapCapability>(out var capability))
+            return (null, "The selected trap's Hunting capability is unreadable.");
+        if (capability.FailBonuses is not { } template)
+            return (0, null);
+        if (!HuntingActionStats.ModifiableStats.TryGetValue("FlatTrappingSuccessChance", out var flatChance) ||
+            !HuntingActionStats.ModifiableStats.TryGetValue("IncreasedTrappingSuccessChance", out var increasedChance))
+            return (null, "The native trapping success chance stats could not be resolved.");
+
+        // The context anchors the detached template values. The planner never registers these values.
+        var context = wrapper.Stats.RuntimeObject?.Value ?? new ContextObject();
+        var modifiers = template.CreateModifiers(context);
+        if (wrapper.TrapFailCount > 0 &&
+            (modifiers.Global.Count != 0 || modifiers.CombatEffect.Count != 0 ||
+             modifiers.Component.Any(bonus =>
+                 bonus.Stat.StatsClassId != flatChance.StatsClassId ||
+                 bonus.Stat.Name != flatChance.Name && bonus.Stat.Name != "DoublingChance")))
+            return (null, "The active trap failure streak affects statistics the planner cannot isolate.");
+        var increased = wrapper.Stats.IncreasedTrappingSuccessChance;
+        return HuntingFailureBonusResolver.Resolve(
+            modifiers.Component.Select(bonus => ((bonus.Stat.StatsClassId, bonus.Stat.Name), bonus.Value,
+                bonus.Condition is not null || bonus.Scaling is not null)),
+            (flatChance.StatsClassId, flatChance.Name), (increasedChance.StatsClassId, increasedChance.Name),
+            increased?.Total?.Value, increased?.Sources?.Value?.Count);
+    }
+
+    private static string? HuntingLimitation(ActiveHuntingAnimal wrapper)
+    {
+        if (!wrapper.TraplessEnabled &&
+            (wrapper.SelectedTrap is not { } trap || !wrapper.CompatibleTraps.Contains(trap)))
+            return "No compatible trap is selected and Trapless Hunting is disabled.";
+        return null;
+    }
+
+    private static IEnumerable<(TDefinition Definition, TComponent? Component, TWrapper? Wrapper)> Join<TDefinition, TComponent, TWrapper>(
+        IEnumerable<TDefinition>? registry, IEnumerable<TComponent> components,
+        Func<TComponent, IEnumerable<KeyValuePair<TDefinition, TWrapper>>> getWrappers, Func<TDefinition, string> id)
+        where TComponent : GameComponent where TWrapper : class
+    {
+        var availableComponents = components.ToArray();
+        var wrappers = availableComponents.SelectMany(component => getWrappers(component)
+            .Select(entry => (Definition: entry.Key, Component: component, Wrapper: entry.Value))).ToArray();
+        var byActivity = wrappers.ToLookup(entry => id(entry.Definition), StringComparer.Ordinal);
+        var definitions = (registry ?? []).Concat(wrappers.Select(entry => entry.Definition)).DistinctBy(id, StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        {
+            var activityId = id(definition);
+            if (!byActivity.Contains(activityId))
+                yield return (definition, availableComponents.FirstOrDefault(), null);
+            else
+                foreach (var entry in byActivity[activityId])
+                    yield return (definition, entry.Component, entry.Wrapper);
+        }
+    }
+
+    private static GatheringActivitySnapshot Source(GameComponent? component, string skill, string activityId,
+        string activityName, string itemId, RecipeRequirementGroup? requirements, bool hasWrapper, bool hidden = false) =>
+        new(activityId, itemId, requirements?.AreMet != false, null, null, null, null, null)
+        {
+            Identity = new GatheringSourceIdentity(component?.Entity.Id, component?.Entity.DisplayName.Text ?? skill, activityName),
+            HasLiveWrapper = hasWrapper,
+            IsHidden = hidden,
+            Prerequisites = requirements?.UnmetConditions ?? []
+        };
+
+    private static GatheringActivitySnapshot Incidental(GatheringActivitySnapshot source, string itemId, string reason) =>
+        source with { ItemId = itemId, IsIncidental = true, TimingLimitation = reason };
+
+    private static int? Doublable(int? effective, double? flat) =>
+        effective is >= 0 && flat is >= 0 && flat.Value <= effective.Value && flat.Value == Math.Truncate(flat.Value)
+            ? effective.Value - (int)flat.Value : null;
+}

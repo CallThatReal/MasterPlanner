@@ -1,0 +1,8 @@
+<!-- Copyright (C) 2026 MasterPlanner contributors. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+<Project>
+  <PropertyGroup>
+    <Version>0.4.0</Version>
+  </PropertyGroup>
+</Project>
