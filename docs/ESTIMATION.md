@@ -1,10 +1,11 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. These are expected values; actual results vary with random outcomes, progression and changing bonuses.
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. The production material budgeting models described below apply to the current development version, planned for V0.4.1.
 
 ## Contents
 
 - [General assumptions](#general-assumptions)
+- [Production calculations](#production-calculations)
 - [Woodcutting](#woodcutting)
 - [Mining](#mining)
 - [Fishing](#fishing)
@@ -14,12 +15,39 @@ Master Planner uses current character progress, inventory and effective game sta
 
 ## General assumptions
 
-Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. No Preservation assumes zero preservation throughout applicable dependencies while retaining other modifiers; it does not guarantee sufficient materials against every random outcome.
+Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. Production material budgeting uses the selected calculation model described below. Standalone gathering and other skill-specific estimates retain their own calculation methods; their conservative scenarios do not imply the production confidence targets.
 
 Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
 
 The mechanical references from [MI2 Calculator](https://mi2.ziboune.com/#home) inform parts of the model. Estimates use native effective statistics where available and retain assumptions where interactions cannot be verified.
 
+## Production calculations
+
+### Calculation models
+
+| Model | Material completion confidence target | Preservation |
+|---|---:|---|
+| Expected (default) | 95% | Effective preservation included |
+| Conservative | 99% | Effective preservation included |
+| No Preservation | 99% | Assumed zero |
+
+The targets apply to the supported material budget for the whole production plan, conditional on the modeled mechanics, current effective statistics and required supplies. They are not guarantees. No Preservation uses the same output-risk allowance as Conservative and budgets full ingredient costs for every budgeted attempt, while retaining applicable output doubling, Cooking success and failure and other supported output modifiers. It does not assume worst-case output or change gameplay. A stock-covered dependency does not loosen another recipe's risk allowance.
+
+### Ingredient requirements and output
+
+Every craft requires a complete effective ingredient set before it begins. Ordinary preservation is rolled at completion and saves the entire set on success. Preservation and output doubling are independent rolls and can occur together. Effective quantities include applicable player bonuses; doubling is applied to the eligible output portion. Item-output objectives credit actual qualifying output, while exact craft-count objectives do not receive extra completions from doubling.
+
+For a fixed run of `N` attempts with effective input cost `c` and whole-set preservation probability `p`, at least one full set must remain available for the final launch. Under fixed independent rolls, the minimum starting stock for a realized sequence is `c × (1 + X)`, where `X` follows a binomial distribution with `N − 1` trials and paid-attempt probability `1 − p`. A material budget uses an upper consumption quantile rather than average consumption alone. The last preservation roll affects leftover stock, not eligibility to start the last attempt. The whole set shares one preservation outcome. For variable output targets, the budget also allows for the number of attempts needed to reach the target when output doubling or other supported reward outcomes vary.
+
+Ordinary multi-stage crafts consume ingredients and roll preservation at final completion; internal steps and skips affect duration, subject to the applicable mastery credit rules. Herblore uses bottling ticks as ingredient and preservation opportunities, with preparation, heating and stirring time handled separately. Cooking failures consume ingredients unless failure preservation succeeds. Successful and failed attempts use their respective preservation chances; output and consumption must therefore be considered together. Unverified currency preservation and special reward credit are not assumed.
+
+### Recursive preparation and limitations
+
+Each recipe uses its own effective stats. The planner budgets supported output and consumption variance, rounds preparation to complete batches, and allocates stock through one shared inventory ledger. It credits only surplus dependable under the budget, rather than treating average future preserved ingredients or doubled products as certain stock. Risk is allocated across distinct production batches to protect the whole supported plan; individual batch confidence is not automatically whole-plan confidence. Fixed shop and upgrade costs do not receive preservation discounts.
+
+Preparation time reflects the selected material budget. Production time remains an expected estimate for the objective. The combined displayed duration is therefore not a completion-time percentile. Actual preparation and production can vary.
+
+When an essential outcome cannot support the confidence calculation (for example, random loot acquisition or Sacrificial Anvil credit), the planner uses its available fallback estimates and explicitly indicates that whole-plan confidence is unavailable. Green material quantities indicate stock covers the displayed requirement, not a guarantee of completing the run. Untimed acquisition and other existing exclusions still apply.
 
 ## Woodcutting
 
@@ -129,7 +157,7 @@ The planner accumulates expected GP over whole hunts while forecasting time, tra
 
 ### Traps, bait and unavailable estimates
 
-Every trapping attempt can consume one trap, including failures. Expected trap stock is expected attempts multiplied by one minus effective trap preservation, rounded up. At least one trap is required to start. The planner reserves the rounded expected consumption across production branches. Guaranteed preservation still requires starting stock, which can be reused in a later branch. No Preservation and conservative calculations budget full trap consumption. Expected preservation is a planning estimate and stock can run out sooner. Mastery estimates can be conditional on obtaining missing traps and exclude acquisition time. Production dependencies stay untimed when trap stock is insufficient.
+Every trapping attempt can consume one trap, including failures. Expected trap stock is expected attempts multiplied by one minus effective trap preservation, rounded up. At least one trap is required to start. The planner reserves the rounded expected consumption across production branches. Guaranteed preservation still requires starting stock, which can be reused in a later branch. In the existing Hunting acquisition model, No Preservation and conservative calculations budget full trap consumption; this alone does not establish a whole-plan confidence target. Expected preservation is a planning estimate and stock can run out sooner. Mastery estimates can be conditional on obtaining missing traps and exclude acquisition time. Production dependencies stay untimed when trap stock is insufficient.
 
 The calculator models finite bait across trapping attempts when the effective baited and unbaited ranges can be reconciled. It budgets one bait per attempt, includes failures, and gives no preservation credit to bait. Exhaustion can occur before a retry. Enabled bait with zero stock uses the unbaited estimate.
 

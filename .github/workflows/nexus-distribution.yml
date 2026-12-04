@@ -1,0 +1,88 @@
+# Copyright (C) 2026 MasterPlanner contributors.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Nexus distribution
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published GitHub release tag (for example, v0.4.1)
+        required: true
+        type: string
+      validation_only:
+        description: Verify the GitHub asset and inspect Nexus without uploading
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-masterplanner-8516979
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    if: github.repository == 'CallThatReal/MasterPlanner' && github.repository_id == '1482651771' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+      VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: /.github/scripts/
+          sparse-checkout-cone-mode: false
+      - name: Verify release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/nexus_release.py release
+      - name: Check Nexus history and distribution settings
+        id: preflight
+        env:
+          NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          # Set to the pinned revision only after confirming requirements inheritance,
+          # primary transfer and retention of the previous version in a controlled test.
+          NEXUS_UPLOAD_VERIFIED_REVISION: ${{ vars.NEXUS_UPLOAD_VERIFIED_REVISION }}
+          # Nexus's version read response does not expose this download preference.
+          NEXUS_REQUIREMENTS_POPUP: ${{ vars.NEXUS_REQUIREMENTS_POPUP }}
+        run: python3 .github/scripts/nexus_release.py preflight
+      - name: Recheck GitHub release and tag immediately before upload
+        if: env.VALIDATION_ONLY == 'false' && steps.preflight.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/nexus_release.py recheck
+      - name: Upload verified ZIP and changelog
+        id: nexus
+        if: env.VALIDATION_ONLY == 'false' && steps.preflight.outputs.upload == 'true'
+        uses: Nexus-Mods/upload-action@c96019556046053aa26044b44396cd38929daf23 # v1.0.0-beta.10
+        env:
+          ACTIONS_STEP_DEBUG: 'false'
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: '8516979'
+          mod_id: '47910360186968'
+          filename: ${{ steps.preflight.outputs.archive }}
+          version: ${{ steps.preflight.outputs.version }}
+          display_name: MasterPlanner ${{ steps.preflight.outputs.version }}
+          category: main
+          primary_mod_manager_download: ${{ steps.preflight.outputs.primary }}
+          allow_mod_manager_download: ${{ steps.preflight.outputs.manager }}
+          show_requirements_pop_up: ${{ vars.NEXUS_REQUIREMENTS_POPUP }}
+          # Keep archival manual until Nexus documents and verifies its exact effects.
+          archive_existing_version: 'false'
+          update_mod_version: 'true'
+          changelog: ${{ steps.preflight.outputs.changelog }}
+      - name: Verify Nexus result and report recovery status
+        if: always() && (steps.nexus.outcome == 'success' || steps.nexus.outcome == 'failure')
+        env:
+          NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUS_RESULT: ${{ steps.nexus.outcome }}
+          NEXUS_VERSION_ID: ${{ steps.nexus.outputs.version_id }}
+        run: python3 .github/scripts/nexus_release.py verify

@@ -11,6 +11,7 @@ using MasterPlanner.Core;
 namespace MasterPlanner.Core;
 
 public enum ProductionTargetUnit { Items, CompletedCrafts, CreditedSteps, SingleProductItems }
+public enum CalculationModel { Expected, Conservative, NoPreservation }
 public enum UpgradeRouteKind { Recipe, Gathering, Shop, Upgrade, Passive, Combat }
 
 public sealed record UpgradeRoute(UpgradeRouteKind Kind, string Id, string Name, string? Location, bool Locked)
@@ -126,6 +127,9 @@ public sealed class ProductionPlanRequest
 
     /// <summary>Assume full effective ingredient consumption while retaining other expected modifiers.</summary>
     public bool NoPreservation { get; init; }
+    /// <summary>The player's model. Internal acquisition checks can use null for the mean forecast.</summary>
+    public CalculationModel? Model { get; init; }
+    internal bool UsesFullInputCosts => NoPreservation || Model == CalculationModel.NoPreservation;
 
     /// <summary>Effective costs, outputs and modifiers retain the raw units of the capture.</summary>
     public IReadOnlyList<EffectiveArtisanRecipeSnapshot>? Recipes { get; }

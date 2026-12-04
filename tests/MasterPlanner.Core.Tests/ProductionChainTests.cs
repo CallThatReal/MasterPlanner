@@ -75,6 +75,14 @@ internal static class ProductionChainTests
         (nameof(SharedRawShortagesDoNotReuseBankStock), SharedRawShortagesDoNotReuseBankStock),
         (nameof(SharedMaterialRowsShowRemainingStock), SharedMaterialRowsShowRemainingStock),
         (nameof(ExpectedFractionalDemandKeepsCorrectCraftCounts), ExpectedFractionalDemandKeepsCorrectCraftCounts),
+        (nameof(ConfidenceReservesTheFinalCraftAndMeetsTheSelectedThreshold), ConfidenceReservesTheFinalCraftAndMeetsTheSelectedThreshold),
+        (nameof(ConfidenceBudgetsDoublingWithoutChangingExpectedTiming), ConfidenceBudgetsDoublingWithoutChangingExpectedTiming),
+        (nameof(ConfidenceSeparatesCookingPreservationOnSuccessAndFailure), ConfidenceSeparatesCookingPreservationOnSuccessAndFailure),
+        (nameof(ConfidenceBudgetsBottlesAndCountsMultiStageRecipesOnce), ConfidenceBudgetsBottlesAndCountsMultiStageRecipesOnce),
+        (nameof(ConfidenceSharesOnlyDependableRecursiveSurplus), ConfidenceSharesOnlyDependableRecursiveSurplus),
+        (nameof(ConfidenceIdentifiesUnsupportedAcquisition), ConfidenceIdentifiesUnsupportedAcquisition),
+        (nameof(ConfidenceNoPreservationBudgetsFailedCookingAttemptsRecursively), ConfidenceNoPreservationBudgetsFailedCookingAttemptsRecursively),
+        (nameof(ConfidenceNoPreservationDoesNotChangeAnIndependentRecipeRisk), ConfidenceNoPreservationDoesNotChangeAnIndependentRecipeRisk),
         (nameof(RecursiveStartingStockIsRequiredAndPreservedStockIsReused), RecursiveStartingStockIsRequiredAndPreservedStockIsReused),
         (nameof(NoPreservationSpendsFullCostsThroughoutSharedBranches), NoPreservationSpendsFullCostsThroughoutSharedBranches),
         (nameof(NoPreservationRefreshTracksOnlyRelevantModifiers), NoPreservationRefreshTracksOnlyRelevantModifiers),
@@ -232,10 +240,10 @@ internal static class ProductionChainTests
 
         var expected = result.Expected;
         Equal<long?>(4, expected.CraftsRequired);
-        Equal<decimal?>(12, Child(expected, "MelvorBase:CopperArrowtips").RequiredQuantity);
+        Equal<decimal?>(13, Child(expected, "MelvorBase:CopperArrowtips").RequiredQuantity);
         Equal<long?>(0, Child(Child(expected, "MelvorBase:CopperArrowtips"), "MelvorBase:CopperBar").CraftsRequired);
-        Equal<long?>(1, Child(expected, "MelvorBase:HeadlessArrows").CraftsRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(20), expected.TotalDuration);
+        Equal<long?>(2, Child(expected, "MelvorBase:HeadlessArrows").CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(22), expected.TotalDuration);
     }
 
     private static void StoneArrowsResolvesFletchingAndDedicatedGathering()
@@ -349,11 +357,191 @@ internal static class ProductionChainTests
             Recipe("PartRecipe", "Part", 1, [], chance: 0.4));
         var part = Child(result.Expected, "Part");
 
-        Equal<decimal?>(1.5m, part.RequiredQuantity);
-        Equal<long?>(4, part.CraftsRequired);
-        Equal<decimal?>(1.6m, part.Outputs!.Single().Quantity);
+        Equal<decimal?>(1.75m, part.RequiredQuantity);
+        Equal<long?>(5, part.CraftsRequired);
+        Equal<decimal?>(2m, part.Outputs!.Single().Quantity);
         Equal<long?>(null, Child(result.Conservative, "Part").CraftsRequired);
     }
+
+    private static void ConfidenceReservesTheFinalCraftAndMeetsTheSelectedThreshold()
+    {
+        var recipe = Recipe("Craft", "Product", 1, [new("Input", 100)], preservation: 0.99);
+        var target = new ProductionTarget("Product", 2);
+        var stock = Inventory(("Input", 100));
+        var expected = Budget(target, CalculationModel.Expected, stock, recipe);
+        var conservative = Budget(target, CalculationModel.Conservative, stock, recipe);
+        Equal<decimal?>(100, Child(expected, "Input").RequiredQuantity);
+        Equal<decimal?>(200, Child(conservative, "Input").RequiredQuantity);
+        Equal<decimal?>(100, Child(conservative, "Input").ShortageQuantity);
+        Equal(false, expected.HasConfidenceFallback);
+
+        var lowPreservation = recipe.Wrapper with { Stats = recipe.Wrapper.Stats! with { RawPreservation = 0.02 } };
+        var direct = SingleRecipeCalculator.Calculate(target, lowPreservation, Inventory(("Input", 196))).Expected;
+        Equal<decimal?>(198, direct.Materials!.Single().RequiredQuantity);
+        Equal<decimal?>(2, direct.Materials!.Single().ShortageQuantity);
+    }
+
+    private static void ConfidenceBudgetsDoublingWithoutChangingExpectedTiming()
+    {
+        var recipe = Recipe("Craft", "Product", 1, [new("Input", 1)], interval: 1_000, doubling: 0.5);
+        var target = new ProductionTarget("Product", 15);
+        var stock = Inventory(("Input", 12));
+        var expected = Budget(target, CalculationModel.Expected, stock, recipe);
+        var conservative = Budget(target, CalculationModel.Conservative, stock, recipe);
+        var fullCost = Budget(target, CalculationModel.NoPreservation, stock, recipe);
+        Equal<decimal?>(12, Child(expected, "Input").RequiredQuantity);
+        Equal<decimal?>(13, Child(conservative, "Input").RequiredQuantity);
+        Equal<decimal?>(13, Child(fullCost, "Input").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(10), conservative.ProductionDuration);
+        Equal(conservative.ProductionDuration, fullCost.ProductionDuration);
+
+        var crafts = Budget(target with { Unit = ProductionTargetUnit.CompletedCrafts },
+            CalculationModel.Expected, stock, recipe);
+        Equal<long?>(15, crafts.CraftsRequired);
+        Equal<decimal?>(15, Child(crafts, "Input").RequiredQuantity);
+    }
+
+    private static void ConfidenceSeparatesCookingPreservationOnSuccessAndFailure()
+    {
+        var recipe = Recipe("Cook", "Meal", 1, [new("Raw", 1)], interval: 1_000, preservation: 1);
+        ProductionChainNode Cook(double? failurePreservation)
+        {
+            var stats = recipe.Wrapper.Stats! with { Cooking = new CookingOutcomeSnapshot(0.5, failurePreservation) };
+            return Budget(new("Meal", 1), CalculationModel.Expected, Inventory(("Raw", 10)),
+                (recipe.Definition, recipe.Wrapper with { Stats = stats }));
+        }
+
+        Equal<decimal?>(7, Child(Cook(0), "Raw").RequiredQuantity);
+        Equal<decimal?>(1, Child(Cook(1), "Raw").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Cook(0).ProductionDuration);
+        Equal(true, Cook(null).HasConfidenceFallback);
+    }
+
+    private static void ConfidenceBudgetsBottlesAndCountsMultiStageRecipesOnce()
+    {
+        var recipe = Recipe("Brew", "Potion", 1, [new("Herb", 1)], preservation: 0.99);
+        var brew = recipe.Wrapper with
+        {
+            Stats = recipe.Wrapper.Stats! with { Herblore = new HerbloreBrewingSnapshot(2, 1_000, 2_000, 3_000, 1_000) }
+        };
+        var target = Recipe("Mix", "Mix", 1, [new("Potion", 5)], interval: 1_000);
+        var stocked = Inventory(("Herb", 5), ("Potion", 0));
+        var mix = Budget(new("Mix", 1), CalculationModel.Expected, stocked, target, (recipe.Definition, brew));
+        var potion = Child(mix, "Potion");
+        Equal(new BrewingEstimate(5, 3), potion.Brewing);
+        Equal<decimal?>(2, Child(potion, "Herb").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(23), mix.PreparationDuration);
+
+        var hat = Recipe("Hat", "Hat", 1, [new("Lining", 2)], interval: 1_000, steps: 4,
+            doubling: 1, preservation: 0.99, skip: 1);
+        var plan = Budget(new("Hat", 7) { Unit = ProductionTargetUnit.CreditedSteps },
+            CalculationModel.Expected, Inventory(("Lining", 2)), hat);
+        Equal<long?>(2, plan.CraftsRequired);
+        Equal<decimal?>(2, Child(plan, "Lining").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), plan.ProductionDuration);
+    }
+
+    private static void ConfidenceSharesOnlyDependableRecursiveSurplus()
+    {
+        var kit = Recipe("Kit", "Kit", 1, [new("Left", 1), new("Right", 1)]);
+        var left = Recipe("Left", "Left", 1, [new("Part", 1)]);
+        var right = Recipe("Right", "Right", 1, [new("Part", 1)]);
+        var stock = Inventory(("Ore", 2));
+        ProductionChainNode Plan(double doubling, double preservation, CalculationModel model) =>
+            Budget(new("Kit", 1), model, stock, kit, left, right,
+                Recipe("Part", "Part", 1, [new("Ore", 2)], doubling: doubling, preservation: preservation));
+
+        var random = Child(Child(Plan(0.5, 0, CalculationModel.Expected), "Right"), "Part");
+        Equal<decimal?>(0, random.ProjectedSurplusUsed);
+        Equal<decimal?>(2, Child(random, "Ore").ShortageQuantity);
+        var fixedBatch = Child(Child(Plan(1, 0, CalculationModel.Expected), "Right"), "Part");
+        Equal(1m, fixedBatch.ProjectedSurplusUsed);
+        var preserved = Child(Child(Plan(0, 1, CalculationModel.Expected), "Right"), "Part");
+        Equal<decimal?>(0, Child(preserved, "Ore").ShortageQuantity);
+        var fullCost = Child(Child(Plan(0, 1, CalculationModel.NoPreservation), "Right"), "Part");
+        Equal<decimal?>(2, Child(fullCost, "Ore").ShortageQuantity);
+    }
+
+    private static void ConfidenceNoPreservationBudgetsFailedCookingAttemptsRecursively()
+    {
+        var meal = Recipe("Cook", "Meal", 1, [new("Raw", 2)], interval: 1_000, preservation: 1);
+        var cooking = meal.Wrapper.Stats! with { Cooking = new CookingOutcomeSnapshot(0.5, 1) };
+        var kit = Recipe("Kit", "Kit", 1, [new("Meal", 1)], interval: 5_000);
+        var stock = Inventory(("Raw", 4));
+        var conservative = Budget(new("Kit", 1), CalculationModel.Conservative, stock, kit,
+            (meal.Definition, meal.Wrapper with { Stats = cooking }));
+        var fullCost = Budget(new("Kit", 1), CalculationModel.NoPreservation, stock, kit,
+            (meal.Definition, meal.Wrapper with { Stats = cooking }));
+
+        var fullCostMeal = Child(fullCost, "Meal");
+        Equal<long?>(9, fullCostMeal.CraftsRequired);
+        Equal(Child(conservative, "Meal").CraftsRequired, fullCostMeal.CraftsRequired);
+        Equal<decimal?>(2, Child(Child(conservative, "Meal"), "Raw").RequiredQuantity);
+        Equal<decimal?>(18, Child(fullCostMeal, "Raw").RequiredQuantity);
+        Equal<decimal?>(14, Child(fullCostMeal, "Raw").ShortageQuantity);
+        Equal(true, fullCost.HasConfidenceFallback);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), fullCost.ProductionDuration);
+        Equal(conservative.ProductionDuration, fullCost.ProductionDuration);
+
+        var direct = Budget(new("Meal", 1), CalculationModel.NoPreservation, stock,
+            (meal.Definition, meal.Wrapper with { Stats = cooking }));
+        Equal<decimal?>(16, Child(direct, "Raw").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), direct.ProductionDuration);
+    }
+
+    private static void ConfidenceNoPreservationDoesNotChangeAnIndependentRecipeRisk()
+    {
+        var kit = Recipe("Kit", "Kit", 1, [new("Part", 1), new("Meal", 1)], preservation: 1);
+        var part = Recipe("Part", "Part", 1, [new("Ore", 2)]);
+        var meal = Recipe("Cook", "Meal", 1, [new("Raw", 1)]);
+        var cooking = meal.Wrapper.Stats! with { Cooking = new CookingOutcomeSnapshot(0.5, 0) };
+        ProductionChainNode Plan(CalculationModel model) =>
+            Budget(new("Kit", 2), model, Inventory(("Part", 1), ("Raw", 20)), kit, part,
+                (meal.Definition, meal.Wrapper with { Stats = cooking }));
+
+        var conservative = Plan(CalculationModel.Conservative);
+        var fullCost = Plan(CalculationModel.NoPreservation);
+        Equal<decimal?>(0, Child(conservative, "Part").ShortageQuantity);
+        Equal<decimal?>(2, Child(Child(fullCost, "Part"), "Ore").RequiredQuantity);
+        // Compare the same remaining meal target so the independent recipe gets the same risk allowance.
+        var singleKit = kit.Wrapper.Stats! with { RawPreservation = 0 };
+        var sameMeals = Budget(new("Kit", 2), CalculationModel.Conservative,
+            Inventory(("Part", 2), ("Raw", 20)), (kit.Definition, kit.Wrapper with { Stats = singleKit }), part,
+            (meal.Definition, meal.Wrapper with { Stats = cooking }));
+        Equal(Child(sameMeals, "Meal").CraftsRequired, Child(fullCost, "Meal").CraftsRequired);
+    }
+
+    private static void ConfidenceIdentifiesUnsupportedAcquisition()
+    {
+        var recipe = Recipe("Craft", "Product", 1, [new("Input", 1)]);
+        var gathering = new GatheringActivitySnapshot("Spot", "Input", true, null, null, null, 0,
+            new FishingCycle(new(1_000, 1_000, 1, 0), [new("Input", 1, 1, 1)]));
+        var request = new ProductionPlanRequest(new("Product", 2), Inventory(), [recipe.Wrapper],
+            [recipe.Definition], [gathering]) { Model = CalculationModel.Expected };
+        var plan = ProductionChainCalculator.Calculate(request).Expected;
+        Equal(true, plan.HasConfidenceFallback);
+        Equal(new GatheringActivityEstimate("Spot", 2), Child(plan, "Input").Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), plan.PreparationDuration);
+
+        var fullCost = ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Product", 2), Inventory(),
+            [recipe.Wrapper], [recipe.Definition], [gathering]) { Model = CalculationModel.NoPreservation }).Expected;
+        Equal(true, fullCost.HasConfidenceFallback);
+        Equal(Child(plan, "Input").Gathering, Child(fullCost, "Input").Gathering);
+        Equal(plan.PreparationDuration, fullCost.PreparationDuration);
+
+        var rock = new GatheringActivitySnapshot("Rock", "Input", true, 1_000, 1, 1, 1,
+            new MiningCycle(1, 0, 0, 0));
+        var dependable = ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Product", 2), Inventory(),
+            [recipe.Wrapper], [recipe.Definition], [rock]) { Model = CalculationModel.Expected }).Expected;
+        Equal(false, dependable.HasConfidenceFallback);
+        Equal(new GatheringActivityEstimate("Rock", 2), Child(dependable, "Input").Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), dependable.PreparationDuration);
+    }
+
+    private static ProductionChainNode Budget(ProductionTarget target, CalculationModel model, ProductionInventory stock,
+        params (ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Wrapper)[] recipes) =>
+        ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, stock,
+            recipes.Select(recipe => recipe.Wrapper), recipes.Select(recipe => recipe.Definition)) { Model = model }).Expected;
 
     private static void RecursiveStartingStockIsRequiredAndPreservedStockIsReused()
     {
@@ -404,7 +592,7 @@ internal static class ProductionChainTests
         Equal(baseline.Expected.CraftsRequired, enabled.Expected.CraftsRequired);
         Equal(baseline.Expected.ProductionDuration, enabled.Expected.ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(3), enabled.Expected.ProductionDuration);
-        Equal<decimal?>(1, Child(baseline.Expected, "Left").RequiredQuantity);
+        Equal<decimal?>(1.5m, Child(baseline.Expected, "Left").RequiredQuantity);
         Equal<decimal?>(2, Child(enabled.Expected, "Left").RequiredQuantity);
         Equal<long?>(1, Child(enabled.Expected, "Left").CraftsRequired);
 
@@ -517,7 +705,7 @@ internal static class ProductionChainTests
         Equal(true, effective.IsLocked && !effective.UsesBaseStats);
         Equal<long?>(2, effective.CraftsRequired);
         Equal(effective.CraftsRequired, noPreservationPlan.CraftsRequired);
-        Equal<decimal?>(3, Child(effective, ironsteel).RequiredQuantity);
+        Equal<decimal?>(4.5m, Child(effective, ironsteel).RequiredQuantity);
         Equal<decimal?>(6, Child(noPreservationPlan, ironsteel).RequiredQuantity);
         var smithingMet = definition with { Requirements = new RecipeRequirementGroup(true, [level with { IsMet = true }]) };
         Equal(false, ProductionChainCalculator.CaptureInputs(Request(definition))
@@ -2434,7 +2622,7 @@ internal static class ProductionChainTests
         Equal<long?>(6, result.Expected.CraftsRequired);
         Equal<decimal?>(11.25m, result.Expected.Outputs!.Single().Quantity);
         var trout = Child(result.Expected, "Trout");
-        Equal<decimal?>(8.4m, trout.RequiredQuantity);
+        Equal<decimal?>(9m, trout.RequiredQuantity);
         Equal(new GatheringActivityEstimate("FishingSpot", 5), trout.Gathering);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(10), result.Expected.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(18), result.Expected.ProductionDuration);
@@ -2466,12 +2654,12 @@ internal static class ProductionChainTests
         Equal<long?>(2_000, result.CraftsRequired);
         Equal<decimal?>(2_000, result.Outputs!.Single().Quantity);
         var fish = Child(result, raw);
-        Equal<decimal?>(1_400, fish.RequiredQuantity);
-        Equal<decimal?>(1_200, fish.ShortageQuantity);
-        Equal(new GatheringActivityEstimate("Spot", 1_200), fish.Gathering);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(2_400), result.PreparationDuration);
+        Equal<decimal?>(1_400.3m, fish.RequiredQuantity);
+        Equal<decimal?>(1_200.3m, fish.ShortageQuantity);
+        Equal(new GatheringActivityEstimate("Spot", 1_201), fish.Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2_402), result.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(6_000), result.ProductionDuration);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(8_400), result.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8_402), result.TotalDuration);
 
         var missing = new ProductionPlanRequest(target, request.Inventory,
             [alternative.Wrapper with { EntityId = cooking }], [alternative.Definition], [gathering]);
@@ -2567,7 +2755,7 @@ internal static class ProductionChainTests
             Equal<decimal?>(5, Child(plan, "SteelGloves").RequiredQuantity);
             Equal<decimal?>(12_067, Child(plan, "SlayerCoins").RequiredQuantity);
         }
-        Equal<decimal?>(2, Child(Child(withPreservation, "SteelGloves"), "Bar").RequiredQuantity);
+        Equal<decimal?>(2.5m, Child(Child(withPreservation, "SteelGloves"), "Bar").RequiredQuantity);
         Equal<decimal?>(4, Child(Child(withoutPreservation, "SteelGloves"), "Bar").RequiredQuantity);
     }
 
@@ -2589,8 +2777,8 @@ internal static class ProductionChainTests
         Equal(new BrewingEstimate(7, 2), result.Expected.Brewing);
         Equal<decimal?>(0, result.Expected.InventoryUsed);
         Equal<decimal?>(21, result.Expected.Outputs!.Single().Quantity);
-        Equal<decimal?>(10.5m, Child(result.Expected, "Vial").RequiredQuantity);
-        Equal<decimal?>(7.5m, Child(result.Expected, "Vial").ShortageQuantity);
+        Equal<decimal?>(11m, Child(result.Expected, "Vial").RequiredQuantity);
+        Equal<decimal?>(8m, Child(result.Expected, "Vial").ShortageQuantity);
         Equal<long?>(4, Child(result.Expected, "Vial").CraftsRequired);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), result.Expected.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(15.5), result.Expected.ProductionDuration);
@@ -2621,13 +2809,13 @@ internal static class ProductionChainTests
         var partial = ProductionChainCalculator.Calculate(baseline).Expected;
         Equal(new BrewingEstimate(2, 1), partial.Brewing);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(7), partial.ProductionDuration);
-        Equal<decimal?>(2, Child(partial, "Herb").RequiredQuantity);
-        Equal<decimal?>(1, Child(partial, "Herb").ShortageQuantity);
+        Equal<decimal?>(2.2m, Child(partial, "Herb").RequiredQuantity);
+        Equal<decimal?>(1.2m, Child(partial, "Herb").ShortageQuantity);
 
         var missingCount = Request(stats with { Herblore = brewing with { BottlesPerBatch = null } });
         var unknown = ProductionChainCalculator.Calculate(missingCount).Expected;
         Equal(new BrewingEstimate(2, null), unknown.Brewing);
-        Equal<decimal?>(2, Child(unknown, "Herb").RequiredQuantity);
+        Equal<decimal?>(2.2m, Child(unknown, "Herb").RequiredQuantity);
         Equal<TimeSpan?>(null, unknown.ProductionDuration);
         Equal(false, ProductionChainCalculator.CaptureInputs(baseline).SequenceEqual(ProductionChainCalculator.CaptureInputs(missingCount)));
 
@@ -2821,9 +3009,9 @@ internal static class ProductionChainTests
         Equal<decimal?>(0, plan.Expected.InventoryUsed);
         Equal<decimal?>(4, plan.Expected.Outputs!.Single().Quantity);
         var material = Child(plan.Expected, "Lining");
-        Equal<decimal?>(3, material.RequiredQuantity);
-        Equal<long?>(2, material.CraftsRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), plan.Expected.PreparationDuration);
+        Equal<decimal?>(3.5m, material.RequiredQuantity);
+        Equal<long?>(3, material.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.5), plan.Expected.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(6), plan.Expected.ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(8), plan.Conservative.ProductionDuration);
 
@@ -2966,9 +3154,9 @@ internal static class ProductionChainTests
 
         var request = Request(inventory);
         var part = Child(ProductionChainCalculator.Calculate(request).Expected, "Part");
-        Equal<decimal?>(1.5m, part.RequiredQuantity);
+        Equal<decimal?>(1.75m, part.RequiredQuantity);
         Equal<decimal?>(1, part.InventoryUsed);
-        Equal<decimal?>(0.5m, part.ShortageQuantity);
+        Equal<decimal?>(0.75m, part.ShortageQuantity);
 
         var refreshed = Request(new ProductionInventory(null, itemBalances: balances));
         Equal(false, ProductionChainCalculator.CaptureInputs(request)
@@ -3143,10 +3331,10 @@ internal static class ProductionChainTests
         Equal<long?>(4, plan.CraftsRequired);
         Equal<decimal?>(0, plan.InventoryUsed);
         var logs = Child(plan, log);
-        Equal<decimal?>(2, logs.RequiredQuantity);
+        Equal<decimal?>(2.5m, logs.RequiredQuantity);
         Equal<decimal?>(1, logs.InventoryUsed);
-        Equal<long?>(1, logs.Gathering!.CyclesRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), plan.PreparationDuration);
+        Equal<long?>(2, logs.Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), plan.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(12), plan.ProductionDuration);
         Equal("Remaining 4 burns", ProductionPlanLabels.RemainingBurns(4));
         Equal("Remaining 1 burn", ProductionPlanLabels.RemainingBurns(1));
@@ -3183,7 +3371,7 @@ internal static class ProductionChainTests
         Equal<decimal?>(0, result.Expected.InventoryUsed);
         Equal<decimal?>(6, result.Expected.Outputs!.Single(output => output.ItemId == ash).Quantity);
         Equal<decimal?>(1.2m, result.Expected.Outputs!.Single(output => output.ItemId == "MelvorBase:Charcoal").Quantity);
-        Equal<decimal?>(2, Child(result.Expected, oak.Definition.RecipeId).RequiredQuantity);
+        Equal<decimal?>(2.5m, Child(result.Expected, oak.Definition.RecipeId).RequiredQuantity);
         Equal<long?>(null, result.Conservative.CraftsRequired);
     }
 
@@ -3618,7 +3806,7 @@ internal static class ProductionChainTests
         Equal<decimal?>(4, expected.Outputs!.Single().Quantity);
         Equal<decimal?>(2, Child(expected, "Base").RequiredQuantity);
         Equal<decimal?>(4, Child(expected, "Extra").RequiredQuantity);
-        Equal<decimal?>(4, Child(Child(expected, "Base"), "Ore").RequiredQuantity);
+        Equal<decimal?>(6, Child(Child(expected, "Base"), "Ore").RequiredQuantity);
         Equal<decimal?>(8, Child(Child(fullCost, "Base"), "Ore").RequiredQuantity);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), expected.PreparationDuration);
         Equal<TimeSpan?>(null, expected.ProductionDuration);

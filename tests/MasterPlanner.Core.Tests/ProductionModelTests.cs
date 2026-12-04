@@ -755,9 +755,9 @@ internal static class ProductionModelTests
         Equal<long?>(11, result.Conservative.CraftsRequired);
         Equal<decimal?>(45, result.Expected.Outputs!.Single().Quantity);
         Equal<decimal?>(44, result.Conservative.Outputs!.Single().Quantity);
-        Equal<decimal?>(27, result.Expected.Materials![0].RequiredQuantity);
-        Equal<decimal?>(27, result.Expected.Materials[1].RequiredQuantity);
-        Equal<decimal?>(1, result.Expected.Materials[0].ShortageQuantity);
+        Equal<decimal?>(28, result.Expected.Materials![0].RequiredQuantity);
+        Equal<decimal?>(28, result.Expected.Materials[1].RequiredQuantity);
+        Equal<decimal?>(2, result.Expected.Materials[0].ShortageQuantity);
         Equal<decimal?>(44, result.Conservative.Materials![0].RequiredQuantity);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(27), result.Expected.ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(44), result.Conservative.ProductionDuration);
@@ -817,7 +817,7 @@ internal static class ProductionModelTests
         var expectedCurrency = result.Expected.Materials!.Single(material => material.Kind == ProductionMaterialKind.Currency);
 
         Equal<decimal?>(6.6m, result.Expected.Outputs!.Single().Quantity);
-        Equal<decimal?>(3.2m, expected.RequiredQuantity);
+        Equal<decimal?>(3.6m, expected.RequiredQuantity);
         Equal<decimal?>(3, expected.ShortageQuantity);
         Equal<decimal?>(null, expectedCurrency.RequiredQuantity);
         Equal<decimal?>(8, result.Conservative.Materials!.Single(material => material.Kind == ProductionMaterialKind.Currency).RequiredQuantity);
@@ -831,8 +831,8 @@ internal static class ProductionModelTests
         var plan = Calculate("Bar", 3, stats, stock);
         var ore = plan.Expected.Materials!.Single();
 
-        Equal<decimal?>(4, ore.RequiredQuantity);
-        Equal<decimal?>(2, ore.ShortageQuantity);
+        Equal<decimal?>(4.8m, ore.RequiredQuantity);
+        Equal<decimal?>(3, ore.ShortageQuantity);
         Equal<long?>(3, plan.Expected.CraftsRequired);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(3), plan.Expected.ProductionDuration);
         Equal<decimal?>(12, plan.Conservative.Materials!.Single().RequiredQuantity);
@@ -919,7 +919,7 @@ internal static class ProductionModelTests
         Equal<long?>(null, missingFailure.Conservative.CraftsRequired);
 
         var guaranteed = Calculate("test:Meal", 2, stats with { Cooking = new CookingOutcomeSnapshot(1, null) });
-        Equal<decimal?>(1, guaranteed.Expected.Materials!.Single().RequiredQuantity);
+        Equal<decimal?>(1.5m, guaranteed.Expected.Materials!.Single().RequiredQuantity);
         Equal<decimal?>(2, guaranteed.Conservative.Materials!.Single().RequiredQuantity);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), guaranteed.Conservative.ProductionDuration);
 
@@ -942,7 +942,7 @@ internal static class ProductionModelTests
         Equal(baseline.Expected.CraftsRequired, fullCost.Expected.CraftsRequired);
         Equal<decimal?>(3, fullCost.Expected.Outputs!.Single().Quantity);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(4), fullCost.Expected.ProductionDuration);
-        Equal<decimal?>(3, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Fish").RequiredQuantity);
+        Equal<decimal?>(4.25m, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Fish").RequiredQuantity);
         Equal<decimal?>(null, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Coins").RequiredQuantity);
         Equal(true, fullCost.Expected.Materials!.All(cost => cost.RequiredQuantity == 8));
         Equal<long?>(null, fullCost.Conservative.CraftsRequired);

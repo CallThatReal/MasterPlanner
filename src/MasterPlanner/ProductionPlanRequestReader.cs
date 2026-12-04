@@ -25,12 +25,12 @@ namespace MasterPlanner;
 internal static class ProductionPlanRequestReader
 {
     public static ProductionPlanRequest? Read(Game? game, ProductionTarget target, ArtisanRecipe? selectedRecipe = null,
-        bool noPreservation = false, ProductionInventory? inventory = null, bool requireCurrentPassiveAccess = false,
+        CalculationModel? model = null, ProductionInventory? inventory = null, bool requireCurrentPassiveAccess = false,
         IEnumerable<ShopPurchaseSnapshot>? upgrades = null, UpgradeRouteSelection? upgradeRoutes = null) =>
-        Capture(game, target, selectedRecipe, noPreservation, inventory, requireCurrentPassiveAccess, upgrades, upgradeRoutes).LastOrDefault();
+        Capture(game, target, selectedRecipe, model, inventory, requireCurrentPassiveAccess, upgrades, upgradeRoutes).LastOrDefault();
 
     internal static IEnumerable<ProductionPlanRequest?> Capture(Game? game, ProductionTarget target,
-        ArtisanRecipe? selectedRecipe = null, bool noPreservation = false, ProductionInventory? inventory = null,
+        ArtisanRecipe? selectedRecipe = null, CalculationModel? model = null, ProductionInventory? inventory = null,
         bool requireCurrentPassiveAccess = false, IEnumerable<ShopPurchaseSnapshot>? upgrades = null,
         UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null)
     {
@@ -97,7 +97,7 @@ internal static class ProductionPlanRequestReader
         yield return new ProductionPlanRequest(target, inventory, recipes,
             artisan is null && cooking is null && definitions.Count == 0 ? null : definitions, gathering,
             ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess), shop, upgradeRoutes)
-        { NoPreservation = noPreservation };
+        { Model = model };
     }
 
     private static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadHerblore(

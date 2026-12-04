@@ -51,13 +51,12 @@ internal sealed class ProductionPlanView
         Visible = false,
         SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin
     };
-    private readonly CheckBox _noPreservation = new()
-    {
-        Text = "No Preservation",
-        ButtonPressed = false,
-        TooltipText = "Assume every attempt uses all its ingredients, even if it fails.",
-        SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin
-    };
+    private readonly VBoxContainer _calculationOptions = new() { Visible = false };
+    private readonly OptionButton _calculationModel = new() { FitToLongestItem = false };
+    private const string CalculationModelTooltip = "Estimates account for your current bonuses.\n\n" +
+        "Expected: Targets 95% completion confidence.\n" +
+        "Conservative: Targets 99% completion confidence.\n" +
+        "No Preservation: Assumes no ingredients are preserved.";
     private readonly CheckBox _sacrificialAnvil = new() { Text = "Sacrificial Anvil", Visible = false };
     private readonly CheckBox _guaranteedAgility = new()
     {
@@ -97,6 +96,13 @@ internal sealed class ProductionPlanView
         StyleSelector(_recipeSelector, theme);
         StyleSelector(_trapSelector, theme);
         StyleSelector(_fishingBaitSelector, theme);
+        StyleSelector(_calculationModel, theme);
+        _calculationModel.AddItem("Expected (95%)", (int)CalculationModel.Expected);
+        _calculationModel.AddItem("Conservative (99%)", (int)CalculationModel.Conservative);
+        _calculationModel.AddItem("No Preservation", (int)CalculationModel.NoPreservation);
+        _calculationModel.Select(0);
+        _calculationOptions.AddChild(Text("Calculation Model", 13));
+        _calculationOptions.AddChild(_calculationModel);
         _huntingBait.AddThemeConstantOverride("icon_max_width", RecipeIconWidth);
         Root.AddThemeConstantOverride("separation", RowGap);
         _breakdown.AddThemeConstantOverride("separation", RowGap);
@@ -107,11 +113,8 @@ internal sealed class ProductionPlanView
         Root.AddChild(_trapSelector);
         Root.AddChild(_fishingBaitSelector);
         Root.AddChild(_huntingBait);
-        var productionOptions = new HBoxContainer();
-        productionOptions.AddThemeConstantOverride("separation", 12);
-        productionOptions.AddChild(_noPreservation);
-        productionOptions.AddChild(_sacrificialAnvil);
-        Root.AddChild(productionOptions);
+        Root.AddChild(_calculationOptions);
+        Root.AddChild(_sacrificialAnvil);
         Root.AddChild(_huntingRanking);
         Root.AddChild(_breakdown);
         var disclaimer = WrappedText(SurvivalDisclaimer);
@@ -129,21 +132,21 @@ internal sealed class ProductionPlanView
         _trapSelector.ItemSelected += index => TrapSelected?.Invoke((int)index);
         _fishingBaitSelector.ItemSelected += index => FishingBaitSelected?.Invoke((int)index);
         _huntingBait.Toggled += useBait => HuntingBaitSelected?.Invoke(useBait);
-        _noPreservation.Toggled += _ => PreservationChanged?.Invoke();
+        _calculationModel.ItemSelected += _ => CalculationModelChanged?.Invoke();
         _sacrificialAnvil.Toggled += value => SacrificialAnvilChanged?.Invoke(value);
     }
 
     public VBoxContainer Root { get; } = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
     public VBoxContainer Summary { get; } = new();
     public void SetFindingBestMethod(bool finding) => _huntingRanking.Visible = finding;
-    public bool NoPreservation => _noPreservation.ButtonPressed;
+    public CalculationModel Model => (CalculationModel)_calculationModel.GetSelectedId();
     public event Action<int>? RecipeSelected;
     public event Action<bool>? GuaranteedAgilityChanged;
     public event Action<bool>? IncludeArenasChanged;
     public event Action<int>? TrapSelected;
     public event Action<int>? FishingBaitSelected;
     public event Action<bool>? HuntingBaitSelected;
-    public event Action? PreservationChanged;
+    public event Action? CalculationModelChanged;
     public event Action<bool>? SacrificialAnvilChanged;
 
     public void SetSacrificialAnvil(bool visible, bool eligible = false, bool selected = false, string? reason = null)
@@ -172,7 +175,6 @@ internal sealed class ProductionPlanView
             image.Resize(Math.Max(1, (int)Math.Round(image.GetWidth() * scale)),
                 Math.Max(1, (int)Math.Round(image.GetHeight() * scale)), Image.Interpolation.Nearest);
             var resized = ImageTexture.CreateFromImage(image);
-            _noPreservation.AddThemeIconOverride(state, resized);
             _huntingBait.AddThemeIconOverride(state, resized);
             _sacrificialAnvil.AddThemeIconOverride(state, resized);
             _guaranteedAgility.AddThemeIconOverride(state, resized);
@@ -273,7 +275,7 @@ internal sealed class ProductionPlanView
     {
         ClearChildren(_staticLootSource);
         _staticLootSource.Hide();
-        _noPreservation.Show();
+        _calculationOptions.Show();
         _guaranteedAgility.Hide();
         _includeArenas.Hide();
         SetSacrificialAnvil(false);
@@ -288,7 +290,7 @@ internal sealed class ProductionPlanView
     public void ShowCompletion(string progress, string message)
     {
         Clear();
-        _noPreservation.Hide();
+        _calculationOptions.Hide();
 
         var badge = new Control
         {
@@ -330,7 +332,7 @@ internal sealed class ProductionPlanView
 
     public void ShowEquipmentStatus(Game game, Item item, EquipmentMastery.Status status, bool toolbelt)
     {
-        _noPreservation.Hide();
+        _calculationOptions.Hide();
         var row = RowWithIcon(item.Icon, 36);
         var labels = RowLabels(row);
         labels.AddChild(NameLabel(item.DisplayName.GetPluralText(1)));
@@ -351,7 +353,7 @@ internal sealed class ProductionPlanView
         RecipeRequirementGroup? equipRequirements, EquipmentLoot.SourceControl presentation, bool unlocked,
         ThievingReader.EquipmentOdds? thieving = null)
     {
-        _noPreservation.Hide();
+        _calculationOptions.Hide();
         var row = RowWithIcon(item.Icon, 36);
         var labels = RowLabels(row);
         var single = presentation == EquipmentLoot.SourceControl.StaticRow;
@@ -530,7 +532,7 @@ internal sealed class ProductionPlanView
 
     public void ShowEquipmentSourceUnavailable()
     {
-        _noPreservation.Hide();
+        _calculationOptions.Hide();
         _breakdown.AddChild(WrappedText("Acquisition source unavailable."));
     }
 
@@ -577,7 +579,7 @@ internal sealed class ProductionPlanView
     {
         ClearChildren(Summary);
         ClearBreakdown();
-        _noPreservation.Hide();
+        _calculationOptions.Hide();
         SetRecipeOptions(options, selected);
         _guaranteedAgility.SetPressedNoSignal(guaranteedOnly);
         _guaranteedAgility.Show();
@@ -672,9 +674,10 @@ internal sealed class ProductionPlanView
     {
         ClearChildren(Summary);
         ClearBreakdown();
-        _noPreservation.Visible = gathering is null && expected.CanUsePreservation;
         var upgrade = target.ItemUpgradeId is not null;
         var fixedShop = (omitTimings || expected.ShopPurchase is not null) && !expected.HasProductionEstimate;
+        _calculationOptions.Visible = gathering is null && chestKey is null && !fixedShop &&
+            (!upgrade || expected.HasProductionEstimate);
         var items = game.Data.GetDataRegistryOutput<Item>();
         var currencies = game.Data.GetDataRegistryOutput<Currency>();
         var appearance = FindAppearance(expected);
@@ -755,13 +758,9 @@ internal sealed class ProductionPlanView
                 locked: expected.IsLocked);
         var timedUpgrade = upgrade && chestKey is null && timing.Preparation is { Ticks: > 0 };
         var lockedNote = chestKey is null && !agility && !fixedShop && HasLockedSteps(expected);
-        var modifierNote = chestKey is null && gathering is null && !fixedShop && (!upgrade || expected.HasProductionEstimate)
-            ? NoPreservation && (!upgrade || expected.CanUsePreservation)
-                ? "Preservation is off for this estimate." : "Estimates account for your current bonuses."
-            : null;
         if (timedUpgrade)
             AddTimings(timing, null, false,
-                ProductionPlanLabels.UpgradePreparationTooltip(lockedNote, timing.ExclusionNote, modifierNote),
+                ProductionPlanLabels.UpgradePreparationTooltip(lockedNote, timing.ExclusionNote, null),
                 preparationOnly: true);
         else if (!upgrade && !omitTimings && !fixedShop)
             AddTimings(timing, expected.ProductionDuration, gathering is not null, completionTooltip);
@@ -773,8 +772,6 @@ internal sealed class ProductionPlanView
             _breakdown.AddChild(WrappedText("Estimated time excludes obtaining and equipping additional sightings logs."));
         if (progressNote is not null)
             _breakdown.AddChild(WrappedText(progressNote));
-        if (!timedUpgrade && modifierNote is not null)
-            _breakdown.AddChild(WrappedText(modifierNote));
         const string agilityDamage = AgilityDamageWarning + " " + SurvivalDisclaimer;
         var visibleGaps = expected.DataGaps.Where(gap => gap.Reason != ThievingDamageGap &&
             (!agility || gap.Reason != agilityDamage) &&
@@ -795,10 +792,10 @@ internal sealed class ProductionPlanView
         if (gathering is not null && expected.Ingredients is not { Count: > 0 })
             return;
 
-        var heading = Text("Required Materials", 14, bold: true);
-        heading.HorizontalAlignment = HorizontalAlignment.Center;
-        AddonWindow.ApplyParchmentHeading(heading);
-        _breakdown.AddChild(heading);
+        _breakdown.AddChild(InformationHeading("Required Materials",
+            _calculationOptions.Visible ? CalculationModelTooltip : null, fontSize: 14, bold: true, parchment: true));
+        if (_calculationOptions.Visible && expected.HasConfidenceFallback)
+            _breakdown.AddChild(WrappedText("Whole-plan confidence unavailable. Unsupported steps use the existing estimate."));
         if (expected.Ingredients is not { Count: > 0 } materials)
         {
             _breakdown.AddChild(Text(expected.Ingredients is null ||
@@ -1096,11 +1093,13 @@ internal sealed class ProductionPlanView
         return equivalent is null ? percent : $"{percent} · {equivalent}";
     }
 
-    private Control InformationHeading(string heading, string? tooltip, int fontSize = 12, bool bold = false)
+    private Control InformationHeading(string heading, string? tooltip, int fontSize = 12, bool bold = false, bool parchment = false)
     {
         var title = TruncatedText(heading, fontSize, bold: bold);
         title.HorizontalAlignment = HorizontalAlignment.Center;
         const string infoIcon = "res://Assets/Icons/info.png";
+        if (parchment)
+            AddonWindow.ApplyParchmentHeading(title);
         if (tooltip is null)
             return title;
         if (!ResourceLoader.Exists(infoIcon) || ResourceLoader.Load<Texture2D>(infoIcon) is not { } icon)
@@ -1126,7 +1125,13 @@ internal sealed class ProductionPlanView
             MouseFilter = Control.MouseFilterEnum.Stop,
             TooltipText = tooltip
         });
-        return row;
+        if (!parchment || !title.HasThemeStyleboxOverride("normal"))
+            return row;
+        var banner = new PanelContainer();
+        banner.AddThemeStyleboxOverride("panel", title.GetThemeStylebox("normal"));
+        title.RemoveThemeStyleboxOverride("normal");
+        banner.AddChild(row);
+        return banner;
     }
 
     private void AddTimings(TimingSummary timing, TimeSpan? production, bool gathering, string? completionTooltip,
