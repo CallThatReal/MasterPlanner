@@ -1,6 +1,6 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. The production material budgeting models described below apply to the current development version, planned for V0.4.1.
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner 0.4.1, which supports 1,522 assigned mastery objectives.
 
 ## Contents
 
@@ -47,7 +47,7 @@ Each recipe uses its own effective stats. The planner budgets supported output a
 
 Preparation time reflects the selected material budget. Production time remains an expected estimate for the objective. The combined displayed duration is therefore not a completion-time percentile. Actual preparation and production can vary.
 
-When an essential outcome cannot support the confidence calculation (for example, random loot acquisition or Sacrificial Anvil credit), the planner uses its available fallback estimates and explicitly indicates that whole-plan confidence is unavailable. Green material quantities indicate stock covers the displayed requirement, not a guarantee of completing the run. Untimed acquisition and other existing exclusions still apply.
+When an essential outcome cannot support the confidence calculation (for example, random loot acquisition or Sacrificial Anvil credit), the planner uses its available fallback estimates and indicates that whole-plan confidence is unavailable in the Required Materials information tooltip. The same tooltip identifies unavailable preparation timing where applicable. Green material quantities indicate stock covers the displayed requirement, not a guarantee of completing the run. Untimed acquisition and other existing exclusions still apply.
 
 ## Woodcutting
 
@@ -73,7 +73,25 @@ The planner rounds the shortage divided by yield up to whole trees, then multipl
 
 Damage objectives credit applied damage up to remaining tree HP and stop at the target, including a partial final tree. Instant Cut is assumed to credit remaining HP. Forecasts start from a fresh tree and use the strongest standalone speedup.
 
-Gold-value objectives include primary products, sticks, nests and seeds at native base sell values. Effective per-hit and per-cut reward chances and eligible doubling are applied once, including rewards on finishing hits and Instant Cut. Finite Overgrowth stacks are tracked independently per bush; the final stack boosts both finishing-hit and cut rewards. Replenishment is not forecast. Whole-cut timing is approximate because the objective can finish mid-cut and rare rewards can cause substantial variance.
+Gold-value objectives include primary products, sticks, nests and seeds at native base sell values. Effective per-hit and per-cut reward chances and eligible doubling are applied once, including rewards on finishing hits and Instant Cut. Finite Overgrowth stacks are tracked independently per bush; the final stack boosts both finishing-hit and cut rewards. Every completed bush cut spends a stack while Overgrowth is active, regardless of incidental drops. Replenishment is not forecast. Whole-cut timing is approximate because the objective can finish mid-cut and rare rewards can cause substantial variance.
+
+### Stick objectives
+
+The four Stick objectives use native remaining items-gained progress. Existing banked Sticks do not reduce the target. The model uses effective per-hit reward chances, quantities, hit timing and applicable item doubling, including the finishing hit. Overgrowth adds one Stick to each successful Stick reward before applicable item doubling; the model uses effective boosted quantities without applying the same bonus again. A stack is spent on each completed bush cut, even when no Sticks are awarded. The last stack applies through the finishing hit, and ordinary reward rates resume afterward. Larger forecasts use bounded approximations. No replenishment or completion-time confidence percentile is forecast.
+
+### Skill-level objectives
+
+Level plans use current native Woodcutting XP, the character's native XP table and level cap, and effective XP per completed cut. XP is awarded only on completion, including Instant Cut. Whole cuts are required to meet the remaining XP target; excess XP carries across level thresholds. Exact live XP award quantities and all bonus interactions have not been independently verified.
+
+Recommended Route compares eligible paths through future Woodcutting level unlocks where effective statistics are available. External prerequisites remain at their current state: for example, reaching Woodcutting level 80 does not fulfill Ashen Tree's Agility completion requirement. The bounded search (up to 4,096 states) retains the best viable fixed-activity forecast as a fallback; global optimality is not guaranteed. Within a forecast unrelated bonuses remain at their captured values rather than projecting future equipment changes, purchases or independent progression.
+
+### Recommendations and limitations
+
+GP and Stick Recommended Route compares the full remaining objective duration across eligible unlocked nonquest activities, including finite Overgrowth and the change in reward rates when it runs out. Ranking uses unrounded durations, with native order for ties. It does not select solely by GP/hour or drop chance and does not change recursive acquisition source selection. Ordinary locked activities remain available for manual planning with prerequisites; unavailable effective statistics may prevent an estimate.
+
+All three Recommended Route planners reevaluate on relevant changes to actual progression, equipment, bonuses, supplies or eligibility. Manual choices persist across refreshes and reopening during the session. Actual changes are read again; the fixed-bonus assumption within a forecast does not prevent live recalculation. Planner selections do not change gameplay.
+
+GP and Stick estimates remain approximate: expected yields and bounded stopping-time models do not establish a completion-time confidence percentile. Joint hit-modifier behavior and the treatment of some incidental quantity bonuses under ordinary doubling remain unverified; the existing strongest-standalone hit model is retained. The dedicated seed and nest objectives remain unsupported, although their applicable incidental rewards contribute to GP estimates.
 
 ## Mining
 

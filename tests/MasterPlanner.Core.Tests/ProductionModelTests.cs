@@ -28,11 +28,14 @@ internal static class ProductionModelTests
         (nameof(PlannerLabelsRoundDisplayedDurationUp), PlannerLabelsRoundDisplayedDurationUp),
         (nameof(AgilityCompletionTooltipShowsWholePaidEntries), AgilityCompletionTooltipShowsWholePaidEntries),
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
+        (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
+        (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
         (nameof(AgilityTrapCapNoteUsesNativePercentage), AgilityTrapCapNoteUsesNativePercentage),
         (nameof(PlannerLabelsKeepOnlyDistinctAcquisitionInformation), PlannerLabelsKeepOnlyDistinctAcquisitionInformation),
         (nameof(MasteryCompletionKeepsOneMessageUntilClose), MasteryCompletionKeepsOneMessageUntilClose),
         (nameof(MasteryCompletionDisplaysActualProgress), MasteryCompletionDisplaysActualProgress),
         (nameof(HerbloreManualRecipeSelectionSurvivesReopeningAndReordering), HerbloreManualRecipeSelectionSurvivesReopeningAndReordering),
+        (nameof(WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault), WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault),
         (nameof(EquipmentMasteryRefreshReplacesAcquisitionWithOwnedStatusAndNativeCompletion), EquipmentMasteryRefreshReplacesAcquisitionWithOwnedStatusAndNativeCompletion),
         (nameof(EquipmentMasteryBankMessagesStayStableAcrossRefreshesUntilClose), EquipmentMasteryBankMessagesStayStableAcrossRefreshesUntilClose),
         (nameof(EquipmentMasteryStageOnePlanEligibilityExcludesUnsupportedObjectives), EquipmentMasteryStageOnePlanEligibilityExcludesUnsupportedObjectives),
@@ -152,6 +155,31 @@ internal static class ProductionModelTests
         Equal("Trap success chance is capped at 91%.", ProductionPlanLabels.AgilityTrapSuccessCap(.91));
     }
 
+    private static void WoodcuttingTooltipsDescribeCompletionEstimates()
+    {
+        Equal("Approximate time using current bonuses and Overgrowth.\n\nRewards vary, and the objective can finish before the last cut.",
+            ProductionPlanLabels.WoodcuttingGoldTooltip);
+        Equal("Recommended routes account for trees and bushes unlocked as you level up, where possible.",
+            ProductionPlanLabels.WoodcuttingLevelTooltip);
+    }
+
+    private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()
+    {
+        const string models = "Estimates account for your current bonuses.\n\n" +
+            "Expected: Targets 95% completion confidence.\n" +
+            "Conservative: Targets 99% completion confidence.\n" +
+            "No Preservation: Assumes no ingredients are preserved.";
+        const string preparation = "Preparation time is unavailable. Production excludes untimed acquisition.";
+        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, false));
+        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, true));
+        Equal(preparation, ProductionPlanLabels.RequiredMaterialsTooltip(false, preparation, false));
+        Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false));
+        Equal(models + "\n\nWhole-plan confidence unavailable.",
+            ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true));
+        Equal(models + "\n\n" + preparation + "\n\nWhole-plan confidence unavailable.",
+            ProductionPlanLabels.RequiredMaterialsTooltip(true, preparation, true));
+    }
+
     private static void AgilityTechniqueTooltipSeparatesRecommendationAndEstimate()
     {
         Equal("Recommendations update as your Agility and technique levels increase.\n\n" +
@@ -222,6 +250,20 @@ internal static class ProductionModelTests
         Equal(0, selection.Restore("FishingPotions", ["P2-A", "P2-B"], 0));
         Equal("Est. batches 2", ProductionPlanLabels.BrewingBatches(2));
         Equal("Est. batches Unavailable", ProductionPlanLabels.BrewingBatches(null));
+    }
+
+    private static void WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault()
+    {
+        var selection = new MasteryRecipeSelection();
+        string[] methods = ["", "Oak", "Ashen"];
+        Equal(0, selection.Restore("Gold", methods, 0));
+        selection.Remember("Gold", "Ashen");
+        Equal(2, selection.Restore("Gold", methods, 0));
+        Equal(1, selection.Restore("Gold", ["", "Ashen", "Oak"], 0));
+        Equal(0, selection.Restore("Gold", ["", "Oak"], 0));
+        Equal(0, selection.Restore("Level", methods, 0));
+        selection.Remember("Gold", "");
+        Equal(0, selection.Restore("Gold", methods, 0));
     }
 
     private static void EquipmentSourceOptionsHandleUnselectedAndManualSelection()

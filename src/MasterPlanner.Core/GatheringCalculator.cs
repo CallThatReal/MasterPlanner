@@ -230,7 +230,8 @@ internal static class GatheringCalculator
         return new Estimate(cuts, boostedOutput + depletedCuts.Value * depletedYield.Value, duration,
             duration is null ? [new(activity.ActivityId, "Effective Woodcutting duration is unavailable.")] : [])
         {
-            OvergrowthSpent = Math.Min(stacks, cuts)
+            OvergrowthSpent = Math.Min(stacks, cuts),
+            IsApproximate = !conservative
         };
 
         decimal? Yield(bool overgrown)
@@ -841,7 +842,7 @@ internal static class GatheringCalculator
         _ => null
     };
 
-    private static double? HitsPerTree(WoodcuttingCycle tree, bool conservative, long? damageTarget = null)
+    internal static double? HitsPerTree(WoodcuttingCycle tree, bool conservative, long? damageTarget = null)
     {
         if (tree.Health is not > 0)
             return null;
@@ -850,6 +851,8 @@ internal static class GatheringCalculator
         var target = damageTarget ?? health;
         if (conservative || health == 1)
             return target;
+        if (damageTarget is null)
+            return WoodcuttingRewardHitModel(tree)?.Hits;
 
         if (!IsProbability(tree.RawDoubleDamage) || !IsProbability(tree.RawInstantCut) || !IsProbability(tree.RawWeakSpot))
             return null;
@@ -872,6 +875,29 @@ internal static class GatheringCalculator
         double SumHits(int boostedDamage, double chance) =>
             (fullTrees == 0 ? 0 : fullTrees * ExpectedDamageHits(health, boostedDamage, chance)) +
             (finalDamage == 0 ? 0 : ExpectedDamageHits((int)finalDamage, boostedDamage, chance));
+    }
+
+    internal static (int Damage, double Chance, double Hits)? WoodcuttingRewardHitModel(WoodcuttingCycle tree)
+    {
+        if (tree.Health is not > 0)
+            return null;
+        var health = tree.Health.Value;
+        if (health == 1)
+            return (1, 0, 1);
+        if (!IsProbability(tree.RawDoubleDamage) || !IsProbability(tree.RawInstantCut) || !IsProbability(tree.RawWeakSpot))
+            return null;
+
+        // Match the established strongest standalone modifier for a full cut.
+        var instant = tree.RawInstantCut!.Value;
+        var best = (Damage: health, Chance: instant, Hits: ExpectedDamageHits(health, health, instant));
+        var doubled = tree.RawDoubleDamage!.Value;
+        var doubleHits = ExpectedDamageHits(health, 2, doubled);
+        if (doubleHits < best.Hits)
+            best = (2, doubled, doubleHits);
+        var weak = tree.RawWeakSpot!.Value;
+        var weakDamage = 3 + health / 10;
+        var weakHits = ExpectedDamageHits(health, weakDamage, weak);
+        return weakHits < best.Hits ? (weakDamage, weak, weakHits) : best;
     }
 
     private static double ExpectedDamageHits(int health, int boostedDamage, double chance)

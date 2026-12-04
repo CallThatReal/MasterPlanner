@@ -57,8 +57,9 @@ using MasterPlanner.GameIntegration;
 
 namespace MasterPlanner;
 
-internal sealed class MasteryPlan(ModContext context)
+internal sealed partial class MasteryPlan(ModContext context)
 {
+    private SceneTree PlannerTree => context.Tree;
     private sealed record Objective(string Title, string? ItemId = null, string? ItemGainedRecipeId = null,
         ICategorizedRecipe<RecipeCategory>[]? Recipes = null, bool ShowRecipeChoice = false,
         GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null);
@@ -82,7 +83,11 @@ internal sealed class MasteryPlan(ModContext context)
     private sealed record GatheringChoice(string Id, string Name, Texture2D? Icon, string? CourseId = null, string? Location = null);
     private sealed record GatheringObjective(string SkillId, string Unit, GatheringChoice[] Choices,
         string? RareItemId = null, string? AgilityRewardItemId = null, bool RequireFailureFreeCapture = false,
-        string? RequiredHuntingBaitId = null);
+        string? RequiredHuntingBaitId = null, int? WoodcuttingLevel = null)
+    {
+        public bool UsesWoodcuttingRoutes => SkillId == "MelvorBase:Woodcutting" &&
+            (Unit is "GP" or "sticks" || WoodcuttingLevel.HasValue);
+    }
 
     private const string PercentPath = "MainContainer/HBoxContainer2/PercentProgress";
     private const string ObjectivePath = "MainContainer/UpperMargins/HBoxContainer/VBoxContainer/GoalDescription";
@@ -210,6 +215,7 @@ internal sealed class MasteryPlan(ModContext context)
 
     public void Suspend()
     {
+        StopWoodcuttingRoutes();
         StopHuntingRanking();
         StopRecipeRanking();
         ClearButtons();
@@ -242,6 +248,7 @@ internal sealed class MasteryPlan(ModContext context)
 
     private void ResetPlan(bool keepFishingBait = false)
     {
+        StopWoodcuttingRoutes();
         _equipmentLootChoices = [];
         _equipmentLootSelection = null;
         StopHuntingRanking();
@@ -319,6 +326,7 @@ internal sealed class MasteryPlan(ModContext context)
                     if (equipment || FindCookingRecipes(task).Any() || FindArtisanGoalRecipes(task).Any() || FindHerbloreRecipes(task).Any() ||
                         FindFiremakingRecipes(task).Any() || FindValueRecipes(task).Any() || IsGatheringGoal(task) ||
                         ReadThievingObjective(task) is not null || ReadAgilityObjective(task) is not null ||
+                        ReadWoodcuttingLevelObjective(task) is not null || ReadWoodcuttingStickObjective(task) is not null ||
                         FindArtisanItemObjective(task) is not null)
                         yield return (id, view, IsComplete(task, equipment));
                 }
@@ -672,7 +680,9 @@ internal sealed class MasteryPlan(ModContext context)
                 return;
             }
 
-            if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
+            if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ??
+                 ReadWoodcuttingStickObjective(task) ??
+                 ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
                 return;
 
             ResetPlan(keepFishingBait: objective.Gathering?.SkillId == "MelvorBase:Fishing" &&
@@ -682,6 +692,8 @@ internal sealed class MasteryPlan(ModContext context)
             if (objective.Recipes is { } recipes)
                 _selectedRecipe = _recipeSelection.Restore(id, recipes.Select(recipe => recipe.Id).ToArray(),
                     Math.Max(0, Array.FindIndex(recipes, recipe => !IsLocked(recipe))));
+            else if (objective.Gathering is { UsesWoodcuttingRoutes: true } woodcutting)
+                _selectedRecipe = _recipeSelection.Restore(id, WoodcuttingOptionIds(woodcutting), 0);
             else if (objective.Gathering is { Choices.Length: > 1 } gathering)
             {
                 var activities = ReadMasteryActivities(game, gathering).ToArray();
@@ -785,8 +797,18 @@ internal sealed class MasteryPlan(ModContext context)
             return;
         }
         if (_window is not { Visible: true } || _complete || GameAccess.IsComputingOffline ||
-            _selection is not { Objective: { ShowRecipeChoice: true } objective } ||
-            index < 0 || index >= (objective.AgilityLevel is not null ? (_techniqueRequest?.Courses.Count ?? 0) + 1 :
+            _selection is not { Objective: { ShowRecipeChoice: true } objective })
+            return;
+        if (objective.Gathering is { UsesWoodcuttingRoutes: true } woodcutting)
+        {
+            if (index < 0 || index > woodcutting.Choices.Length || index == _selectedRecipe)
+                return;
+            _selectedRecipe = index;
+            _recipeSelection.Remember(_selection.Value.Id, WoodcuttingOptionIds(woodcutting)[index]);
+            RefreshManually();
+            return;
+        }
+        if (index < 0 || index >= (objective.AgilityLevel is not null ? (_techniqueRequest?.Courses.Count ?? 0) + 1 :
                 objective.Gathering?.Choices.Length ?? objective.Recipes?.Length ?? 0) ||
             index == _selectedRecipe && _huntingRanking is null && _recipeRanking is null)
             return;
@@ -1311,6 +1333,7 @@ internal sealed class MasteryPlan(ModContext context)
 
     private void RefreshManually()
     {
+        StopWoodcuttingRoutes();
         StopRecipeRanking();
         if (GameAccess.IsComputingOffline)
         {
@@ -1519,6 +1542,11 @@ internal sealed class MasteryPlan(ModContext context)
             }
             if (selection.Objective.Gathering is { } gathering)
             {
+                if (gathering.UsesWoodcuttingRoutes)
+                {
+                    RefreshWoodcuttingRoutes(game, selection.Task, gathering);
+                    return;
+                }
                 var choice = gathering.Choices[_selectedRecipe];
                 var (current, required) = ReadObjectiveProgress(selection.Task);
                 var progress = RemainingTarget(choice.Id, current, required, gathering.SkillId);
@@ -1683,6 +1711,14 @@ internal sealed class MasteryPlan(ModContext context)
     private static IEnumerable<GatheringActivitySnapshot> ReadMasteryActivities(Game game, GatheringObjective objective,
         string? selected = null)
     {
+        if (objective.SkillId == "MelvorBase:Woodcutting")
+            return game.Entities.TryGetObjectById(objective.SkillId, out var woodcuttingEntity) &&
+                woodcuttingEntity is WoodcuttingEntity woodcutting
+                ? woodcutting.Action.Config.Recipes.Where(recipe => !IsQuestWoodcuttingRecipe(recipe))
+                    .Select(recipe => GatheringSourceReader.ReadWoodcuttingActivity(woodcutting.Action, recipe,
+                        woodcutting.Action.Trees.GetValueOrDefault(recipe), includeRewards: false,
+                        includeTiming: selected is null || recipe.Id == selected))
+                : [];
         if (objective.SkillId == "MelvorBase:Agility")
             return game.Entities.TryGetObjectById(objective.SkillId, out var agilityEntity) && agilityEntity is AgilityEntity agility
                 ? objective.Choices.Select(choice => AgilityCourseReader.Read(agility, choice.CourseId ?? choice.Id,
@@ -1802,10 +1838,8 @@ internal sealed class MasteryPlan(ModContext context)
                 (g.Recipe is { } tree ? new[] { tree } : g.Component.Config.Recipes.AsEnumerable())
                     .Where(recipe => !IsQuestWoodcuttingRecipe(recipe))
                     .Select(recipe => new GatheringChoice(recipe.Id, recipe.DisplayName.Text, recipe.Icon)).ToArray()),
-            GainItemValueGoal { Component: WoodcuttingActionComponent woodcutting } => Make(woodcutting.Entity.Id,
-                "GP", "Gather products worth GP", woodcutting.Config.Recipes
-                    .Where(recipe => !IsQuestWoodcuttingRecipe(recipe))
-                    .Select(recipe => new GatheringChoice(recipe.Id, recipe.DisplayName.Text, recipe.Icon)).ToArray()),
+            GainItemValueGoal { Component: WoodcuttingActionComponent { Entity: WoodcuttingEntity woodcutting } } =>
+                WoodcuttingObjective(woodcutting, "GP", "Gather products worth GP"),
             GainItemValueGoal { Component: MiningActionComponent mining } => Make(mining.Entity.Id,
                 "GP", "Mine products worth GP", mining.Config.Recipes
                     .Where(recipe => !GatheringSourceReader.IsQuestMiningRecipe(recipe))
@@ -1842,13 +1876,8 @@ internal sealed class MasteryPlan(ModContext context)
                 Gathering: new(skill, unit, choices, RequireFailureFreeCapture: requireFailureFreeCapture, RequiredHuntingBaitId: requiredBaitId));
     }
 
-    private static bool IsQuestWoodcuttingRecipe(WoodcuttingRecipe recipe)
-    {
-        ConditionGroup?[] groups = [recipe.Requirements, recipe.DisplayRequirements,
-            recipe.Category?.Requirements, recipe.Category?.DisplayRequirements];
-        return groups.OfType<ConditionGroup>().Any(group => group.Conditions.Any(condition =>
-            condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
-    }
+    private static bool IsQuestWoodcuttingRecipe(WoodcuttingRecipe recipe) =>
+        ArtisanRecipeReader.HasQuestRequirements(GatheringSourceReader.WoodcuttingRequirements(recipe));
 
     private static GatheringActivitySnapshot? FindGatheringActivity(IEnumerable<GatheringActivitySnapshot> activities,
         GatheringObjective objective, GatheringChoice choice) => activities.FirstOrDefault(activity =>
@@ -1860,6 +1889,7 @@ internal sealed class MasteryPlan(ModContext context)
 
     private void CompletePlan(AddonWindow window, ProductionPlanView view, double? current, double? required)
     {
+        StopWoodcuttingRoutes();
         StopHuntingRanking();
         StopRecipeRanking();
         _complete = true;
@@ -2566,6 +2596,9 @@ internal sealed class MasteryPlan(ModContext context)
         if (task.ConditionGoal is LevelCondition { Component.Entity: AgilityEntity skill } agilityLevel &&
             ReferenceEquals(skill.Experience, agilityLevel.Component))
             return (skill.Experience.Level, agilityLevel.Level);
+        if (task.ConditionGoal is LevelCondition { Component.Entity: WoodcuttingEntity woodcutting } woodcuttingLevel &&
+            ReferenceEquals(woodcutting.Experience, woodcuttingLevel.Component))
+            return (woodcutting.Experience.Level, woodcuttingLevel.Level);
         return (null, null);
     }
 
