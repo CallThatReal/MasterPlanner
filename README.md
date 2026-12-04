@@ -56,7 +56,7 @@ MasterPlanner requires no other addon. Game or loader updates may require compat
 
 ## Installation and Updates
 
-MasterPlanner is packaged separately from the mod loader. Public downloads are not yet available.
+MasterPlanner is packaged separately from the mod loader. Download the latest release from [GitHub Releases](https://github.com/CallThatReal/MasterPlanner/releases) or [Nexus Mods](https://www.nexusmods.com/melvoridle2/mods/88).
 
 1. Install [Melvor Mod Loader](https://falorfrozen-cmd.github.io/MelvorModLoader/players/install) following its installation instructions.
 2. Close the game.
@@ -104,4 +104,4 @@ Developed with AI-assisted implementation, human-directed requirements and archi
 
 Copyright (C) 2026 MasterPlanner contributors.
 
-Public binary releases will provide access to their exact Corresponding Source, including the covered source code, required build and installation files, and applicable license notices, at no additional charge. Source access instructions will accompany each download. The game and loader must be obtained separately under their own terms.
+Source code, build instructions and applicable license notices are available through the public MasterPlanner repository. Use the Git tag corresponding to your downloaded release to access its source version. The game and loader must be obtained separately under their own terms.

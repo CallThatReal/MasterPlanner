@@ -21,7 +21,8 @@ NOTES = "# Release\n\n- Native planning updates."
 TAGGED_FILES = {"Directory.Build.props": f"<Project><Version>{VERSION}</Version></Project>".encode(),
                 "LICENSE": b"license", "LICENSE-EXCEPTION": b"exception"}
 OLD = {"id": "100", "version": "0.4.0", "file": {"id": release.FILE_ID}, "position": "1",
-       "category": "main", "is_primary": True, "supports_mod_managers": False}
+       "category": "main", "is_primary": True, "supports_mod_managers": False,
+       "size_in_bytes": 332192, "security_scan_status": "cleared"}
 MOD = {"id": release.MOD_ID, "status": "hidden", "version": "0.4.0",
        "main_file_version": {"id": OLD["id"], "is_primary": True}}
 DEPENDENCIES = {
@@ -66,7 +67,16 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_published_prerelease_and_annotated_tag(self):
         result = self.identity()
-        self.assertEqual((VERSION, SHA, NOTES), (result["version"], result["commit"], result["changelog"]))
+        self.assertEqual((VERSION, SHA, "Native planning updates."),
+                         (result["version"], result["commit"], result["changelog"]))
+
+    def test_changelog_conversion_preserves_instructions_and_literal_content(self):
+        markdown = ("## MasterPlanner V0.4.1\r\n\r\n### New Features\r\n"
+                    "- **New routes** for _sticks_.\r\n+ See [the guide](https://example.com/help).\r\n"
+                    "\r\n### Updating\r\n1. Close the game.\r\n2. Delete `mods/MasterPlanner_*`.")
+        self.assertEqual("NEW FEATURES\nNew routes for sticks.\nSee the guide (https://example.com/help)."
+                         "\n\nUPDATING\n1. Close the game.\n2. Delete mods/MasterPlanner_*.",
+                         release.plain_changelog(markdown, "0.4.1"))
 
     def test_rejects_draft_moved_tag_wrong_identity_and_bad_digest(self):
         for changes in ({"draft": True}, {"target_commitish": "main"}, {"target_commitish": TAG_SHA},
@@ -278,8 +288,9 @@ class NexusChecks(unittest.TestCase):
     def test_post_upload_and_partial_failures(self):
         meta = {"version": VERSION, "asset": asset(make_zip()), "changelog": NOTES}
         new = dict(OLD, id="101", version=VERSION, position="2", size_in_bytes=meta["asset"]["size"])
-        old = dict(OLD, is_primary=False)
-        mod = dict(MOD, version=VERSION, main_file_version={"id": "101", "is_primary": True})
+        old = dict(OLD, is_primary=False, category="old_version")
+        mod = dict(MOD, version=VERSION, main_file_version={
+            "id": "101", "is_primary": True, "supports_mod_managers": False})
         logs = [{"version": VERSION, "entries": [NOTES]}]
         with self.mock_api():
             previous = release.nexus_preflight(VERSION)
@@ -289,17 +300,50 @@ class NexusChecks(unittest.TestCase):
             with self.assertRaisesRegex(release.CheckFailed, "did not confirm all writes"):
                 release.verify_nexus(meta, previous, "failure", "101")
         with self.mock_api(versions=(dict(old, version="0.4.0-alpha"), new), logs=logs, mod=mod):
-            with self.assertRaisesRegex(release.CheckFailed, "retained V0.4.0"):
+            with self.assertRaisesRegex(release.CheckFailed, "predecessor version changed"):
                 release.verify_nexus(meta, {**previous, "controlled": True}, "success", "101")
         for changes, error in (
                 ({"logs": []}, "single changelog"),
                 ({"logs": [{"version": VERSION, "entries": [NOTES, NOTES]}]}, "single changelog"),
-                ({"versions": (dict(old, category="archived"), new)}, "category"),
+                ({"logs": [{"version": VERSION, "entries": ["Different notes"]}]}, "differs from the converted"),
+                ({"versions": (dict(old, category="archived"), new)}, "neither Main nor retained Old"),
+                ({"versions": (dict(old, category="removed"), new)}, "neither Main nor retained Old"),
+                ({"versions": (dict(old, security_scan_status="quarantined"), new)}, "not cleared for download"),
+                ({"versions": (dict(old, is_primary=True), new)}, "still marked primary"),
+                ({"mod": dict(mod, main_file_version={"id": old["id"], "is_primary": False})}, "effective primary"),
+                ({"versions": (old, dict(new, size_in_bytes=1))}, "archive size differs"),
+                ({"versions": (old, dict(new, supports_mod_managers=True))}, "download preference differs"),
                 ({"dependencies": dict(DEPENDENCIES, dependency_definitions=[])}, "not inherited"),
                 ({"mod": dict(mod, status="published")}, "visibility")):
             state = {"versions": (old, new), "logs": logs, "mod": mod, **changes}
             with self.subTest(error=error), self.mock_api(**state), self.assertRaisesRegex(release.CheckFailed, error):
                 release.verify_nexus(meta, previous, "success", "101")
+
+    def test_historical_reconciliation_is_validation_only_and_never_authorizes_upload(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "masterplanner-nexus"
+            folder.mkdir()
+            signed = {"version": "0.4.1", "asset": {"size": 349710}, "changelog": "Converted notes."}
+            (folder / "release.json").write_text(json.dumps(signed), encoding="utf-8")
+            new_id = "47910360187326"
+            old = dict(OLD, category="old_version", is_primary=False)
+            new = dict(OLD, id=new_id, version="0.4.1", size_in_bytes=349710)
+            mod = dict(MOD, status="published", version="0.4.1",
+                       main_file_version={"id": new_id, "is_primary": True, "supports_mod_managers": False})
+            env = {"RUNNER_TEMP": root, "VALIDATION_ONLY": "true", "RECONCILE_V041": "true",
+                   "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}
+            logs = [{"version": "0.4.1", "entries": ["Historically edited notes."]}]
+            with patch.dict(os.environ, env, clear=True), self.mock_api(versions=(old, new), logs=logs, mod=mod) as api, \
+                    patch.object(release, "write_outputs") as outputs:
+                get = api.side_effect
+                api.side_effect = lambda path: DEPENDENCIES if path.endswith(f"/{new_id}/dependencies") else get(path)
+                release.main("preflight")
+                outputs.assert_not_called()
+                self.assertFalse((folder / "predecessor.json").exists())
+                os.environ["VALIDATION_ONLY"] = "false"
+                with self.assertRaisesRegex(release.CheckFailed, "validation-only manual dispatch"):
+                    release.main("preflight")
+                outputs.assert_not_called()
 
 
 if __name__ == "__main__":
