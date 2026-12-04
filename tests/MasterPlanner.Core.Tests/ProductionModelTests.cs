@@ -30,6 +30,8 @@ internal static class ProductionModelTests
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
+        (nameof(ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans), ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans),
+        (nameof(ProductionTimingTooltipWrapPreservesWordingAndParagraphs), ProductionTimingTooltipWrapPreservesWordingAndParagraphs),
         (nameof(AgilityTrapCapNoteUsesNativePercentage), AgilityTrapCapNoteUsesNativePercentage),
         (nameof(PlannerLabelsKeepOnlyDistinctAcquisitionInformation), PlannerLabelsKeepOnlyDistinctAcquisitionInformation),
         (nameof(MasteryCompletionKeepsOneMessageUntilClose), MasteryCompletionKeepsOneMessageUntilClose),
@@ -174,10 +176,68 @@ internal static class ProductionModelTests
         Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, true));
         Equal(preparation, ProductionPlanLabels.RequiredMaterialsTooltip(false, preparation, false));
         Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false));
-        Equal(models + "\n\nWhole-plan confidence unavailable.",
+        Equal(models + "\n\nGathering estimates use average yields.",
             ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true));
-        Equal(models + "\n\n" + preparation + "\n\nWhole-plan confidence unavailable.",
+        Equal(models + "\n\n" + preparation + "\n\nGathering estimates use average yields.",
             ProductionPlanLabels.RequiredMaterialsTooltip(true, preparation, true));
+
+        var recipeFallback = new ProductionChainNode(ProductionMaterialKind.Item, "Recipe", 1, 0, 0, 1, 0,
+            "Recipe", 1, [], null, null, null, [], []) { HasConfidenceFallback = true };
+        var averageGathering = recipeFallback with { RecipeId = null, Gathering = new("Spot", 1) };
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback));
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { Gathering = new("Spot", null) }));
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { HasConfidenceFallback = false }));
+        Equal(true, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback with { Ingredients = [averageGathering] }));
+    }
+
+    private static void ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans()
+    {
+        var production = TimeSpan.FromSeconds(8);
+        var recipe = new ProductionChainNode(ProductionMaterialKind.Item, "Potion", 1, 0, 0, 1, 0,
+            "Potion", 1, [], production, TimeSpan.Zero, production, [], []);
+        var shop = recipe with
+        {
+            RecipeId = null, ProductionDuration = null, TotalDuration = TimeSpan.Zero,
+            ShopPurchase = new("Sand", "Bucket of Sand", "Materials", 188) { GoldCost = 940 }
+        };
+
+        var plain = ProductionPlanLabels.SummarizeTimings(recipe);
+        Equal("Total", plain.TotalHeading);
+        Equal<string?>(null, plain.TotalTooltip);
+
+        var shopOnly = ProductionPlanLabels.SummarizeTimings(recipe with { Ingredients = [shop] });
+        Equal("Total", shopOnly.TotalHeading);
+        Equal<TimeSpan?>(production, shopOnly.Total);
+        Equal("Times exclude untimed acquisition, including manual shop transactions.", shopOnly.TotalTooltip);
+
+        var pending = recipe with { PreparationDuration = null, TotalDuration = null };
+        var known = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [recipe] });
+        Equal("Known total", known.TotalHeading);
+        Equal<TimeSpan?>(production + production, known.Total);
+        Equal("Known times exclude untimed acquisition.", known.TotalTooltip);
+
+        var passive = shop with { ShopPurchase = null, PassiveAcquisitionSource = "Farming", TotalDuration = null };
+        var mining = recipe with { MiningLogs = new(2, 1, 0) };
+        var thieving = recipe with { Lockpicks = new(2, 1, 0) };
+        var combined = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [shop, passive, mining, thieving] });
+        Equal("Known total", combined.TotalHeading);
+        Equal("Known times exclude untimed acquisition, including passive Farming and Ranching and manual shop transactions and " +
+            "obtaining and equipping additional sightings logs and obtaining and equipping additional lockpicks.", combined.TotalTooltip);
+
+        var unavailable = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [passive] });
+        Equal<TimeSpan?>(null, unavailable.Preparation);
+        Equal<string?>(null, unavailable.TotalTooltip);
+        Equal("Preparation time is unavailable. Production excludes untimed acquisition, including passive Farming and Ranching.",
+            unavailable.ExclusionNote);
+    }
+
+    private static void ProductionTimingTooltipWrapPreservesWordingAndParagraphs()
+    {
+        const string note = "Known times exclude untimed acquisition, including manual shop transactions.\n\nOther information.";
+        var wrapped = ProductionPlanLabels.WrapTooltip(note, line => line.Length <= 28);
+        Equal(true, wrapped.Split('\n').All(line => line.Length <= 28));
+        Equal(note, string.Join("\n\n", wrapped.Split("\n\n").Select(paragraph => paragraph.Replace('\n', ' '))));
+        Equal("Short note.", ProductionPlanLabels.WrapTooltip("Short note.", line => line.Length <= 28));
     }
 
     private static void AgilityTechniqueTooltipSeparatesRecommendationAndEstimate()

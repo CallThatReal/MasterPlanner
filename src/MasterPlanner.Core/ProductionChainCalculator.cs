@@ -633,10 +633,12 @@ public static class ProductionChainCalculator
                     conditional = (result, _allocations);
             }
 
-            Resolution? TryRecipes(bool locked)
+            Resolution? TryRecipes(bool locked, Action<Resolution>? compare = null, decimal? remainder = null,
+                double? branchRisk = null)
             {
                 foreach (var recipe in candidates ?? [])
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (recipe.IsLocked != locked || !CanUseRecipe(recipe, source))
                         continue;
                     if (preferred is { Kind: UpgradeRouteKind.Recipe } && preferred.Id != recipe.Id)
@@ -664,7 +666,8 @@ public static class ProductionChainCalculator
 
                     var wrapper = new EffectiveArtisanRecipeSnapshot(recipe.Wrapper?.EntityId ?? recipe.Definition.SkillId ?? "",
                         recipe.Id, false, false, stats);
-                    var estimate = SingleRecipeCalculator.Estimate(material.Id, shortage.Value, wrapper, null, conservative,
+                    var quantity = remainder ?? shortage.Value;
+                    var estimate = SingleRecipeCalculator.Estimate(material.Id, quantity, wrapper, null, conservative,
                         omitDuration: recipe.Definition.PassiveAcquisitionSource is not null, unit: unit,
                         noPreservation: request.UsesFullInputCosts, sacrificialAnvil: source?.SacrificialAnvil);
                     if (estimate.CraftsRequired is null)
@@ -681,8 +684,15 @@ public static class ProductionChainCalculator
                     // An exact completion can name a consumed item, such as the log in a burn objective.
                     var tracksOutput = !IsExactCompletion(source) || recipe.Definition.Products.Any(product => product.ItemId == material.Id) ||
                         stats.Products?.Any(product => product.ItemId == material.Id) == true;
-                    var expanded = Expand(material, required.Value, inventoryUsed, surplusUsed, shortage.Value, recipe, stats,
-                        estimate, unit, usesBase, tracksOutput, source, confidenceRisk);
+                    var expanded = Expand(material, remainder ?? required.Value, remainder is null ? inventoryUsed : 0,
+                        remainder is null ? surplusUsed : 0, quantity, recipe, stats,
+                        estimate, unit, usesBase, tracksOutput, source, branchRisk ?? confidenceRisk);
+                    if (compare is not null)
+                    {
+                        compare(expanded);
+                        _allocations = before;
+                        continue;
+                    }
                     if (preferred is not null || source?.SourceRecipeId is not null || expanded.IsResolved ||
                         expanded.Node.Ingredients?.Any(child => child.HasManualRoute) == true)
                         return expanded;
@@ -713,6 +723,9 @@ public static class ProductionChainCalculator
                 };
                 return WithRoute(result ?? Leaf("The selected acquisition estimate is unavailable."), manual);
             }
+
+            if (source is null && !conservative && RankAcquisition() is { } ranked)
+                return WithRoute(ranked);
 
             if (TryRecipes(locked: false) is { } executable)
                 return WithRoute(executable);
@@ -761,6 +774,155 @@ public static class ProductionChainCalculator
                 : Leaf(request.GatheringSources is null
                     ? "No producing recipe and gathering data is unavailable. Supply this material externally."
                     : "No supported production, gathering or shop source. Supply this material externally.", external: true)));
+
+            Resolution? RankAcquisition()
+            {
+                var start = _allocations;
+                (Resolution Result, Allocations After)? best = null;
+                var quantity = shortage.Value;
+                foreach (var candidate in RankNonPurchase(quantity, remainder: false))
+                    Consider(candidate.Result, candidate.After);
+
+                var listings = request.ShopPurchases[material.Id].Where(row => row.IsUnlocked && !row.IsItemUpgrade).ToArray();
+                foreach (var listing in listings)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _allocations = start;
+                    Consider(Purchase(material, required.Value, inventoryUsed, surplusUsed, quantity, false,
+                        source, confidenceRisk, listing.PurchaseId), _allocations);
+                }
+
+                // Try a bounded set of greedy combinations, each beginning with a different listing.
+                const int combinationLimit = 8;
+                var combinationListings = listings.Take(combinationLimit).ToArray();
+                var stepRisk = confidenceRisk / (combinationListings.Length + 1);
+                foreach (var first in combinationListings)
+                {
+                    if (best?.Result.Node.TotalDuration == TimeSpan.Zero || best?.Result.Node.HasManualRoute == true)
+                        break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _allocations = start;
+                    var remaining = quantity;
+                    var steps = new List<ProductionChainNode>();
+                    var gp = 0m;
+                    foreach (var listing in combinationListings.Prepend(first).Distinct())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var purchasable = AffordableQuantity(material, listing, remaining);
+                        if (purchasable <= 0)
+                            continue;
+                        var before = _allocations;
+                        Resolution? purchase = null;
+                        var perBatch = listing.Products.Where(row => row.ItemId == material.Id).Sum(row => (decimal)row.Quantity);
+                        for (var probe = 0; probe < 4 && purchasable > 0; probe++)
+                        {
+                            // Full routes were already compared. Item-priced listings may still work in smaller batches.
+                            if (steps.Count != 0 || purchasable < remaining)
+                            {
+                                purchase = Purchase(material, purchasable, 0, 0, purchasable, false, source,
+                                    stepRisk, listing.PurchaseId);
+                                if (purchase is { IsResolved: true, Node.TotalDuration: not null })
+                                    break;
+                                _allocations = before;
+                            }
+                            if (listing.ItemCosts.Count == 0)
+                                break;
+                            purchasable = decimal.Floor(decimal.Ceiling(purchasable / perBatch) / 2) * perBatch;
+                        }
+                        if (purchase is not { IsResolved: true, Node.TotalDuration: not null })
+                        {
+                            _allocations = before;
+                            continue;
+                        }
+                        remaining -= purchasable;
+                        gp += purchase.Node.ShopPurchase?.GoldCost ?? 0;
+                        steps.Add(purchase.Node);
+                        if (remaining == 0)
+                        {
+                            Consider(Combine(steps, gp), _allocations);
+                            break;
+                        }
+                        foreach (var tail in RankNonPurchase(remaining, remainder: true, stepRisk)
+                            .Where(tail => tail.Result is { IsResolved: true, Node.TotalDuration: not null }))
+                            Consider(Combine([.. steps, tail.Result.Node], gp), tail.After);
+                    }
+                }
+
+                _allocations = best?.After ?? start;
+                return best?.Result;
+
+                void Consider(Resolution? result, Allocations after)
+                {
+                    if (result is null || !result.Node.HasManualRoute && result is not { IsResolved: true, Node.TotalDuration: not null })
+                        return;
+                    if (best is null || !best.Value.Result.Node.HasManualRoute &&
+                        (result.Node.HasManualRoute || result.Node.TotalDuration < best.Value.Result.Node.TotalDuration))
+                        best = (result, after);
+                }
+
+                Resolution Combine(IReadOnlyList<ProductionChainNode> steps, decimal gp)
+                {
+                    var gaps = new List<ProductionDataGap>();
+                    var time = SumDurations(steps.Select(step => step.TotalDuration), material.Id, gaps);
+                    return new(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
+                        quantity, 0, null, null, [new(material.Id, quantity)], null, time, time, steps, gaps)
+                    {
+                        ShopPurchase = new("", "", null, null) { GoldCost = gp, IsCombined = steps.Any(step => step.ShopPurchase is null) },
+                        HasManualRoute = steps.Any(step => step.HasManualRoute)
+                    }, true);
+                }
+            }
+
+            List<(Resolution Result, Allocations After)> RankNonPurchase(decimal quantity, bool remainder, double? branchRisk = null)
+            {
+                var start = _allocations;
+                var results = new List<(Resolution, Allocations)>();
+                TryRecipes(false, Add, remainder ? quantity : null, branchRisk);
+                var gathering = Gather(material, remainder ? quantity : required.Value, remainder ? 0 : inventoryUsed,
+                    remainder ? 0 : surplusUsed, quantity, passive is not null, locked: false);
+                Add(gathering);
+                _allocations = start;
+                var activities = request.GatheringSources?[material.Id] ?? [];
+                var fishingRanked = activities.Any(activity => activity.ActivityId == gathering?.Node.Gathering?.ActivityId &&
+                    activity.Cycle is FishingCycle && gathering.Node.TotalDuration.HasValue);
+                foreach (var activity in activities)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!activity.IsAvailable || activity.IsHidden || fishingRanked && activity.Cycle is FishingCycle ||
+                        activity.ActivityId == gathering?.Node.Gathering?.ActivityId)
+                        continue;
+                    Add(Gather(material, remainder ? quantity : required.Value, remainder ? 0 : inventoryUsed,
+                        remainder ? 0 : surplusUsed, quantity, hasPassiveSource: false, locked: false, activity.ActivityId));
+                    _allocations = start;
+                }
+                return results;
+
+                void Add(Resolution? result)
+                {
+                    if (result?.Node.Ingredients?.Any(child => child.HasManualRoute) == true && !result.Node.HasManualRoute)
+                        result = result with { Node = result.Node with { HasManualRoute = true } };
+                    if (result is { Node.HasManualRoute: true } or { IsResolved: true, Node.TotalDuration: not null })
+                        results.Add((result, _allocations));
+                }
+            }
+        }
+
+        private decimal AffordableQuantity(Material material, ShopPurchaseSnapshot listing, decimal shortage)
+        {
+            var yield = listing.Products.Where(product => product.ItemId == material.Id).Sum(product => (decimal)product.Quantity);
+            if (yield <= 0)
+                return 0;
+            var needed = decimal.Ceiling(shortage / yield);
+            var batches = needed;
+            if (listing.RemainingPurchases is { } limit)
+                batches = Math.Min(batches, limit - _allocations.Purchases.GetValueOrDefault(listing.PurchaseId));
+            foreach (var cost in listing.CurrencyCosts.GroupBy(cost => cost.CurrencyId, StringComparer.Ordinal))
+            {
+                var price = cost.Sum(component => (decimal)component.Quantity);
+                if (price > 0)
+                    batches = Math.Min(batches, decimal.Floor((GetStock(new(ProductionMaterialKind.Currency, cost.Key)).Inventory ?? 0) / price));
+            }
+            return batches >= needed ? shortage : Math.Max(0, batches) * yield;
         }
 
         private Resolution? Purchase(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
@@ -778,19 +940,24 @@ public static class ProductionChainCalculator
                 var isPack = purchase.Products.Where(product => product.Quantity > 0).Sum(product => (long)product.Quantity) > 1;
                 Resolution Node(long? batches, IReadOnlyList<ProductionOutputEstimate>? outputs,
                     IReadOnlyList<ProductionChainNode> costs, List<ProductionDataGap> gaps, bool canProject,
-                    bool needsExternalSupply = false, bool requiresUnlock = false) =>
-                    new(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
+                    bool needsExternalSupply = false, bool requiresUnlock = false)
+                {
+                    var preparation = batches.HasValue ? SumDurations(costs.Select(cost => cost.TotalDuration), material.Id, gaps) : null;
+                    var gold = costs.FirstOrDefault(cost => cost.Kind == ProductionMaterialKind.Currency && cost.Id == "MelvorBase:GoldPieces");
+                    return new(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
                         shortage, canProject ? 0 : shortage, null, null, outputs, null,
-                        batches.HasValue ? SumDurations(costs.Select(cost => cost.TotalDuration), material.Id, gaps) : null,
-                        null, costs, gaps.AsReadOnly())
+                        preparation, purchase.IsItemUpgrade || !canProject || needsExternalSupply || locked || requiresUnlock ? null : preparation,
+                        costs, gaps.AsReadOnly())
                     {
-                        ShopPurchase = purchase.IsItemUpgrade ? null : new(purchase.PurchaseId, purchase.Name, purchase.Section, batches, isPack),
+                        ShopPurchase = purchase.IsItemUpgrade ? null : new(purchase.PurchaseId, purchase.Name, purchase.Section, batches, isPack)
+                        { GoldCost = gold?.RequiredQuantity },
                         UpgradeBatches = purchase.IsItemUpgrade ? batches : null,
                         SelectedRoute = purchase.IsItemUpgrade && source is null ? new(UpgradeRouteKind.Upgrade,
                             purchase.PurchaseId, purchase.Name, purchase.Section, locked) : null,
                         IsLocked = locked,
                         Prerequisites = purchase.Prerequisites
                     }, canProject, needsExternalSupply, locked || requiresUnlock);
+                }
                 Resolution Unavailable(string reason) => Node(null, null, [], [new(purchase.PurchaseId, reason)], false);
 
                 var products = purchase.Products.GroupBy(product => product.ItemId, StringComparer.Ordinal)
@@ -874,6 +1041,13 @@ public static class ProductionChainCalculator
             return unavailable;
         }
 
+        // Compare only methods with an approved shared timing model. Other families retain their existing priority.
+        private static Type? AcquisitionRankingFamily(GatheringActivitySnapshot activity) => activity.Cycle switch
+        {
+            FishingCycle => typeof(FishingCycle),
+            _ => null
+        };
+
         private Resolution? Gather(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
             decimal shortage, bool hasPassiveSource, bool locked, string? selectedId = null)
         {
@@ -881,10 +1055,14 @@ public static class ProductionChainCalculator
             GatheringCalculator.Estimate? estimate = null;
             MiningLogEstimate? supplyUse = null;
             string? supplyItem = null;
+            Type? rankingFamily = null;
             foreach (var activity in request.GatheringSources?[material.Id] ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (activity.IsAvailable == locked || selectedId is not null && selectedId != activity.ActivityId)
+                    continue;
+                var candidateFamily = AcquisitionRankingFamily(activity);
+                if (rankingFamily is not null && candidateFamily != rankingFamily)
                     continue;
                 if (activity.IsIncidental && (hasPassiveSource || estimate is not null && chosen?.IsIncidental == false))
                     break;
@@ -896,6 +1074,7 @@ public static class ProductionChainCalculator
                     continue;
                 }
 
+                // All forecasts read the current ledger. Reserve supplies only after selecting a route.
                 var candidate = activity.Cycle is ThievingCycle { Lockpicks: { } selfSupply } && selfSupply.ItemId == material.Id
                     ? new GatheringCalculator.Estimate(null, null, null,
                         [new(activity.ActivityId, "This Thieving route requires the item it would supply.")])
@@ -932,7 +1111,8 @@ public static class ProductionChainCalculator
                 }
                 var needsSupply = candidateSupply?.NeedsExternalSupply == true;
                 var selectedNeedsSupply = supplyUse?.NeedsExternalSupply == true;
-                if (estimate is null || (estimate.Cycles is null && candidate.Cycles is not null) ||
+                if ((rankingFamily is not null && !needsSupply && candidate.Duration < estimate?.Duration) ||
+                    estimate is null || (estimate.Cycles is null && candidate.Cycles is not null) ||
                     (candidate.Cycles is not null && selectedNeedsSupply && !needsSupply) ||
                     (estimate.Duration is null && candidate.Duration is not null && !needsSupply))
                 {
@@ -942,7 +1122,12 @@ public static class ProductionChainCalculator
                     supplyItem = suppliesNeeded.ItemId;
                 }
                 if (estimate.Duration is not null && supplyUse?.NeedsExternalSupply != true)
-                    break;
+                {
+                    // The legacy conservative bounds are separate from the expected timing used by every player model.
+                    if (conservative || locked || selectedId is not null || candidateFamily is null)
+                        break;
+                    rankingFamily = candidateFamily;
+                }
             }
 
             if (chosen is null)

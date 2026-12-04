@@ -26,17 +26,97 @@ internal static class ProductionPlanLabels
         "Conservative: Targets 99% completion confidence.\n" +
         "No Preservation: Assumes no ingredients are preserved.";
 
-    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, string? unavailablePreparation, bool confidenceFallback) =>
+    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, string? unavailablePreparation, bool usesAverageGatheringYields) =>
         TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null, unavailablePreparation,
-            showCalculationModel && confidenceFallback ? "Whole-plan confidence unavailable." : null);
+            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null);
+
+    internal static bool UsesAverageGatheringYields(ProductionChainNode node) =>
+        node.HasConfidenceFallback && node.Gathering?.CyclesRequired > 0 ||
+        node.Ingredients?.Any(UsesAverageGatheringYields) == true;
 
     internal static string? UpgradePreparationTooltip(bool locked, string? exclusion, string? modifierNote) =>
         TooltipParagraphs(locked ? LockedPlanAssumption : null, exclusion, modifierNote);
 
-    private static string? TooltipParagraphs(params string?[] paragraphs)
+    internal static string? TooltipParagraphs(params string?[] paragraphs)
     {
         var notes = paragraphs.OfType<string>().ToArray();
         return notes.Length == 0 ? null : string.Join("\n\n", notes);
+    }
+
+    internal static string WrapTooltip(string text, Func<string, bool> fits)
+    {
+        var wrapped = new List<string>();
+        foreach (var line in text.Split('\n'))
+        {
+            var current = "";
+            foreach (var word in line.Split(' '))
+            {
+                var candidate = current.Length == 0 ? word : $"{current} {word}";
+                if (current.Length > 0 && !fits(candidate))
+                {
+                    wrapped.Add(current);
+                    current = word;
+                }
+                else
+                    current = candidate;
+            }
+            wrapped.Add(current);
+        }
+        return string.Join("\n", wrapped);
+    }
+
+    internal sealed record TimingSummary(TimeSpan? Preparation, TimeSpan? Total, bool Partial, string? ExclusionNote)
+    {
+        public string TotalHeading => Partial ? "Known total" : "Total";
+        public string? TotalTooltip => Preparation is not null ? ExclusionNote : null;
+    }
+
+    internal static TimingSummary SummarizeTimings(ProductionChainNode root)
+    {
+        var hasPassive = root.PassiveAcquisitionSource is not null;
+        var hasShop = root.ShopPurchase is not null;
+        var hasMiningSupplies = false;
+        var hasLockpickSupplies = false;
+        decimal? ticks = null;
+        foreach (var ingredient in root.Ingredients ?? [])
+            Visit(ingredient);
+
+        var excludedSources = new List<string>();
+        if (hasPassive)
+            excludedSources.Add("passive Farming and Ranching");
+        if (hasShop)
+            excludedSources.Add("manual shop transactions");
+        if (hasMiningSupplies)
+            excludedSources.Add("obtaining and equipping additional sightings logs");
+        if (hasLockpickSupplies)
+            excludedSources.Add("obtaining and equipping additional lockpicks");
+        var excluded = excludedSources.Count == 0 ? "untimed acquisition" :
+            $"untimed acquisition, including {string.Join(" and ", excludedSources)}";
+
+        if (root.PreparationDuration is { } preparation && root.ShopPurchase is null)
+            return new TimingSummary(preparation, root.TotalDuration, Partial: false,
+                excludedSources.Count > 0 ? $"Times exclude {excluded}." : null);
+
+        if (ticks is not { } knownTicks || knownTicks > long.MaxValue)
+            return new TimingSummary(null, null, Partial: false, $"Preparation time is unavailable. Production excludes {excluded}.");
+
+        var knownTotal = knownTicks + root.ProductionDuration?.Ticks;
+        return new TimingSummary(TimeSpan.FromTicks((long)knownTicks),
+            knownTotal is { } total && total <= long.MaxValue ? TimeSpan.FromTicks((long)total) : null,
+            Partial: true, $"Known times exclude {excluded}.");
+
+        void Visit(ProductionChainNode node)
+        {
+            hasPassive |= node.PassiveAcquisitionSource is not null;
+            hasShop |= node.ShopPurchase is not null;
+            hasMiningSupplies |= node.MiningLogs?.RequiresManualReplenishment == true;
+            hasLockpickSupplies |= node.Lockpicks?.RequiresManualReplenishment == true;
+            // Stock-only rows have zero duration but do not establish a known preparation step.
+            if ((node.RecipeId is not null || node.Gathering is not null) && node.ProductionDuration is { } duration)
+                ticks = ticks.GetValueOrDefault() + duration.Ticks;
+            foreach (var child in node.Ingredients ?? [])
+                Visit(child);
+        }
     }
 
     internal static IReadOnlyList<RecipeRequirement> ChestAccessRequirements(
@@ -214,6 +294,10 @@ internal static class ProductionPlanLabels
 
     internal static string Shop(ShopPurchaseEstimate purchase)
     {
+        if (purchase.IsCombined)
+            return purchase.GoldCost is > 0 ? $"Shop · {purchase.GoldCost:N0} GP + other steps" : "Shop + other steps";
+        if (purchase.GoldCost is > 0)
+            return $"Shop · {purchase.GoldCost:N0} GP";
         var hasSection = !string.IsNullOrWhiteSpace(purchase.Section);
         if (!purchase.IsPack)
             return hasSection ? $"Shop  ·  {purchase.Section}" : "Shop";

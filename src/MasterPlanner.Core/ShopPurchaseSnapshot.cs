@@ -16,4 +16,8 @@ public sealed record ShopPurchaseSnapshot(string PurchaseId, string Name, string
     public bool IsItemUpgrade { get; init; }
 }
 
-public sealed record ShopPurchaseEstimate(string PurchaseId, string Name, string? Section, long? Batches, bool IsPack = false);
+public sealed record ShopPurchaseEstimate(string PurchaseId, string Name, string? Section, long? Batches, bool IsPack = false)
+{
+    public decimal? GoldCost { get; init; }
+    public bool IsCombined { get; init; }
+}

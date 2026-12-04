@@ -76,7 +76,6 @@ internal sealed class ProductionPlanView
     private const string ThievingDamageGap = ThievingDamageWarning + " " + SurvivalDisclaimer;
     private readonly VBoxContainer _staticLootSource = new() { Visible = false };
     private readonly Label _huntingRanking = new() { Text = "Finding best method...", Visible = false };
-    private sealed record TimingSummary(TimeSpan? Preparation, TimeSpan? Total, bool Partial, string? ExclusionNote);
     internal sealed record DependencySource(EquipmentLootReader.Source Source, bool Unlocked, long? Stock,
         RecipeRequirementGroup? Requirements, RecipeRequirementGroup? Opening, ThievingReader.EquipmentOdds? ThievingOdds = null);
     internal sealed record DependencySources(IReadOnlyList<DependencySource> Routes, Func<string, int> Select,
@@ -765,7 +764,7 @@ internal sealed class ProductionPlanView
         if (thieving is not null)
             _breakdown.AddChild(WrappedText(thieving.Location));
 
-        var timing = SummarizeTimings(expected);
+        var timing = ProductionPlanLabels.SummarizeTimings(expected);
         var hunting = gathering?.Unit == "captures" ||
             gathering?.Unit == "GP" && expected.Gathering?.Identity?.SkillId == "MelvorBase:Hunting";
         var completionTooltip = hunting
@@ -787,6 +786,10 @@ internal sealed class ProductionPlanView
             completionTooltip = ProductionPlanLabels.AgilityCompletionTooltip(expected.Gathering?.AgilityPaidEntries,
                 excludesEntrySupplies: expected.Ingredients is { Count: > 0 } && expected.ProductionDuration is not null,
                 locked: expected.IsLocked);
+        if (!upgrade && !omitTimings && !fixedShop && gathering is not null &&
+            expected.Ingredients?.Any(node => node.MiningLogs?.RequiresManualReplenishment == true) == true)
+            completionTooltip = ProductionPlanLabels.TooltipParagraphs(completionTooltip,
+                "Estimated time excludes obtaining and equipping additional sightings logs.");
         var timedUpgrade = upgrade && chestKey is null && timing.Preparation is { Ticks: > 0 };
         var lockedNote = chestKey is null && !agility && !fixedShop && HasLockedSteps(expected);
         if (timedUpgrade)
@@ -799,10 +802,6 @@ internal sealed class ProductionPlanView
             _breakdown.AddChild(WrappedText(ProductionPlanLabels.LockedPlanAssumption));
         var productionExclusion = !upgrade && !omitTimings && !fixedShop && gathering is null
             ? timing.ExclusionNote : null;
-        if (timing.Preparation is not null && productionExclusion is not null)
-            _breakdown.AddChild(WrappedText(productionExclusion));
-        if (gathering is not null && expected.Ingredients?.Any(node => node.MiningLogs?.RequiresManualReplenishment == true) == true)
-            _breakdown.AddChild(WrappedText("Estimated time excludes obtaining and equipping additional sightings logs."));
         if (progressNote is not null)
             _breakdown.AddChild(WrappedText(progressNote));
         const string agilityDamage = AgilityDamageWarning + " " + SurvivalDisclaimer;
@@ -826,7 +825,7 @@ internal sealed class ProductionPlanView
             return;
 
         var materialsTooltip = ProductionPlanLabels.RequiredMaterialsTooltip(_calculationOptions.Visible,
-            timing.Preparation is null ? productionExclusion : null, expected.HasConfidenceFallback);
+            timing.Preparation is null ? productionExclusion : null, ProductionPlanLabels.UsesAverageGatheringYields(expected));
         _breakdown.AddChild(InformationHeading("Required Materials", materialsTooltip,
             fontSize: 14, bold: true, parchment: true));
         if (expected.Ingredients is not { Count: > 0 } materials)
@@ -896,7 +895,7 @@ internal sealed class ProductionPlanView
             var activity = sources is null && node.Gathering?.Identity is { } identity ? ProductionPlanLabels.Gathering(identity, name) : null;
             if ((activity ?? node.PassiveAcquisitionSource) is { } source)
                 note = note is null ? source : $"{note}  ·  {source}";
-            if (note is not null && (sources is null || node.Lockpicks is not null || node.MiningLogs is not null))
+            if (note is not null && (sources is null || node.ShopPurchase is not null || node.Lockpicks is not null || node.MiningLogs is not null))
                 labels.AddChild(TruncatedText(note, 12));
             if (node.MiningLogs is { RequiresManualReplenishment: true } logUse)
             {
@@ -1126,7 +1125,8 @@ internal sealed class ProductionPlanView
         return equivalent is null ? percent : $"{percent} · {equivalent}";
     }
 
-    private Control InformationHeading(string heading, string? tooltip, int fontSize = 12, bool bold = false, bool parchment = false)
+    private Control InformationHeading(string heading, string? tooltip, int fontSize = 12, bool bold = false,
+        bool parchment = false, bool constrainTooltip = false)
     {
         var title = TruncatedText(heading, fontSize, bold: bold);
         title.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1135,6 +1135,14 @@ internal sealed class ProductionPlanView
             AddonWindow.ApplyParchmentHeading(title);
         if (tooltip is null)
             return title;
+        if (constrainTooltip)
+        {
+            const float contentWidth = 340;
+            var font = _breakdown.GetThemeFont("font", "TooltipLabel");
+            var tooltipFontSize = _breakdown.GetThemeFontSize("font_size", "TooltipLabel");
+            tooltip = ProductionPlanLabels.WrapTooltip(tooltip, line =>
+                font.GetStringSize(line, fontSize: tooltipFontSize).X <= contentWidth);
+        }
         if (!ResourceLoader.Exists(infoIcon) || ResourceLoader.Load<Texture2D>(infoIcon) is not { } icon)
         {
             title.TooltipText = tooltip;
@@ -1167,7 +1175,7 @@ internal sealed class ProductionPlanView
         return banner;
     }
 
-    private void AddTimings(TimingSummary timing, TimeSpan? production, bool gathering, string? completionTooltip,
+    private void AddTimings(ProductionPlanLabels.TimingSummary timing, TimeSpan? production, bool gathering, string? completionTooltip,
         bool preparationOnly = false)
     {
         var grid = new GridContainer { Columns = 1 };
@@ -1178,7 +1186,7 @@ internal sealed class ProductionPlanView
         if (!preparationOnly)
             AddTiming(gathering ? "Est. Completion Time" : "Production", production);
         if (!preparationOnly && !gathering && timing.Preparation is not null)
-            AddTiming(timing.Partial ? "Known total" : "Total", timing.Total);
+            AddTiming(timing.TotalHeading, timing.Total, timing.TotalTooltip);
         var cardCount = grid.GetChildCount();
         grid.Resized += () =>
         {
@@ -1188,7 +1196,7 @@ internal sealed class ProductionPlanView
         };
         _breakdown.AddChild(grid);
 
-        void AddTiming(string heading, TimeSpan? duration)
+        void AddTiming(string heading, TimeSpan? duration, string? durationTooltip = null)
         {
             var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var style = new StyleBoxFlat { BgColor = new Color(0.12f, 0.10f, 0.09f, 0.94f) };
@@ -1199,57 +1207,9 @@ internal sealed class ProductionPlanView
             labels.AddThemeConstantOverride("separation", 1);
             labels.AddChild(InformationHeading(heading, null));
             labels.AddChild(InformationHeading(ProductionPlanLabels.Duration(duration),
-                completionTooltip, fontSize: 15, bold: true));
+                durationTooltip ?? completionTooltip, fontSize: 15, bold: true, constrainTooltip: true));
             card.AddChild(labels);
             grid.AddChild(card);
-        }
-    }
-
-    private static TimingSummary SummarizeTimings(ProductionChainNode root)
-    {
-        var hasPassive = root.PassiveAcquisitionSource is not null;
-        var hasShop = root.ShopPurchase is not null;
-        var hasMiningSupplies = false;
-        var hasLockpickSupplies = false;
-        decimal? ticks = null;
-        foreach (var ingredient in root.Ingredients ?? [])
-            Visit(ingredient);
-
-        var excludedSources = new List<string>();
-        if (hasPassive)
-            excludedSources.Add("passive Farming and Ranching");
-        if (hasShop)
-            excludedSources.Add("shop purchases");
-        if (hasMiningSupplies)
-            excludedSources.Add("obtaining and equipping additional sightings logs");
-        if (hasLockpickSupplies)
-            excludedSources.Add("obtaining and equipping additional lockpicks");
-        var excluded = excludedSources.Count == 0 ? "untimed acquisition" :
-            $"untimed acquisition, including {string.Join(" and ", excludedSources)}";
-
-        if (root.PreparationDuration is { } preparation && root.ShopPurchase is null)
-            return new TimingSummary(preparation, root.TotalDuration, Partial: false,
-                excludedSources.Count > 0 ? $"Times exclude {excluded}." : null);
-
-        if (ticks is not { } knownTicks || knownTicks > long.MaxValue)
-            return new TimingSummary(null, null, Partial: false, $"Preparation time is unavailable. Production excludes {excluded}.");
-
-        var knownTotal = knownTicks + root.ProductionDuration?.Ticks;
-        return new TimingSummary(TimeSpan.FromTicks((long)knownTicks),
-            knownTotal is { } total && total <= long.MaxValue ? TimeSpan.FromTicks((long)total) : null,
-            Partial: true, $"Known times exclude {excluded}.");
-
-        void Visit(ProductionChainNode node)
-        {
-            hasPassive |= node.PassiveAcquisitionSource is not null;
-            hasShop |= node.ShopPurchase is not null;
-            hasMiningSupplies |= node.MiningLogs?.RequiresManualReplenishment == true;
-            hasLockpickSupplies |= node.Lockpicks?.RequiresManualReplenishment == true;
-            // Stock-only rows have zero duration but do not establish a known preparation step.
-            if ((node.RecipeId is not null || node.Gathering is not null) && node.ProductionDuration is { } duration)
-                ticks = ticks.GetValueOrDefault() + duration.Ticks;
-            foreach (var child in node.Ingredients ?? [])
-                Visit(child);
         }
     }
 

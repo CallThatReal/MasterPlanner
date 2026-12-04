@@ -70,7 +70,7 @@ internal static class ProductionChainTests
         (nameof(ArtisanGoldValueRoundsProductsAndUsesDoubledOutput), ArtisanGoldValueRoundsProductsAndUsesDoubledOutput),
         (nameof(SmithingGoldValueWeightsAnvilPayoutsWithoutCreditToInventory), SmithingGoldValueWeightsAnvilPayoutsWithoutCreditToInventory),
         (nameof(CopperArrowsResolvesTheFullChainAgainstInventory), CopperArrowsResolvesTheFullChainAgainstInventory),
-        (nameof(StoneArrowsResolvesFletchingAndDedicatedGathering), StoneArrowsResolvesFletchingAndDedicatedGathering),
+        (nameof(StoneArrowsResolvesFletchingAndRanksGathering), StoneArrowsResolvesFletchingAndRanksGathering),
         (nameof(SharedIntermediatesReuseStockAndBatchSurplus), SharedIntermediatesReuseStockAndBatchSurplus),
         (nameof(SharedRawShortagesDoNotReuseBankStock), SharedRawShortagesDoNotReuseBankStock),
         (nameof(SharedMaterialRowsShowRemainingStock), SharedMaterialRowsShowRemainingStock),
@@ -88,6 +88,8 @@ internal static class ProductionChainTests
         (nameof(NoPreservationRefreshTracksOnlyRelevantModifiers), NoPreservationRefreshTracksOnlyRelevantModifiers),
         (nameof(NativeBankBalancesDriveShortagesAndRefresh), NativeBankBalancesDriveShortagesAndRefresh),
         (nameof(ShopBucketOfSandAllocatesGoldAndHasNoPurchaseTime), ShopBucketOfSandAllocatesGoldAndHasNoPurchaseTime),
+        (nameof(CrossMethodShopRanksSandPurchaseAndBoundedCombinations), CrossMethodShopRanksSandPurchaseAndBoundedCombinations),
+        (nameof(CrossMethodShopIncludesRecursiveCostsAndRestoresRejectedAllocations), CrossMethodShopIncludesRecursiveCostsAndRestoresRejectedAllocations),
         (nameof(FiremakingBurnRecipeCountsBurnsAndGathersMissingLogs), FiremakingBurnRecipeCountsBurnsAndGathersMissingLogs),
         (nameof(GatheringMasteryCountsCompletedActionsWithoutRewardStock), GatheringMasteryCountsCompletedActionsWithoutRewardStock),
         (nameof(GatheringMasteryFishingCountsAnyCatchAndBudgetsBait), GatheringMasteryFishingCountsAnyCatchAndBudgetsBait),
@@ -96,7 +98,7 @@ internal static class ProductionChainTests
         (nameof(FiremakingLockedRecipesUseBaseAndMissingLiveRewardsStayUnavailable), FiremakingLockedRecipesUseBaseAndMissingLiveRewardsStayUnavailable),
         (nameof(ShopPackOfVialsResolvesTheWoodcuttingPotionChain), ShopPackOfVialsResolvesTheWoodcuttingPotionChain),
         (nameof(ShopBatchesAndWalletAreSharedBetweenBranches), ShopBatchesAndWalletAreSharedBetweenBranches),
-        (nameof(ShopFallbackRespectsSourcePriorityAndRollsBackFailedCosts), ShopFallbackRespectsSourcePriorityAndRollsBackFailedCosts),
+        (nameof(ShopRankingRollsBackFailedCostsAndRespectsPinnedRecipes), ShopRankingRollsBackFailedCostsAndRespectsPinnedRecipes),
         (nameof(CyclesAreReportedWithoutCreditingOutputs), CyclesAreReportedWithoutCreditingOutputs),
         (nameof(LockedRecipesUseEffectiveStatsAndMissingUnlockedWrappersStayUnavailable), LockedRecipesUseEffectiveStatsAndMissingUnlockedWrappersStayUnavailable),
         (nameof(LockedHeadlessBoltPackUsesBaseDataAndShowsOnlyNeededPrerequisites), LockedHeadlessBoltPackUsesBaseDataAndShowsOnlyNeededPrerequisites),
@@ -183,6 +185,11 @@ internal static class ProductionChainTests
         (nameof(FishingBaitSelectorKeepsCompatibleOverridesAndDefaultsToNative), FishingBaitSelectorKeepsCompatibleOverridesAndDefaultsToNative),
         (nameof(FishingBaitCreditsOnlyGuaranteedCoverage), FishingBaitCreditsOnlyGuaranteedCoverage),
         (nameof(FishingBaitCoverageIsSharedAcrossIngredients), FishingBaitCoverageIsSharedAcrossIngredients),
+        (nameof(FishingAcquisitionRanksTheMackerelShortageInHerblore), FishingAcquisitionRanksTheMackerelShortageInHerblore),
+        (nameof(FishingAcquisitionRanksUnroundedDurationsAndKeepsDeterministicTies), FishingAcquisitionRanksUnroundedDurationsAndKeepsDeterministicTies),
+        (nameof(FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner), FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner),
+        (nameof(FishingAcquisitionRollsBackRejectedDependencyBait), FishingAcquisitionRollsBackRejectedDependencyBait),
+        (nameof(FishingAcquisitionPreservesManualLockedAndUntimedAlternatives), FishingAcquisitionPreservesManualLockedAndUntimedAlternatives),
         (nameof(GuaranteedFishingUsesMinimumYieldAndMaximumInterval), GuaranteedFishingUsesMinimumYieldAndMaximumInterval),
         (nameof(FishingLeavesUnsupportedOutcomesAndMissingIntervalsUnavailable), FishingLeavesUnsupportedOutcomesAndMissingIntervalsUnavailable),
         (nameof(ShimmeringDepthsFishingUsesTheOrdinaryCatchTable), ShimmeringDepthsFishingUsesTheOrdinaryCatchTable),
@@ -255,7 +262,7 @@ internal static class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(22), expected.TotalDuration);
     }
 
-    private static void StoneArrowsResolvesFletchingAndDedicatedGathering()
+    private static void StoneArrowsResolvesFletchingAndRanksGathering()
     {
         const string fletching = "MelvorBase:Fletching";
         const string arrows = "MelvorBase:StoneArrows";
@@ -292,13 +299,13 @@ internal static class ProductionChainTests
         Equal<long?>(2, result.CraftsRequired);
         var stoneNode = Child(Child(result, tips), stone);
         Equal<decimal?>(1, stoneNode.ShortageQuantity);
-        Equal(new GatheringActivityEstimate(stone, 1), stoneNode.Gathering);
+        Equal(new GatheringActivityEstimate("AIncidentalStone", 1), stoneNode.Gathering);
         var headlessNode = Child(result, headless);
         Equal<decimal?>(0, Child(headlessNode, feathers).ShortageQuantity);
         Equal(new GatheringActivityEstimate("MelvorBase:NormalTree", 1), Child(Child(headlessNode, shafts), log).Gathering);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(13.94), result.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(12), result.PreparationDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(8), result.ProductionDuration);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(21.94), result.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(20), result.TotalDuration);
     }
 
     private static void SharedIntermediatesReuseStockAndBatchSurplus()
@@ -776,9 +783,9 @@ internal static class ProductionChainTests
             [new("Token", 1), new("Shared", 1), new("Temporary", 1), new("Trout", 1), new("Feathers", 1), new("Voucher", 1), new("Locked", 1)]);
         var second = Recipe("BPart", "Part", 1,
             [new("Token", 1), new("Shared", 1), new("Byproduct", 1), new("Perch", 1), new("Meat", 1), new("Voucher", 1)]);
-        var faster = Recipe("CPart", "Part", 1, [], interval: 1);
+        var slower = Recipe("CPart", "Part", 1, [], interval: 60_000);
         var locked = Recipe("Locked", "Locked", 1, [], unlocked: false);
-        var recipes = new[] { root, seed, temporary, faster, second, first, locked };
+        var recipes = new[] { root, seed, temporary, slower, second, first, locked };
         var bait = new FishingBaitSupply("Bait", 1, MaximumUnitsPerCast: 1,
             UnbaitedRates: new FishingRates(2_000, 2_000, 1, 0));
         GatheringActivitySnapshot Fish(string item) => new(item + "Spot", item, true, null, null, null, null,
@@ -906,7 +913,7 @@ internal static class ProductionChainTests
             foreach (var plan in new[] { estimates.Expected, estimates.Conservative })
             {
                 var headlessBolts = Child(plan, bolts);
-                var packUnlocked = smithing50 && iridanMajor2;
+                var packUnlocked = smithing50 && iridanMajor2 && ReferenceEquals(plan, estimates.Conservative);
                 Equal(packUnlocked ? packId : bolts, headlessBolts.RecipeId);
                 Equal<long?>(packUnlocked ? 1 : 2, headlessBolts.CraftsRequired);
                 Equal<decimal?>(packUnlocked ? 1 : 2, Child(headlessBolts, packUnlocked ? ironsteel : iron).InventoryUsed);
@@ -2739,6 +2746,136 @@ internal static class ProductionChainTests
         }
     }
 
+    private static void FishingAcquisitionRanksTheMackerelShortageInHerblore()
+    {
+        const string fish = "Raw Mackerel";
+        var gusty = FishingSource("Gusty Cliffside", fish, new(9_500, 12_350, .92, .25, .08, .20),
+            [new(fish, 2, 1, 1), new("Cod", 4, 1, 1), new("Sea Bass", 3, 1, 1)]);
+        var windy = FishingSource("Windy Bay", fish, new(4_750, 9_500, .92, .25, .08, .20),
+            [new(fish, 4, 1, 1), new("Other fish", 5, 1, 1)]);
+        var windswept = FishingSource("Windswept Shores", fish, new(1_900, 4_750, .92, .25, .08, .20));
+        var potion = Recipe("Fishing Potion P2-B", "Fishing Potion", 1, [new(fish, 3)]);
+        var brew = potion.Wrapper with
+        {
+            Stats = potion.Wrapper.Stats! with { Herblore = new HerbloreBrewingSnapshot(11, 1_000, 2_000, 3_000, 500) }
+        };
+
+        foreach (var model in Enum.GetValues<CalculationModel>())
+        {
+            var plan = ProductionChainCalculator.Calculate(new ProductionPlanRequest(
+                new("Fishing Potion", 917), Inventory((fish, 32)), [brew], [potion.Definition], [gusty, windy, windswept])
+                { Model = model }).Expected;
+            var mackerel = Child(plan, fish);
+            Equal<decimal?>(2_751, mackerel.RequiredQuantity);
+            Equal<decimal?>(2_719, mackerel.ShortageQuantity);
+            Equal(new GatheringActivityEstimate("Windswept Shores", 2_328), mackerel.Gathering);
+            Equal<TimeSpan?>(TimeSpan.FromMilliseconds(7_740_600), plan.PreparationDuration);
+            Equal(true, plan.HasConfidenceFallback);
+        }
+    }
+
+    private static void FishingAcquisitionRanksUnroundedDurationsAndKeepsDeterministicTies()
+    {
+        var dedicated = FishingSource("A Dedicated", "Fish", new(1_900, 1_900, 1, 0));
+        var mixed = FishingSource("B Mixed", "Fish", new(900, 900, 1, 0),
+            [new("Fish", 1, 1, 1), new("Other fish", 1, 1, 1)]);
+        var tied = dedicated with { ActivityId = "C Tied", Cycle = new FishingCycle(new(1_800, 1_800, 1, 0), [new("Fish", 1, 1, 1)]) };
+        var plan = CalculateWithGathering("Fish", 1, Inventory(), [tied, mixed, dedicated]).Expected;
+        Equal(new GatheringActivityEstimate("B Mixed", 2), plan.Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1_800), plan.TotalDuration);
+
+        var otherMethod = new GatheringActivitySnapshot("AA Other method", "Fish", true, 100, 1, 1, 0,
+            new WoodcuttingCycle(1, 0, 0, 0));
+        var withOtherMethod = CalculateWithGathering("Fish", 1, Inventory(), [dedicated, otherMethod, mixed]).Expected;
+        Equal("B Mixed", withOtherMethod.Gathering!.ActivityId);
+        var legacyPriority = CalculateWithGathering("Fish", 1, Inventory(),
+            [dedicated, otherMethod with { ActivityId = "A Another method", RawHitInterval = 4_000 }, mixed]).Expected;
+        Equal("A Another method", legacyPriority.Gathering!.ActivityId);
+    }
+
+    private static void FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner()
+    {
+        var unbaited = new FishingRates(6_000, 6_000, 1, 0);
+        var bait = new FishingBaitSupply("Bait", 3, 1, unbaited);
+        var baited = new FishingRates(1_000, 1_000, 1, 0);
+        var early = FishingSource("Early Spot", "Early Fish", baited, bait: bait);
+        var slow = FishingSource("A Slow", "Target Fish", baited with { RawDoubling = 1 }, bait: bait);
+        var fast = FishingSource("B Fast", "Target Fish", baited, [new("Target Fish", 1, 4, 4)], bait);
+        var later = FishingSource("Later Spot", "Later Fish", baited, bait: bait);
+        var plan = CalculateWithGathering("Meal", 1, Inventory(("Bait", 3)), [early, slow, fast, later],
+            Recipe("Meal", "Meal", 1, [new("Early Fish", 1), new("Target Fish", 4), new("Later Fish", 1)])).Expected;
+
+        Equal(new GatheringActivityEstimate("B Fast", 1), Child(plan, "Target Fish").Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), Child(plan, "Early Fish").TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), Child(plan, "Later Fish").TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), plan.PreparationDuration);
+
+        var plain = FishingSource("C Plain", "Target Fish", new(1_000, 1_000, 1, 0));
+        var depleted = CalculateWithGathering("Meal", 1, Inventory(("Bait", 1)), [early, fast, plain],
+            Recipe("Meal", "Meal", 1, [new("Early Fish", 1), new("Target Fish", 4)])).Expected;
+        Equal(new GatheringActivityEstimate("C Plain", 4), Child(depleted, "Target Fish").Gathering);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), depleted.PreparationDuration);
+    }
+
+    private static void FishingAcquisitionRollsBackRejectedDependencyBait()
+    {
+        var bait = new FishingBaitSupply("Bait", 2, 1, new(5_000, 5_000, 1, 0));
+        var slow = FishingSource("A Slow", "Fish", new(8_000, 8_000, 1, 0));
+        var fast = FishingSource("B Fast", "Fish", new(1_000, 1_000, 1, 0), bait: bait);
+        var unknown = FishingSource("Unavailable", "Unavailable", new(1_000, 1_000, 0, 0));
+        var plan = CalculateWithGathering("Meal", 1, Inventory(("Bait", 2)), [slow, fast, unknown],
+            Recipe("Meal", "Meal", 1, [new("First", 1), new("Part", 1), new("Last", 1)]),
+            Recipe("First", "First", 1, [new("Fish", 1)]),
+            Recipe("AFailed", "Part", 1, [new("Fish", 1), new("Unavailable", 1)]),
+            Recipe("BFallback", "Part", 1, [new("Fish", 1)]),
+            Recipe("Last", "Last", 1, [new("Fish", 1)])).Expected;
+        var part = Child(plan, "Part");
+        Equal("BFallback", part.RecipeId);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), Child(Child(plan, "First"), "Fish").TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), Child(part, "Fish").TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), Child(Child(plan, "Last"), "Fish").TotalDuration);
+    }
+
+    private static void FishingAcquisitionPreservesManualLockedAndUntimedAlternatives()
+    {
+        var untimed = FishingSource("A Untimed", "Fish", new(null, 1_000, 1, 0));
+        var slow = FishingSource("B Slow", "Fish", new(4_000, 4_000, 1, 0));
+        var fast = FishingSource("C Fast", "Fish", new(2_000, 2_000, 1, 0));
+        var locked = FishingSource("D Locked", "Fish", new(500, 500, 1, 0)) with
+        {
+            IsAvailable = false,
+            Prerequisites = [new("Fishing Level 50", false, false)]
+        };
+        var quest = FishingSource("E Quest", "Fish", new(100, 100, 1, 0)) with { IsQuestOnly = true };
+        var hidden = quest with { ActivityId = "F Hidden", IsQuestOnly = false, IsHidden = true };
+        var meal = Recipe("Meal", "Meal", 1, [new("Fish", 1)]);
+        string? retained = null;
+        var routing = new UpgradeRouteSelection(_ => [], _ => retained);
+        ProductionChainNode Plan(params GatheringActivitySnapshot[] choices) => Child(ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(new("Meal", 1), Inventory(), [meal.Wrapper], [meal.Definition], choices,
+                upgradeRoutes: routing)).Expected, "Fish");
+
+        var best = Plan(untimed, slow, fast, locked, quest, hidden);
+        Equal("C Fast", best.Gathering!.ActivityId);
+        Equal(4, best.AcquisitionRoutes!.Count);
+        retained = "Gathering:B Slow";
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), Plan(slow, fast).TotalDuration);
+        retained = "Gathering:D Locked";
+        var manualLocked = Plan(fast, locked);
+        Equal(true, manualLocked.IsLocked);
+        Equal("Fishing Level 50", manualLocked.Prerequisites.Single().Description);
+        retained = null;
+        var fallback = Plan(untimed, locked, quest, hidden);
+        Equal(new GatheringActivityEstimate("A Untimed", 1), fallback.Gathering);
+        Equal<TimeSpan?>(null, fallback.TotalDuration);
+        Equal(true, Plan(locked, quest).IsLocked);
+    }
+
+    private static GatheringActivitySnapshot FishingSource(string id, string item, FishingRates rates,
+        IReadOnlyList<FishingCatch>? catches = null, FishingBaitSupply? bait = null) =>
+        new(id, item, true, null, null, null, null,
+            new FishingCycle(rates, catches ?? [new(item, 1, 1, 1)]) { Bait = bait });
+
     private static void FishingLeavesUnsupportedOutcomesAndMissingIntervalsUnavailable()
     {
         var cycle = new FishingCycle(new(null, 3_000, 1, 0), [new("Trout", 1, 2, 2)]);
@@ -3349,7 +3486,7 @@ internal static class ProductionChainTests
         {
             var purchase = Child(plan, sand);
             Equal<decimal?>(1, purchase.InventoryUsed);
-            Equal(new ShopPurchaseEstimate(SandPurchase.PurchaseId, SandPurchase.Name, SandPurchase.Section, 4), purchase.ShopPurchase);
+            Equal(new ShopPurchaseEstimate(SandPurchase.PurchaseId, SandPurchase.Name, SandPurchase.Section, 4) { GoldCost = 20 }, purchase.ShopPurchase);
             Equal<decimal?>(4, purchase.Outputs!.Single().Quantity);
             var price = Child(purchase, gold);
             Equal(ProductionMaterialKind.Currency, price.Kind);
@@ -3365,6 +3502,78 @@ internal static class ProductionChainTests
         Equal(false, inputs.SequenceEqual(ProductionChainCalculator.CaptureInputs(Request(20))));
         Equal(false, inputs.SequenceEqual(ProductionChainCalculator.CaptureInputs(Request(16, price: 6))));
         Equal<decimal?>(0, Child(Child(ProductionChainCalculator.Calculate(Request(20)).Expected, sand), gold).ShortageQuantity);
+    }
+
+    private static void CrossMethodShopRanksSandPurchaseAndBoundedCombinations()
+    {
+        const string sand = "MelvorBase:BucketofSand";
+        const string gold = "MelvorBase:GoldPieces";
+        var smelt = Recipe("Glass", "Glass", 1, [new(sand, 188)]);
+        var craftsman = ThievingItemSource("Craftsman", sand, 1, null);
+        var untimed = craftsman with { ActivityId = "Untimed", Cycle = null };
+        ProductionChainNode Plan(int gp, GatheringActivitySnapshot activity, params ShopPurchaseSnapshot[] listings) =>
+            Child(ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Glass", 1),
+                new ProductionInventory(Inventory().Bank, currencyBalances: new Dictionary<string, long> { [gold] = gp }),
+                [smelt.Wrapper], [smelt.Definition], [activity], shopPurchases: listings)).Expected, sand);
+
+        var direct = Plan(940, craftsman, SandPurchase);
+        Equal("Shop · 940 GP", ProductionPlanLabels.Shop(direct.ShopPurchase!));
+        Equal<decimal?>(940, Child(direct, gold).InventoryUsed);
+        Equal<TimeSpan?>(TimeSpan.Zero, direct.TotalDuration);
+        var retained = new UpgradeRouteSelection(_ => [], _ => "Gathering:Craftsman");
+        var manual = ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Glass", 1),
+            new ProductionInventory(Inventory().Bank, currencyBalances: new Dictionary<string, long> { [gold] = 940 }),
+            [smelt.Wrapper], [smelt.Definition], [craftsman], shopPurchases: [SandPurchase], upgradeRoutes: retained)).Expected;
+        Equal("Craftsman", Child(manual, sand).Gathering!.ActivityId);
+        Equal("Craftsman", Plan(4, craftsman, SandPurchase).Gathering!.ActivityId);
+        Equal<TimeSpan?>(TimeSpan.Zero, Plan(940, untimed, SandPurchase).TotalDuration);
+        Equal<TimeSpan?>(null, Plan(4, untimed, SandPurchase).TotalDuration);
+
+        var capped = SandPurchase with { RemainingPurchases = 40 };
+        var mixed = Plan(940, craftsman, capped);
+        Equal<decimal?>(200, mixed.ShopPurchase!.GoldCost);
+        Equal<decimal?>(40, mixed.Ingredients![0].RequiredQuantity);
+        Equal<decimal?>(148, mixed.Ingredients[1].RequiredQuantity);
+        Equal("Craftsman", mixed.Ingredients[1].Gathering!.ActivityId);
+        Equal(true, mixed.TotalDuration < Plan(0, craftsman, SandPurchase).TotalDuration);
+
+        var walletLimited = Plan(102, craftsman, SandPurchase);
+        Equal<decimal?>(100, walletLimited.ShopPurchase!.GoldCost);
+        Equal<decimal?>(168, walletLimited.Ingredients![1].RequiredQuantity);
+
+        var bulk = SandPurchase with
+        {
+            PurchaseId = "Alternate Bulk Sand", RemainingPurchases = 50, Products = [new(sand, 3)], CurrencyCosts = [new(gold, 15)]
+        };
+        var combined = Plan(945, craftsman, capped, bulk);
+        Equal<TimeSpan?>(TimeSpan.Zero, combined.TotalDuration);
+        Equal("Shop · 940 GP", ProductionPlanLabels.Shop(combined.ShopPurchase!));
+        Equal<long?>(50, combined.Ingredients!.Single(node => node.ShopPurchase?.PurchaseId == bulk.PurchaseId).ShopPurchase!.Batches);
+        Equal<long?>(38, combined.Ingredients!.Single(node => node.ShopPurchase?.PurchaseId == capped.PurchaseId).ShopPurchase!.Batches);
+    }
+
+    private static void CrossMethodShopIncludesRecursiveCostsAndRestoresRejectedAllocations()
+    {
+        const string gold = "MelvorBase:GoldPieces";
+        var root = Recipe("Root", "Root", 1, [new("First", 1), new("Second", 1)]);
+        var token = Recipe("Token", "Token", 1, [], interval: 5_000);
+        var first = new ShopPurchaseSnapshot("First listing", "First", null, [new("First", 1)], [new("Token", 1)], [new(gold, 4)], true);
+        var second = new ShopPurchaseSnapshot("Second listing", "Second", null, [new("Second", 1)], [], [new(gold, 5)], true);
+        var fishing = FishingSource("Fishing spot", "First", new(1_000, 1_000, 1, 0));
+        ProductionChainNode Plan(params GatheringActivitySnapshot[] gathering) => ProductionChainCalculator.Calculate(new(
+            new("Root", 1), new ProductionInventory(Inventory().Bank, currencyBalances: new Dictionary<string, long> { [gold] = 5 }),
+            [root.Wrapper, token.Wrapper], [root.Definition, token.Definition], gathering, shopPurchases: [first, second])).Expected;
+
+        var discarded = Plan(fishing);
+        Equal("Fishing spot", Child(discarded, "First").Gathering!.ActivityId);
+        Equal<decimal?>(5, Child(Child(discarded, "Second"), gold).InventoryUsed);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), discarded.PreparationDuration);
+
+        var purchased = Plan(fishing with { Cycle = null });
+        var selected = Child(purchased, "First");
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), selected.TotalDuration);
+        Equal<decimal?>(1, Child(Child(purchased, "Second"), gold).AvailableStock);
+        Equal<TimeSpan?>(null, purchased.PreparationDuration);
     }
 
     private static void ShopPackOfVialsResolvesTheWoodcuttingPotionChain()
@@ -3409,7 +3618,7 @@ internal static class ProductionChainTests
             Equal<long?>(4, Child(moltenGlass, sand).ShopPurchase!.Batches);
             Equal<decimal?>(20, Child(Child(moltenGlass, sand), gold).InventoryUsed);
             Equal<TimeSpan?>(TimeSpan.FromSeconds(12.5), moltenGlass.ProductionDuration);
-            Equal<TimeSpan?>(null, plan.PreparationDuration);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(12.5), plan.PreparationDuration);
         }
 
         var locked = Child(ProductionChainCalculator.Calculate(Request(false, includeCraftRoute: false)).Expected, vial);
@@ -3418,8 +3627,7 @@ internal static class ProductionChainTests
         Equal("Skilled Crafter", locked.Prerequisites.Single().Description);
         Equal(false, ProductionChainCalculator.CaptureInputs(Request(false)).SequenceEqual(ProductionChainCalculator.CaptureInputs(Request(true))));
         var crafted = Child(ProductionChainCalculator.Calculate(Request(true, craftUnlocked: true)).Expected, vial);
-        Equal(vial, crafted.RecipeId);
-        Equal<ShopPurchaseEstimate?>(null, crafted.ShopPurchase);
+        Equal(VialPack.PurchaseId, crafted.ShopPurchase!.PurchaseId);
     }
 
     private static void ShopBatchesAndWalletAreSharedBetweenBranches()
@@ -3451,7 +3659,7 @@ internal static class ProductionChainTests
         Equal(true, exhausted.DataGaps.Single().Reason.Contains("Shop purchase limit", StringComparison.Ordinal));
     }
 
-    private static void ShopFallbackRespectsSourcePriorityAndRollsBackFailedCosts()
+    private static void ShopRankingRollsBackFailedCostsAndRespectsPinnedRecipes()
     {
         var root = Recipe("Root", "Product", 1, [new("Part", 1)]);
         var cyclic = new ShopPurchaseSnapshot("A", "Cyclic listing", null, [new("Part", 1)], [new("Token", 1), new("Part", 1)], [], true);
@@ -3465,11 +3673,9 @@ internal static class ProductionChainTests
         Equal("B", shop.ShopPurchase!.PurchaseId);
         Equal<decimal?>(1, Child(shop, "Token").InventoryUsed);
         var gathered = Child(ProductionChainCalculator.Calculate(Request(gathering)).Expected, "Part");
-        Equal("Spot", gathered.Gathering!.ActivityId);
-        Equal<ShopPurchaseEstimate?>(null, gathered.ShopPurchase);
+        Equal("B", gathered.ShopPurchase!.PurchaseId);
         var passive = Child(ProductionChainCalculator.Calculate(Request(passive: new Dictionary<string, string> { ["Part"] = "Farming" })).Expected, "Part");
-        Equal("Farming", passive.PassiveAcquisitionSource);
-        Equal<ShopPurchaseEstimate?>(null, passive.ShopPurchase);
+        Equal("B", passive.ShopPurchase!.PurchaseId);
         var pinned = ProductionChainCalculator.Calculate(new(new("Part", 1) { SourceRecipeId = "MissingRecipe" },
             Inventory(("Token", 1)), [], [], shopPurchases: [alternate])).Expected;
         Equal<ShopPurchaseEstimate?>(null, pinned.ShopPurchase);
