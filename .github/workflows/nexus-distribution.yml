@@ -20,6 +20,10 @@ on:
         description: "Owner authorization for the first upload only. Type UPLOAD v0.4.1 TO HIDDEN NEXUS"
         type: string
         required: false
+      reconcile_v041:
+        description: Read-only comparison of the existing V0.4.0 and V0.4.1 Nexus records
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +42,7 @@ jobs:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
       VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
       CONTROLLED_UPLOAD_AUTHORIZATION: ${{ inputs.controlled_upload_authorization || '' }}
+      RECONCILE_V041: ${{ github.event_name == 'workflow_dispatch' && inputs.reconcile_v041 }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

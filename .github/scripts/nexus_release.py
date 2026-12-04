@@ -100,6 +100,38 @@ def tag_commit(tag):
     raise CheckFailed("Too many nested GitHub tag objects.")
 
 
+def plain_changelog(markdown, version):
+    """Convert the project's release-note conventions without altering literal code text."""
+    lines = []
+    source = markdown.splitlines()
+    for index, line in enumerate(source):
+        line = line.strip()
+        if re.fullmatch(r"=+|-+", line) and index > 0 and source[index - 1].strip():
+            continue
+        heading = re.fullmatch(r"#{1,6}\s+(.+?)(?:\s+#+)?", line)
+        setext = bool(line and index + 1 < len(source) and re.fullmatch(r"=+|-+", source[index + 1].strip()))
+        if heading:
+            line = heading[1]
+        else:
+            line = re.sub(r"^[-+*]\s+", "", line)
+        # Keep both link labels and destinations. Protect inline code from emphasis removal.
+        parts = re.split(r"`([^`]+)`", line)
+        for index in range(0, len(parts), 2):
+            text = re.sub(r"\[([^\]]+)\]\(([^\s)]+)\)", r"\1 (\2)", parts[index])
+            for marker in ("**", "__", "~~", "*", "_"):
+                token = re.escape(marker)
+                text = re.sub(r"(?<!\w)" + token + r"(\S(?:.*?\S)?)" + token + r"(?!\w)", r"\1", text)
+            parts[index] = text
+        line = "".join(parts)
+        title = re.fullmatch(r"(?:release|master\s*planner(?:\s+release)?)(?:\s+v?" +
+                             re.escape(version) + r")?", line, re.IGNORECASE)
+        if not any(lines) and title:
+            continue
+        if line or (lines and lines[-1]):
+            lines.append(line.upper() if heading or setext else line)
+    return "\n".join(lines).strip()
+
+
 def release_identity(tag, event, event_sha):
     version, _ = read_tag(tag)
     repo = github_json(GITHUB)
@@ -113,7 +145,9 @@ def release_identity(tag, event, event_sha):
         require(event["action"] == "published" and event["release"]["id"] == release["id"] and
                 event["release"]["tag_name"] == tag and event_sha == commit, "GitHub release event identity mismatch.")
     body = release["body"]
-    require(isinstance(body, str) and body.strip() and len(body) <= 65535, "Release notes are missing or too long for Nexus.")
+    require(isinstance(body, str), "Release notes are missing.")
+    changelog = plain_changelog(body, version)
+    require(0 < len(changelog) <= 65535, "Converted release notes are empty or too long for Nexus.")
     name = f"MasterPlanner-{version}.zip"
     assets = [asset for asset in release["assets"] if asset["name"] == name]
     require(len(assets) == 1, "Expected exactly one asset with the versioned MasterPlanner ZIP name.")
@@ -121,7 +155,8 @@ def release_identity(tag, event, event_sha):
     require(asset["state"] == "uploaded" and type(asset["id"]) is int and asset["id"] > 0 and
             type(asset["size"]) is int and asset["size"] > 0 and
             re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""), "Invalid asset metadata or missing GitHub SHA-256.")
-    return {"version": version, "commit": commit, "release": release["id"], "changelog": body.strip(),
+    return {"version": version, "commit": commit, "release": release["id"], "changelog": changelog,
+            "notes_digest": hashlib.sha256(body.encode("utf-8")).hexdigest(),
             "private": repo.get("private") is True,
             "asset": {key: asset[key] for key in ("id", "name", "size", "digest")}}
 
@@ -258,7 +293,7 @@ def nexus_preflight(version, validation_only=False):
             (not primary or (effective_primary and effective_primary["id"] == previous["id"] and
                              effective_primary["is_primary"] is True)),
             "The Nexus predecessor or its primary and download preferences could not be verified.")
-    return {"id": previous["id"], "version": previous["version"], "primary": primary,
+    return {"id": previous["id"], "version": previous["version"], "size": previous["size_in_bytes"], "primary": primary,
             "manager": manager, "visibility": mod["status"],
             "dependencies": dependencies(previous["id"])}
 
@@ -293,20 +328,55 @@ def verify_nexus(release, previous, outcome, version_id):
     require(outcome == "success" and entry["id"] == version_id and version_id,
             "The upload action did not confirm all writes. The matching version is available for manual inspection.")
     old = next((item for item in history[FILE_ID] if item["id"] == previous["id"]), None)
-    require(old is not None and old["category"] == "main" and
-            entry["size_in_bytes"] == release["asset"]["size"] and entry["category"] == "main" and
-            entry.get("is_primary", False) is previous["primary"] and entry["supports_mod_managers"] is previous["manager"],
-            "The new Nexus file or predecessor does not have the expected category, size or download settings.")
+    verify_files(mod, entry, old, release, previous)
     require(dependencies(version_id) == previous["dependencies"], "Nexus file dependency requirements were not inherited.")
     if previous.get("controlled"):
-        require(version_key(old["version"]) == "0.4.0" and old["supports_mod_managers"] is previous["manager"] and
-                dependencies(old["id"]) == previous["dependencies"],
-                "The retained V0.4.0 Nexus version or its settings changed.")
+        require(dependencies(old["id"]) == previous["dependencies"], "The retained V0.4.0 dependencies changed.")
     require(mod["status"] == previous["visibility"] and mod["version"] == release["version"],
             "The Nexus mod version or visibility state differs from expectations.")
-    require(len(logs) == 1 and logs[0]["entries"] == [release["changelog"]],
-            "Nexus did not return the expected single changelog entry.")
-    print(f"Verified Nexus upload for {release['version']} with unchanged predecessor category and page visibility.")
+    require(len(logs) == 1 and len(logs[0]["entries"]) == 1, "Nexus did not return a single changelog entry.")
+    require(logs[0]["entries"] == [release["changelog"]], "The Nexus changelog differs from the converted GitHub notes.")
+    print(f"Verified Nexus upload for {release['version']} with a retained predecessor and unchanged page visibility.")
+
+
+def verify_files(mod, entry, old, release, previous):
+    require(old is not None, "The Nexus predecessor is missing from the file history.")
+    require(old["category"] in ("main", "old_version"),
+            "The Nexus predecessor is neither Main nor retained Old.")
+    require(old.get("security_scan_status") == "cleared", "The Nexus predecessor is not cleared for download.")
+    require(old["version"] == previous["version"], "The retained Nexus predecessor version changed.")
+    require(old["size_in_bytes"] == previous["size"], "The retained Nexus predecessor archive size changed.")
+    require(old["supports_mod_managers"] is previous["manager"], "The Nexus predecessor download preference changed.")
+    require(entry["category"] == "main", "The new Nexus version is not in Main files.")
+    require(entry["size_in_bytes"] == release["asset"]["size"], "The new Nexus archive size differs from GitHub.")
+    require(entry["supports_mod_managers"] is previous["manager"], "The new Nexus download preference differs from the predecessor.")
+    require(entry.get("is_primary", False) is previous["primary"], "The new Nexus version has the wrong primary designation.")
+    if previous["primary"]:
+        require(not old.get("is_primary", False), "The Nexus predecessor is still marked primary.")
+        effective = mod.get("main_file_version")
+        require(effective and effective["id"] == entry["id"] and effective.get("is_primary") is True,
+                "The new Nexus version is not the effective primary download. Check its scan status before rechecking.")
+        require(effective.get("supports_mod_managers") is previous["manager"],
+                "The effective Nexus primary download preference differs from the predecessor.")
+
+
+def reconcile_v041(release):
+    mod, history = mod_history()
+    chain = history[FILE_ID]
+    old = [item for item in chain if version_key(item["version"]) == "0.4.0"]
+    new = [item for item in chain if version_key(item["version"]) == "0.4.1"]
+    require(len(old) == len(new) == 1 and new[0]["id"] == "47910360187326",
+            "Expected one historical V0.4.0 record and the recorded V0.4.1 Nexus version.")
+    print(f"Nexus categories: V0.4.0={old[0]['category']}, V0.4.1={new[0]['category']}.")
+    verify_files(mod, new[0], old[0], release, {"version": old[0]["version"], "size": 332192,
+                                             "primary": True, "manager": False})
+    require(mod["version"] == release["version"], "Nexus mod version differs from V0.4.1.")
+    require(dependencies(old[0]["id"]) == dependencies(new[0]["id"]), "Nexus dependencies differ across the two versions.")
+    logs = [entry for entry in changelogs() if version_key(entry["version"]) == "0.4.1"]
+    require(len(logs) == 1 and len(logs[0]["entries"]) == 1, "Expected one historical V0.4.1 changelog entry.")
+    matches = logs[0]["entries"] == [release["changelog"]]
+    print(f"Read-only reconciliation passed for file metadata and dependencies. "
+          f"Historical changelog matches the new conversion: {'yes' if matches else 'no'}.")
 
 
 def write_outputs(outputs):
@@ -351,6 +421,13 @@ def main(stage):
         mode = os.environ.get("VALIDATION_ONLY")
         require(mode in ("true", "false"), "Distribution mode must be explicitly set by the workflow.")
         validation_only = mode == "true"
+        if os.environ.get("RECONCILE_V041") == "true":
+            require(validation_only and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
+                    os.environ.get("GITHUB_REF") == "refs/heads/main" and release["version"] == "0.4.1" and
+                    not os.environ.get("CONTROLLED_UPLOAD_AUTHORIZATION"),
+                    "Historical reconciliation requires validation-only manual dispatch from main for v0.4.1.")
+            reconcile_v041(release)
+            return
         controlled = controlled_upload(release)
         previous = nexus_preflight(release["version"], validation_only=validation_only)
         if validation_only:
