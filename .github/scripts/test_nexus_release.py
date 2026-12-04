@@ -186,6 +186,60 @@ class NexusChecks(unittest.TestCase):
                 self.assertEqual("true", outputs.call_args.args[0]["upload"])
                 self.assertEqual(NOTES, outputs.call_args.args[0]["changelog"])
 
+    def test_controlled_first_upload_requires_explicit_authorization_and_restricted_visibility(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "masterplanner-nexus"
+            folder.mkdir()
+            manifest = folder / "release.json"
+            record = {"version": "0.4.1", "private": True, "asset": asset(make_zip()), "changelog": NOTES}
+            environment = {"RUNNER_TEMP": root, "VALIDATION_ONLY": "false", "GITHUB_RUN_ATTEMPT": "1",
+                           "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                           "RELEASE_TAG": "v0.4.1", "NEXUS_REQUIREMENTS_POPUP": "false",
+                           "CONTROLLED_UPLOAD_AUTHORIZATION": release.CONTROLLED_AUTHORIZATION}
+            rejected = [
+                ({}, {"CONTROLLED_UPLOAD_AUTHORIZATION": ""}, {}, OLD, "uploads are disabled"),
+                ({}, {"CONTROLLED_UPLOAD_AUTHORIZATION": "yes"}, {}, OLD, "Explicit controlled upload"),
+                ({}, {"GITHUB_EVENT_NAME": "release"}, {}, OLD, "manual upload dispatch"),
+                ({}, {"GITHUB_REF": "refs/heads/dev"}, {}, OLD, "manual upload dispatch"),
+                ({}, {"VALIDATION_ONLY": "true"}, {}, OLD, "manual upload dispatch"),
+                ({"version": VERSION}, {"RELEASE_TAG": "v" + VERSION}, {}, OLD, "restricted to v0.4.1"),
+                ({"private": False}, {}, {}, OLD, "repository to be private"),
+                ({}, {}, {"status": "published"}, OLD, "page to be hidden"),
+                ({}, {}, {"status": "not_published"}, OLD, "page to be hidden"),
+                ({}, {}, {}, dict(OLD, version="0.4.0-alpha"), "primary V0.4.0"),
+                ({}, {}, {}, dict(OLD, is_primary=False), "primary V0.4.0"),
+                ({}, {"NEXUS_REQUIREMENTS_POPUP": ""}, {}, OLD, "verified current Nexus"),
+                ({}, {"GITHUB_RUN_ATTEMPT": "2"}, {}, OLD, "reruns are blocked"),
+            ]
+            for changes, env, mod, old, message in rejected:
+                manifest.write_text(json.dumps({**record, **changes}), encoding="utf-8")
+                with self.subTest(message=message), patch.dict(os.environ, {**environment, **env}, clear=True), \
+                        self.mock_api(versions=(old,), mod={**MOD, **mod}), patch.object(release, "write_outputs") as outputs:
+                    with self.assertRaisesRegex(release.CheckFailed, message):
+                        release.main("preflight")
+                    outputs.assert_not_called()
+                    self.assertFalse((folder / "predecessor.json").exists())
+
+            manifest.write_text(json.dumps(record), encoding="utf-8")
+            with patch.dict(os.environ, environment, clear=True), self.mock_api(), \
+                    patch.object(release, "write_outputs") as outputs:
+                release.main("preflight")
+                self.assertEqual("true", outputs.call_args.args[0]["upload"])
+                self.assertEqual("false", outputs.call_args.args[0]["requirements_popup"])
+                previous = json.loads((folder / "predecessor.json").read_text(encoding="utf-8"))
+                self.assertTrue(previous["controlled"])
+                self.assertEqual("0.4.0", previous["version"])
+                # Recheck uses the same release manifest, asset digest and live Nexus predecessor.
+                archive = make_zip()
+                record["asset"] = asset(archive)
+                manifest.write_text(json.dumps(record), encoding="utf-8")
+                (folder / record["asset"]["name"]).write_bytes(archive)
+                with patch.object(release, "release_identity", return_value=record):
+                    release.main("recheck")
+                    with self.mock_api(mod=dict(MOD, status="published")), self.assertRaisesRegex(
+                            release.CheckFailed, "page to be hidden"):
+                        release.main("recheck")
+
     def test_distributed_baseline_completes_read_only_preflight(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
                 "RUNNER_TEMP": root, "VALIDATION_ONLY": "true", "GITHUB_RUN_ATTEMPT": "1",
@@ -231,8 +285,12 @@ class NexusChecks(unittest.TestCase):
             previous = release.nexus_preflight(VERSION)
         with self.mock_api(versions=(old, new), logs=logs, mod=mod):
             release.verify_nexus(meta, previous, "success", "101")
+            release.verify_nexus(meta, {**previous, "controlled": True}, "success", "101")
             with self.assertRaisesRegex(release.CheckFailed, "did not confirm all writes"):
                 release.verify_nexus(meta, previous, "failure", "101")
+        with self.mock_api(versions=(dict(old, version="0.4.0-alpha"), new), logs=logs, mod=mod):
+            with self.assertRaisesRegex(release.CheckFailed, "retained V0.4.0"):
+                release.verify_nexus(meta, {**previous, "controlled": True}, "success", "101")
         for changes, error in (
                 ({"logs": []}, "single changelog"),
                 ({"logs": [{"version": VERSION, "entries": [NOTES, NOTES]}]}, "single changelog"),
