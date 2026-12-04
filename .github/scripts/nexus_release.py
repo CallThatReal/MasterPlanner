@@ -24,6 +24,8 @@ REPOSITORY_ID = 1482651771
 MOD_ID = "47910360186968"
 FILE_ID = "8516979"
 UPLOAD_REVISION = "c96019556046053aa26044b44396cd38929daf23"
+CONTROLLED_TAG = "v0.4.1"
+CONTROLLED_AUTHORIZATION = "UPLOAD v0.4.1 TO HIDDEN NEXUS"
 TAG = r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 GITHUB = f"repos/{REPOSITORY}"
 ENTRY_PREFIX = "mods/MasterPlanner/"
@@ -120,6 +122,7 @@ def release_identity(tag, event, event_sha):
             type(asset["size"]) is int and asset["size"] > 0 and
             re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""), "Invalid asset metadata or missing GitHub SHA-256.")
     return {"version": version, "commit": commit, "release": release["id"], "changelog": body.strip(),
+            "private": repo.get("private") is True,
             "asset": {key: asset[key] for key in ("id", "name", "size", "digest")}}
 
 
@@ -255,8 +258,29 @@ def nexus_preflight(version, validation_only=False):
             (not primary or (effective_primary and effective_primary["id"] == previous["id"] and
                              effective_primary["is_primary"] is True)),
             "The Nexus predecessor or its primary and download preferences could not be verified.")
-    return {"id": previous["id"], "primary": primary, "manager": manager, "visibility": mod["status"],
+    return {"id": previous["id"], "version": previous["version"], "primary": primary,
+            "manager": manager, "visibility": mod["status"],
             "dependencies": dependencies(previous["id"])}
+
+
+def controlled_upload(release):
+    authorization = os.environ.get("CONTROLLED_UPLOAD_AUTHORIZATION", "")
+    if not authorization:
+        return False
+    require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
+            os.environ.get("GITHUB_REF") == "refs/heads/main" and os.environ.get("VALIDATION_ONLY") == "false",
+            "Controlled upload requires a manual upload dispatch from main.")
+    require(authorization == CONTROLLED_AUTHORIZATION, "Explicit controlled upload authorization is required.")
+    require(os.environ.get("RELEASE_TAG") == CONTROLLED_TAG and release["version"] == CONTROLLED_TAG[1:],
+            "Controlled upload is restricted to v0.4.1.")
+    require(release.get("private") is True, "Controlled upload requires the GitHub repository to be private.")
+    return True
+
+
+def assert_controlled_predecessor(previous):
+    require(previous["visibility"] == "hidden", "Controlled upload requires the Nexus mod page to be hidden.")
+    require(version_key(previous["version"]) == "0.4.0" and previous["primary"] is True,
+            "Controlled upload requires the existing primary V0.4.0 Nexus file as its predecessor.")
 
 
 def verify_nexus(release, previous, outcome, version_id):
@@ -274,6 +298,10 @@ def verify_nexus(release, previous, outcome, version_id):
             entry.get("is_primary", False) is previous["primary"] and entry["supports_mod_managers"] is previous["manager"],
             "The new Nexus file or predecessor does not have the expected category, size or download settings.")
     require(dependencies(version_id) == previous["dependencies"], "Nexus file dependency requirements were not inherited.")
+    if previous.get("controlled"):
+        require(version_key(old["version"]) == "0.4.0" and old["supports_mod_managers"] is previous["manager"] and
+                dependencies(old["id"]) == previous["dependencies"],
+                "The retained V0.4.0 Nexus version or its settings changed.")
     require(mod["status"] == previous["visibility"] and mod["version"] == release["version"],
             "The Nexus mod version or visibility state differs from expectations.")
     require(len(logs) == 1 and logs[0]["entries"] == [release["changelog"]],
@@ -303,6 +331,11 @@ def main(stage):
             require(json.loads(manifest.read_text(encoding="utf-8")) == release and
                     "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() == asset["digest"],
                     "The release, tag, changelog or verified asset changed during preflight.")
+            if controlled_upload(release):
+                previous = nexus_preflight(release["version"])
+                assert_controlled_predecessor(previous)
+                require(json.loads(predecessor.read_text(encoding="utf-8")) == {**previous, "controlled": True},
+                        "Nexus predecessor settings changed during preflight.")
             return
         folder.mkdir(exist_ok=False)
         data = github(f"{GITHUB}/releases/assets/{asset['id']}", "application/octet-stream")
@@ -318,21 +351,26 @@ def main(stage):
         mode = os.environ.get("VALIDATION_ONLY")
         require(mode in ("true", "false"), "Distribution mode must be explicitly set by the workflow.")
         validation_only = mode == "true"
+        controlled = controlled_upload(release)
         previous = nexus_preflight(release["version"], validation_only=validation_only)
         if validation_only:
             print("Validation-only: GitHub asset and Nexus preflight verified.")
             return
-        require(os.environ.get("NEXUS_UPLOAD_VERIFIED_REVISION") == UPLOAD_REVISION,
-                "Nexus uploads are disabled pending verified dependency inheritance and predecessor handling.")
-        require(os.environ.get("NEXUS_REQUIREMENTS_POPUP") in ("true", "false"),
+        if controlled:
+            assert_controlled_predecessor(previous)
+        else:
+            require(os.environ.get("NEXUS_UPLOAD_VERIFIED_REVISION") == UPLOAD_REVISION,
+                    "Nexus uploads are disabled pending verified dependency inheritance and predecessor handling.")
+        popup = os.environ.get("NEXUS_REQUIREMENTS_POPUP")
+        require(popup in ("true", "false"),
                 "Set NEXUS_REQUIREMENTS_POPUP to the verified current Nexus download popup setting.")
         require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "Upload reruns are blocked. " + RECOVERY)
         require(os.environ.get("RUNNER_DEBUG") != "1" and os.environ.get("ACTIONS_STEP_DEBUG", "").lower() != "true",
                 "Disable Actions debug logging before running the Nexus upload.")
-        predecessor.write_text(json.dumps(previous), encoding="utf-8")
+        predecessor.write_text(json.dumps({**previous, "controlled": controlled}), encoding="utf-8")
         write_outputs({"upload": "true", "archive": folder / release["asset"]["name"], "version": release["version"],
                        "primary": str(previous["primary"]).lower(), "manager": str(previous["manager"]).lower(),
-                       "changelog": release["changelog"]})
+                       "requirements_popup": popup, "changelog": release["changelog"]})
     else:
         previous = json.loads(predecessor.read_text(encoding="utf-8"))
         verify_nexus(release, previous, os.environ["NEXUS_RESULT"], os.environ["NEXUS_VERSION_ID"])

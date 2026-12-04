@@ -16,6 +16,10 @@ on:
         description: Verify the GitHub asset and inspect Nexus without uploading
         type: boolean
         default: true
+      controlled_upload_authorization:
+        description: "Owner authorization for the first upload only. Type UPLOAD v0.4.1 TO HIDDEN NEXUS"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
       VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
+      CONTROLLED_UPLOAD_AUTHORIZATION: ${{ inputs.controlled_upload_authorization || '' }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -57,6 +62,7 @@ jobs:
         if: env.VALIDATION_ONLY == 'false' && steps.preflight.outputs.upload == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NEXUSMODS_API_KEY: ${{ inputs.controlled_upload_authorization != '' && secrets.NEXUSMODS_API_KEY || '' }}
         run: python3 .github/scripts/nexus_release.py recheck
       - name: Upload verified ZIP and changelog
         id: nexus
@@ -74,7 +80,7 @@ jobs:
           category: main
           primary_mod_manager_download: ${{ steps.preflight.outputs.primary }}
           allow_mod_manager_download: ${{ steps.preflight.outputs.manager }}
-          show_requirements_pop_up: ${{ vars.NEXUS_REQUIREMENTS_POPUP }}
+          show_requirements_pop_up: ${{ steps.preflight.outputs.requirements_popup }}
           # Keep archival manual until Nexus documents and verifies its exact effects.
           archive_existing_version: 'false'
           update_mod_version: 'true'
