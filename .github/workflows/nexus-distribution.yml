@@ -12,18 +12,6 @@ on:
         description: Published GitHub release tag (for example, v0.4.1)
         required: true
         type: string
-      validation_only:
-        description: Verify the GitHub asset and inspect Nexus without uploading
-        type: boolean
-        default: true
-      controlled_upload_authorization:
-        description: "Owner authorization for the first upload only. Type UPLOAD v0.4.1 TO HIDDEN NEXUS"
-        type: string
-        required: false
-      reconcile_v041:
-        description: Read-only comparison of the existing V0.4.0 and V0.4.1 Nexus records
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -40,38 +28,23 @@ jobs:
     timeout-minutes: 40
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
-      VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only }}
-      CONTROLLED_UPLOAD_AUTHORIZATION: ${{ inputs.controlled_upload_authorization || '' }}
-      RECONCILE_V041: ${{ github.event_name == 'workflow_dispatch' && inputs.reconcile_v041 }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
           sparse-checkout: /.github/scripts/
           sparse-checkout-cone-mode: false
-      - name: Verify release archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/nexus_release.py release
-      - name: Check Nexus history and distribution settings
+      - name: Verify the GitHub asset and Nexus prerequisites
         id: preflight
         env:
-          NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
-          # Set to the pinned revision only after confirming requirements inheritance,
-          # primary transfer and retention of the previous version in a controlled test.
-          NEXUS_UPLOAD_VERIFIED_REVISION: ${{ vars.NEXUS_UPLOAD_VERIFIED_REVISION }}
-          # Nexus's version read response does not expose this download preference.
-          NEXUS_REQUIREMENTS_POPUP: ${{ vars.NEXUS_REQUIREMENTS_POPUP }}
-        run: python3 .github/scripts/nexus_release.py preflight
-      - name: Recheck GitHub release and tag immediately before upload
-        if: env.VALIDATION_ONLY == 'false' && steps.preflight.outputs.upload == 'true'
-        env:
           GH_TOKEN: ${{ github.token }}
-          NEXUSMODS_API_KEY: ${{ inputs.controlled_upload_authorization != '' && secrets.NEXUSMODS_API_KEY || '' }}
-        run: python3 .github/scripts/nexus_release.py recheck
+          NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUS_UPLOAD_ENABLED: ${{ vars.NEXUS_UPLOAD_ENABLED }}
+          NEXUS_REQUIREMENTS_POPUP: ${{ vars.NEXUS_REQUIREMENTS_POPUP }}
+        run: python3 .github/scripts/nexus_release.py prepare
       - name: Upload verified ZIP and changelog
         id: nexus
-        if: env.VALIDATION_ONLY == 'false' && steps.preflight.outputs.upload == 'true'
+        if: github.event_name == 'release' && vars.NEXUS_UPLOAD_ENABLED == 'true' && steps.preflight.outputs.upload == 'true'
         uses: Nexus-Mods/upload-action@c96019556046053aa26044b44396cd38929daf23 # v1.0.0-beta.10
         env:
           ACTIONS_STEP_DEBUG: 'false'
