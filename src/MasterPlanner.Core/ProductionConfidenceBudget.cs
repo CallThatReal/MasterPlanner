@@ -1,0 +1,183 @@
+// Copyright (C) 2026 MasterPlanner contributors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System;
+using System.Linq;
+
+namespace MasterPlanner.Core;
+
+internal static class ProductionConfidenceBudget
+{
+    private const int AttemptLimit = 100_000;
+
+    internal static ProductionEstimate? Calculate(string itemId, decimal target, EffectiveArtisanRecipeStats stats,
+        ProductionEstimate expected, ProductionTargetUnit unit, double risk, bool isFinalRecipe,
+        bool omitDuration, string recipeId, bool noPreservation)
+    {
+        if (expected.CraftsRequired is not (> 0 and <= AttemptLimit) || expected.Materials is null ||
+            stats.ItemCosts is null || stats.CurrencyCosts is null)
+            return null;
+
+        var itemCosts = stats.ItemCosts.GroupBy(cost => cost.ItemId)
+            .ToDictionary(group => group.Key, group => group.Sum(cost => (decimal)cost.Quantity));
+        var currencyCosts = stats.CurrencyCosts.GroupBy(cost => cost.CurrencyId)
+            .ToDictionary(group => group.Key, group => group.Sum(cost => (decimal)cost.Quantity));
+        var success = stats.Cooking is { } cooking ? cooking.RawSuccessChance : 1;
+        if (!Valid(success) || stats.ItemCosts.Any(cost => cost.Quantity < 0) ||
+            stats.CurrencyCosts.Any(cost => cost.Quantity < 0))
+            return null;
+        var hasItemCosts = itemCosts.Values.Any(cost => cost > 0);
+        var preservation = stats.RawPreservation;
+        var failurePreservation = stats.Cooking?.RawPreservationOnFailure;
+        var validPreservation = (success == 0 || Valid(preservation)) &&
+            (success == 1 || Valid(failurePreservation));
+        if (hasItemCosts && !noPreservation && !validPreservation)
+            return null;
+
+        // Cooking's success outcome changes both output and preservation. A union bound
+        // combines their marginal bounds without assuming the two outcomes are independent.
+        var nativePaidChance = !hasItemCosts ? 0 : !validPreservation ? (double?)null :
+            Math.Clamp(1 - (success!.Value * preservation.GetValueOrDefault() +
+                (1 - success.Value) * failurePreservation.GetValueOrDefault()), 0, 1);
+        // Both modes give output the same risk allowance. Removing preservation
+        // changes what each attempt costs without relaxing the number of attempts.
+        var outputRisk = nativePaidChance is 0 or 1 ? risk : risk / 2;
+        var paidChance = noPreservation && hasItemCosts ? 1 : nativePaidChance.GetValueOrDefault();
+        var budgetAttempts = (int)expected.CraftsRequired.Value;
+        ProductionOutputEstimate[] outputs = [];
+        if (unit is ProductionTargetUnit.CompletedCrafts or ProductionTargetUnit.CreditedSteps)
+        {
+            // Cooking failures cannot be relied on for completion credit without verified native semantics.
+            if (success != 1)
+                return null;
+        }
+        else
+        {
+            if (stats.Products?.Where(product => product.ItemId == itemId && product.Quantity > 0 &&
+                product.RawChance != 0).ToArray() is not [var product] ||
+                !Valid(product.RawChance) || !Valid(stats.RawDoubling))
+                return null;
+
+            var probability = product.RawChance * success!.Value;
+            var doubling = stats.RawDoubling!.Value;
+            if (probability == 0)
+                return null;
+            var stochasticOutput = probability < 1 && doubling is > 0 and < 1;
+            var tailRisk = stochasticOutput ? outputRisk / 2 : outputRisk;
+            int GuaranteedLots(int attempts)
+            {
+                // Fewer successes than this bound has probability at most tailRisk.
+                var successes = LowerCount(attempts, probability, tailRisk);
+                return successes + LowerCount(successes, doubling, tailRisk);
+            }
+
+            var lots = decimal.Ceiling(target / product.Quantity);
+            var lo = 1;
+            var hi = budgetAttempts;
+            while (GuaranteedLots(hi) < lots)
+            {
+                if (hi == AttemptLimit)
+                    return null;
+                lo = hi + 1;
+                hi = Math.Min(AttemptLimit, hi * 2);
+            }
+            while (lo < hi)
+            {
+                var mid = lo + (hi - lo) / 2;
+                if (GuaranteedLots(mid) >= lots) hi = mid;
+                else lo = mid + 1;
+            }
+            budgetAttempts = lo;
+            // With a fixed lot, even stopping at the target produces this whole-craft overshoot.
+            // Random extra rolls and byproducts are never credited to later branches here.
+            var fixedLot = probability == 1 && doubling is 0 or 1;
+            outputs = [new(itemId, fixedLot
+                ? budgetAttempts * (decimal)product.Quantity * (doubling == 1 ? 2 : 1)
+                : target)];
+        }
+
+        var paidBeforeLast = Quantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
+        var materials = expected.Materials.Select(cost =>
+        {
+            // Reserve a whole input set for the final launch. Charge the entire reserve in the
+            // shared ledger so any possible preservation surplus is left with the player.
+            var quantity = cost.Kind == ProductionMaterialKind.Item
+                ? itemCosts[cost.Id] * (1 + paidBeforeLast)
+                : currencyCosts[cost.Id] * budgetAttempts;
+            return cost with
+            {
+                RequiredQuantity = quantity,
+                ConsumedQuantity = cost.Kind == ProductionMaterialKind.Item && paidChance == 0 ? 0 : quantity
+            };
+        }).ToArray();
+
+        if (isFinalRecipe)
+            return expected with { Materials = materials, Outputs = outputs };
+
+        var gaps = expected.DataGaps.ToList();
+        var brewing = stats.Herblore is { } brew
+            ? SingleRecipeCalculator.ReadBrewingEstimate(brew, recipeId, budgetAttempts, gaps)
+            : null;
+        var duration = omitDuration ? null : stats.Herblore is { } phases && brewing is not null
+            ? SingleRecipeCalculator.BrewingDuration(phases, recipeId, brewing, gaps)
+            : SingleRecipeCalculator.Duration(stats, recipeId, budgetAttempts, false, gaps);
+        return expected with
+        {
+            Materials = materials, Outputs = outputs, CraftsRequired = budgetAttempts, Brewing = brewing,
+            ProductionDuration = duration, DataGaps = gaps
+        };
+    }
+
+    private static bool Valid(double? chance) => chance is >= 0 and <= 1;
+
+    private static int LowerCount(int n, double chance, double risk) => n - Quantile(n, 1 - chance, 1 - risk);
+
+    // Sum the discrete distribution from its mode in both directions. Relative weights
+    // avoid underflow at either endpoint and the tail stops when its weight underflows.
+    private static int Quantile(int n, double chance, double confidence)
+    {
+        if (n == 0 || chance == 0) return 0;
+        if (chance == 1 || confidence >= 1) return n;
+        var mode = Math.Min(n, (int)((n + 1) * chance));
+        var odds = chance / (1 - chance);
+        double Down(double weight, int k) => weight * k / (n - k + 1) / odds;
+        double Up(double weight, int k) => weight * (n - k) / (k + 1) * odds;
+
+        var left = 1d;
+        var weight = 1d;
+        for (var k = mode; k > 0 && weight > 0; k--)
+        {
+            weight = Down(weight, k);
+            left += weight;
+        }
+        var right = 0d;
+        weight = 1d;
+        for (var k = mode; k < n && weight > 0; k++)
+        {
+            weight = Up(weight, k);
+            right += weight;
+        }
+        var threshold = (left + right) * confidence;
+        var cumulative = left;
+        var term = 1d;
+        var index = mode;
+        if (cumulative >= threshold)
+        {
+            while (index > 0 && term > 0 && cumulative - term >= threshold)
+            {
+                cumulative -= term;
+                term = Down(term, index--);
+            }
+        }
+        else
+        {
+            while (index < n && term > 0 && cumulative < threshold)
+            {
+                term = Up(term, index++);
+                cumulative += term;
+            }
+            if (cumulative < threshold) return n;
+        }
+        return index;
+    }
+}

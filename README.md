@@ -21,7 +21,7 @@ MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in M
 - Native Plan buttons and completed-objective indicators in the Mastery Guild.
 - Inventory-aware recursive production plans with shared resource and surplus accounting.
 - Estimated completion times, preparation requirements, material shortages and applicable modifier calculations.
-- Optional No Preservation calculations throughout applicable production chains.
+- Three production calculation models for material budgeting: Expected (95%), Conservative (99%) and No Preservation (current development version; planned for V0.4.1).
 - Recipe and acquisition source selection, with automatic initial recommendations for supported objective families.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
 - Progression-aware Hunting and Agility forecasts.
@@ -32,7 +32,7 @@ MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in M
 
 ## Estimate Limitations
 
-Master Planner provides expected estimates rather than guaranteed completion times or material requirements. Random outcomes, changing modifiers and progression can affect actual results.
+Master Planner provides expected completion times rather than guaranteed durations. In the current development version, production material budgets target 95% or 99% whole-plan completion confidence where supported. No Preservation uses the 99% model without relying on preservation. Unsupported probability mechanics use explicitly identified fallback estimates. Random outcomes, changing modifiers and progression can still affect actual results; material confidence targets are not guarantees or completion-time confidence levels.
 
 Combat acquisition, fixed upgrade transactions, shop purchases and passive Farming and Ranching acquisition remain untimed. Partial duration estimates identify known preparation and production time.
 

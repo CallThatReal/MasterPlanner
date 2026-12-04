@@ -118,7 +118,7 @@ public static class SingleRecipeCalculator
         }
     }
 
-    private static BrewingEstimate ReadBrewingEstimate(HerbloreBrewingSnapshot stats, string recipeId, long? ticks,
+    internal static BrewingEstimate ReadBrewingEstimate(HerbloreBrewingSnapshot stats, string recipeId, long? ticks,
         List<ProductionDataGap> gaps)
     {
         if (stats.BottlesPerBatch is not > 0)
@@ -131,7 +131,7 @@ public static class SingleRecipeCalculator
             ? (long)Math.Ceiling((decimal)count / stats.BottlesPerBatch.Value) : null);
     }
 
-    private static TimeSpan? BrewingDuration(HerbloreBrewingSnapshot stats, string recipeId, BrewingEstimate estimate,
+    internal static TimeSpan? BrewingDuration(HerbloreBrewingSnapshot stats, string recipeId, BrewingEstimate estimate,
         List<ProductionDataGap> gaps)
     {
         if (stats.RawPreparingInterval is not { } prepare || !ValidInterval(prepare) ||
@@ -291,8 +291,15 @@ public static class SingleRecipeCalculator
         {
             var startingCost = group.Any(cost => cost.Quantity < 0) ? (decimal?)null : group.Sum(cost => cost.Quantity);
             var consumed = ProjectQuantity(group.Key, startingCost * consumptionFactor, crafts, gaps);
-            var required = crafts is > 0 && consumed is { } expected && startingCost is { } minimum
-                ? Math.Max(expected, minimum) : consumed;
+            var required = consumed;
+            // The last attempt needs one complete set even if it ends up preserving it.
+            if (crafts > 0 && startingCost is { } cost && consumptionFactor is { } factor && consumed is { } total)
+            {
+                var finalReserve = cost * (1 - factor);
+                required = total <= decimal.MaxValue - finalReserve ? total + finalReserve : null;
+                if (required is null)
+                    gaps.Add(new(group.Key, "The projected quantity exceeds the supported range."));
+            }
             var available = getAvailable?.Invoke(group.Key);
             if (getAvailable is not null && available is null)
                 gaps.Add(new(group.Key, $"{kind} balance is unavailable."));
@@ -328,7 +335,7 @@ public static class SingleRecipeCalculator
         return perCraft.Value * crafts.Value;
     }
 
-    private static TimeSpan? Duration(EffectiveArtisanRecipeStats stats, string recipeId, long? crafts,
+    internal static TimeSpan? Duration(EffectiveArtisanRecipeStats stats, string recipeId, long? crafts,
         bool conservative, List<ProductionDataGap> gaps)
     {
         // At most one creation step is skipped per craft. A craft still takes at least one interval.

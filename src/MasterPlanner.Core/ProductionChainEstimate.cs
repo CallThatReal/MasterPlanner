@@ -44,6 +44,7 @@ public sealed record ProductionChainNode(
     public bool IsLocked { get; init; }
     public bool IsAcquisitionBlocked { get; init; }
     public bool UsesBaseStats { get; init; }
+    public bool HasConfidenceFallback { get; init; }
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     internal bool HasPreservableCosts { get; init; }
     public bool CanUsePreservation => HasPreservableCosts || Ingredients?.Any(child => child.CanUsePreservation) == true;

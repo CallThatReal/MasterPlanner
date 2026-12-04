@@ -143,13 +143,13 @@ internal sealed class MasteryPlan(ModContext context)
     private HuntingRankingRequest? _huntingRanking;
     private OpeningRankingWork<HuntingRankingRequest, HuntingRanking.Result>? _huntingWork;
     private sealed class RecipeRankingRequest(Game game, ActiveMasteryGuildTask task, Objective objective,
-        (double? Current, double? Required) progress, bool noPreservation, ProductionChainCalculator.RecipeCandidate fallback)
+        (double? Current, double? Required) progress, CalculationModel model, ProductionChainCalculator.RecipeCandidate fallback)
     {
         public Game Game { get; } = game;
         public ActiveMasteryGuildTask Task { get; } = task;
         public Objective Objective { get; } = objective;
         public (double? Current, double? Required) Progress { get; } = progress;
-        public bool NoPreservation { get; } = noPreservation;
+        public CalculationModel Model { get; } = model;
         public ProductionChainCalculator.RecipeCandidate Fallback { get; } = fallback;
         public List<ProductionChainCalculator.RecipeCandidate> Candidates { get; } = [];
         public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
@@ -725,7 +725,7 @@ internal sealed class MasteryPlan(ModContext context)
                 _productionView.TrapSelected += SelectTrap;
                 _productionView.HuntingBaitSelected += SelectHuntingBait;
                 _productionView.FishingBaitSelected += SelectFishingBait;
-                _productionView.PreservationChanged += RefreshManually;
+                _productionView.CalculationModelChanged += RefreshManually;
                 _productionView.SacrificialAnvilChanged += enabled =>
                 {
                     _sacrificialAnvilOverride = enabled;
@@ -1072,7 +1072,7 @@ internal sealed class MasteryPlan(ModContext context)
                 "MelvorBase:Smithing" or "MelvorBase:Beastcrafting") || _productionView is not { } view)
             return;
 
-        var request = new RecipeRankingRequest(game, task, objective, ReadObjectiveProgress(task), view.NoPreservation,
+        var request = new RecipeRankingRequest(game, task, objective, ReadObjectiveProgress(task), view.Model,
             new(_selectedRecipe, target));
         request.Capture = CaptureRecipeRanking(request, recipes).GetEnumerator();
         _recipeRanking = request;
@@ -1094,7 +1094,7 @@ internal sealed class MasteryPlan(ModContext context)
         if (request.Candidates.Count < 2)
             yield break;
         foreach (var step in ProductionPlanRequestReader.Capture(request.Game, request.Fallback.Target,
-            noPreservation: request.NoPreservation, objectiveRecipes: recipes.OfType<ArtisanRecipe>().ToArray()))
+            model: request.Model, objectiveRecipes: recipes.OfType<ArtisanRecipe>().ToArray()))
             yield return step;
     }
 
@@ -1115,7 +1115,7 @@ internal sealed class MasteryPlan(ModContext context)
         _window?.Visible == true && request.Game.IsSaveLoaded && ReferenceEquals(GameAccess.CurrentGame, request.Game) &&
         _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
         ReferenceEquals(selection.Game, request.Game) && !request.Task.IsComplete &&
-        ReadObjectiveProgress(request.Task) == request.Progress && _productionView?.NoPreservation == request.NoPreservation;
+        ReadObjectiveProgress(request.Task) == request.Progress && _productionView?.Model == request.Model;
 
     private void PollRecipeRanking()
     {
@@ -1591,7 +1591,7 @@ internal sealed class MasteryPlan(ModContext context)
             }
 
             target = ApplySacrificialAnvil(selection.Task, selectedRecipe, target, view);
-            if (ProductionPlanRequestReader.Read(game, target, selectedRecipe as ArtisanRecipe, view.NoPreservation) is not { } request)
+            if (ProductionPlanRequestReader.Read(game, target, selectedRecipe as ArtisanRecipe, view.Model) is not { } request)
             {
                 window.SetDetails($"Remaining quantity: {target.Quantity:N0}\nProduction plan: Unavailable");
                 return;
@@ -1921,7 +1921,7 @@ internal sealed class MasteryPlan(ModContext context)
                 or EquipmentMastery.Acquisition.MixedLoot)
                 return RefreshEquipmentSources(game, task.Task.Id, objective, inventory!, requirements, view, keys);
             var target = new ProductionTarget(item.Id, 1) { SourceRecipeId = objective.ShopOnly ? null : item.Id };
-            if (ProductionPlanRequestReader.Read(game, target, noPreservation: view.NoPreservation, inventory: inventory,
+            if (ProductionPlanRequestReader.Read(game, target, model: view.Model, inventory: inventory,
                     requireCurrentPassiveAccess: true) is not { } request)
                 return _lastInputs;
             keys.AddRange(ProductionChainCalculator.CaptureInputs(request));
@@ -1948,7 +1948,7 @@ internal sealed class MasteryPlan(ModContext context)
         var chestKey = item.Capabilities.TryGet<ToolbeltCapability>(out _) ? item : null;
         var combatRoutes = new Dictionary<string, EquipmentSourceRoute[]>(StringComparer.Ordinal);
         var target = new ProductionTarget(item.Id, 1) { ItemUpgradeId = upgrade.Id };
-        var request = ProductionPlanRequestReader.Read(game, target, noPreservation: view.NoPreservation,
+        var request = ProductionPlanRequestReader.Read(game, target, model: view.Model,
             inventory: inventory, requireCurrentPassiveAccess: true, upgrades: upgrades.Values.Select(ItemUpgradeReader.Snapshot),
             upgradeRoutes: chestKey is null ? new(ReadCombatOptions, path =>
                 _recipeSelection.Get(EquipmentLoot.DependencyKey(objectiveId, path))) : null);
@@ -2096,7 +2096,7 @@ internal sealed class MasteryPlan(ModContext context)
         if (chosen.Craft is { } craft)
         {
             request = ProductionPlanRequestReader.Read(game, new(item.Id, 1) { SourceRecipeId = craft.Id },
-                selectedRecipe: craft, noPreservation: view.NoPreservation, inventory: inventory, requireCurrentPassiveAccess: true);
+                selectedRecipe: craft, model: view.Model, inventory: inventory, requireCurrentPassiveAccess: true);
             if (request is not null)
                 keys.AddRange(ProductionChainCalculator.CaptureInputs(request));
         }
