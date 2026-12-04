@@ -6,10 +6,10 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1.
+MasterPlanner 0.4.1 supports 1,522 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1.
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives.
-- **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives.
+- **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting skill-level and Stick objectives.
 - **Firemaking:** Completed burns and supported item rewards.
 - **Gold-value objectives:** Supported artisan, gathering and Thieving activities.
 - **Thieving:** Ordinary targets, heists and rare-item acquisition.
@@ -21,10 +21,10 @@ MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in M
 - Native Plan buttons and completed-objective indicators in the Mastery Guild.
 - Inventory-aware recursive production plans with shared resource and surplus accounting.
 - Estimated completion times, preparation requirements, material shortages and applicable modifier calculations.
-- Three production calculation models for material budgeting: Expected (95%), Conservative (99%) and No Preservation (current development version; planned for V0.4.1).
-- Recipe and acquisition source selection, with automatic initial recommendations for supported objective families.
+- Three production calculation models for material budgeting: Expected (95%), Conservative (99%) and No Preservation.
+- Recipe and acquisition source selection, with automatic initial recommendations for supported objective families. Dynamic Recommended Route for Woodcutting GP, skill-level and Stick objectives.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
-- Progression-aware Hunting and Agility forecasts.
+- Progression-aware Hunting, Agility and Woodcutting level forecasts.
 - Verified acquisition sources and drop probabilities for supported rare-item and equipment objectives.
 - Independent planner selections for applicable recipes, activities, traps and bait.
 - Native-styled, draggable, resizable and minimizable planner windows.
@@ -32,7 +32,7 @@ MasterPlanner 0.4.0 supports 1,512 of the 3,253 assigned mastery objectives in M
 
 ## Estimate Limitations
 
-Master Planner provides expected completion times rather than guaranteed durations. In the current development version, production material budgets target 95% or 99% whole-plan completion confidence where supported. No Preservation uses the 99% model without relying on preservation. Unsupported probability mechanics use explicitly identified fallback estimates. Random outcomes, changing modifiers and progression can still affect actual results; material confidence targets are not guarantees or completion-time confidence levels.
+Master Planner provides expected completion times rather than guaranteed durations. Production material budgets target 95% or 99% whole-plan completion confidence where supported. No Preservation uses the 99% model without relying on preservation. Unsupported probability mechanics use explicitly identified fallback estimates. Random outcomes, changing modifiers and progression can still affect actual results; material confidence targets are not guarantees or completion-time confidence levels.
 
 Combat acquisition, fixed upgrade transactions, shop purchases and passive Farming and Ranching acquisition remain untimed. Partial duration estimates identify known preparation and production time.
 
@@ -65,7 +65,14 @@ MasterPlanner is packaged separately from the mod loader. Public downloads are n
 
 The package contains `mods/MasterPlanner/MasterPlanner.dll`, `mods/MasterPlanner/MasterPlanner.Core.dll` and both license files.
 
-When updating, close the game and replace both DLLs. Remove obsolete MasterPlanner DLLs and ensure no legacy Master Planner installation remains in the loader's mod directories. Preserve unrelated mods and applicable user settings.
+### Updating
+
+1. Close Melvor Idle 2.
+2. Delete the entire `mods/MasterPlanner` folder from your game installation directory.
+3. Extract the new release ZIP into the Melvor Idle 2 installation directory, preserving its folder structure.
+4. Launch the game.
+
+Ensure no legacy Master Planner installation remains in the loader's mod directories. Do not remove the mod loader or any unrelated addons.
 
 ## Building from Source
 

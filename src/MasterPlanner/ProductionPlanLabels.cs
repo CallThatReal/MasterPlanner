@@ -16,11 +16,26 @@ internal static class ProductionPlanLabels
     internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Stock / Est. required" : "Stock / Required";
 
     internal const string LockedPlanAssumption = "This plan assumes you meet the listed requirements.";
+    internal const string WoodcuttingGoldTooltip = "Approximate time using current bonuses and Overgrowth.\n\n" +
+        "Rewards vary, and the objective can finish before the last cut.";
+    internal const string WoodcuttingLevelTooltip =
+        "Recommended routes account for trees and bushes unlocked as you level up, where possible.";
 
-    internal static string? UpgradePreparationTooltip(bool locked, string? exclusion, string? modifierNote)
+    private const string CalculationModelTooltip = "Estimates account for your current bonuses.\n\n" +
+        "Expected: Targets 95% completion confidence.\n" +
+        "Conservative: Targets 99% completion confidence.\n" +
+        "No Preservation: Assumes no ingredients are preserved.";
+
+    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, string? unavailablePreparation, bool confidenceFallback) =>
+        TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null, unavailablePreparation,
+            showCalculationModel && confidenceFallback ? "Whole-plan confidence unavailable." : null);
+
+    internal static string? UpgradePreparationTooltip(bool locked, string? exclusion, string? modifierNote) =>
+        TooltipParagraphs(locked ? LockedPlanAssumption : null, exclusion, modifierNote);
+
+    private static string? TooltipParagraphs(params string?[] paragraphs)
     {
-        var notes = new[] { locked ? LockedPlanAssumption : null, exclusion, modifierNote }
-            .OfType<string>().ToArray();
+        var notes = paragraphs.OfType<string>().ToArray();
         return notes.Length == 0 ? null : string.Join("\n\n", notes);
     }
 

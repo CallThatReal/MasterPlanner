@@ -53,10 +53,6 @@ internal sealed class ProductionPlanView
     };
     private readonly VBoxContainer _calculationOptions = new() { Visible = false };
     private readonly OptionButton _calculationModel = new() { FitToLongestItem = false };
-    private const string CalculationModelTooltip = "Estimates account for your current bonuses.\n\n" +
-        "Expected: Targets 95% completion confidence.\n" +
-        "Conservative: Targets 99% completion confidence.\n" +
-        "No Preservation: Assumes no ingredients are preserved.";
     private readonly CheckBox _sacrificialAnvil = new() { Text = "Sacrificial Anvil", Visible = false };
     private readonly CheckBox _guaranteedAgility = new()
     {
@@ -570,6 +566,41 @@ internal sealed class ProductionPlanView
         }
     }
 
+    internal void RenderWoodcuttingRoute(Game game, string skill, Texture2D? skillIcon, string progress,
+        IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? activity, Texture2D? activityIcon,
+        TimeSpan? duration, long? cuts, bool locked, IReadOnlyList<RecipeRequirement> prerequisites, string unit)
+    {
+        ClearChildren(Summary);
+        ClearBreakdown();
+        _calculationOptions.Hide();
+        SetRecipeOptions(options, selected);
+        var skillRow = RowWithIcon(skillIcon, 36);
+        var summary = RowLabels(skillRow);
+        summary.AddChild(NameLabel(skill));
+        summary.AddChild(TruncatedText(progress, 13));
+        Summary.AddChild(skillRow);
+        AddTimings(new(null, null, false, null), duration, gathering: true,
+            completionTooltip: unit switch
+            {
+                "level" => ProductionPlanLabels.WoodcuttingLevelTooltip,
+                "sticks" => "Approximate time using current Stick drop chances, doubling and Overgrowth.\n\nOvergrowth runs out as you cut bushes. Actual drops vary.",
+                _ => ProductionPlanLabels.WoodcuttingGoldTooltip
+            });
+        if (selected == 0)
+            _breakdown.AddChild(WrappedText("Recommended activity"));
+        var activityRow = RowWithIcon(activityIcon, 36);
+        var activityLabels = RowLabels(activityRow);
+        activityLabels.AddChild(NameLabel(activity ?? "Unavailable"));
+        if (cuts is { } count)
+            activityLabels.AddChild(WrappedText($"Est. cuts {count:N0}"));
+        _breakdown.AddChild(activityRow);
+        if (locked)
+            AddPrerequisiteRows(game, _breakdown, prerequisites,
+                prerequisites.Count > 0 ? "Locked · Unmet requirements." : "Locked · Requirements unavailable.");
+        else if (duration is null && activity is not null)
+            _breakdown.AddChild(WrappedText(unit == "level" ? "Effective XP or timing is unavailable." : "Effective rewards or timing are unavailable."));
+    }
+
     internal void RenderTechnique(Game game, string name, Texture2D? icon, int? level, int targetLevel,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? recommendation,
         TimeSpan? duration, bool canDealDamage, bool locked, IReadOnlyList<RecipeRequirement> prerequisites,
@@ -766,8 +797,10 @@ internal sealed class ProductionPlanView
             AddTimings(timing, expected.ProductionDuration, gathering is not null, completionTooltip);
         if (!timedUpgrade && lockedNote)
             _breakdown.AddChild(WrappedText(ProductionPlanLabels.LockedPlanAssumption));
-        if (!upgrade && !omitTimings && !fixedShop && gathering is null && timing.ExclusionNote is { } exclusion)
-            _breakdown.AddChild(WrappedText(exclusion));
+        var productionExclusion = !upgrade && !omitTimings && !fixedShop && gathering is null
+            ? timing.ExclusionNote : null;
+        if (timing.Preparation is not null && productionExclusion is not null)
+            _breakdown.AddChild(WrappedText(productionExclusion));
         if (gathering is not null && expected.Ingredients?.Any(node => node.MiningLogs?.RequiresManualReplenishment == true) == true)
             _breakdown.AddChild(WrappedText("Estimated time excludes obtaining and equipping additional sightings logs."));
         if (progressNote is not null)
@@ -792,10 +825,10 @@ internal sealed class ProductionPlanView
         if (gathering is not null && expected.Ingredients is not { Count: > 0 })
             return;
 
-        _breakdown.AddChild(InformationHeading("Required Materials",
-            _calculationOptions.Visible ? CalculationModelTooltip : null, fontSize: 14, bold: true, parchment: true));
-        if (_calculationOptions.Visible && expected.HasConfidenceFallback)
-            _breakdown.AddChild(WrappedText("Whole-plan confidence unavailable. Unsupported steps use the existing estimate."));
+        var materialsTooltip = ProductionPlanLabels.RequiredMaterialsTooltip(_calculationOptions.Visible,
+            timing.Preparation is null ? productionExclusion : null, expected.HasConfidenceFallback);
+        _breakdown.AddChild(InformationHeading("Required Materials", materialsTooltip,
+            fontSize: 14, bold: true, parchment: true));
         if (expected.Ingredients is not { Count: > 0 } materials)
         {
             _breakdown.AddChild(Text(expected.Ingredients is null ||

@@ -50,21 +50,39 @@ internal static class GatheringSourceReader
             component => component.Trees, recipe => recipe.Id);
         foreach (var (recipe, component, tree) in activities)
         {
-            var category = tree?.Category ?? recipe.Category;
-            var questOnly = ArtisanRecipeReader.HasQuestRequirements(recipe.Requirements, recipe.DisplayRequirements,
-                category?.Requirements, category?.DisplayRequirements);
-            var source = Source(component, "Woodcutting", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
-                ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements),
-                hasWrapper: tree is not null, hidden: tree?.IsHidden == true) with { IsQuestOnly = questOnly };
-            if (questOnly)
-            {
-                yield return source;
+            var source = ReadWoodcuttingActivity(component, recipe, tree);
+            yield return source;
+            if (source.IsQuestOnly)
                 continue;
-            }
-            var stats = tree?.Stats;
-            var quantity = stats?.ProductQuantity?.Value;
-            var rewards = stats is null && source.IsAvailable ? null : ReadWoodcuttingRewards(recipe, tree, stats);
-            source = stats is null ? source.IsAvailable ? source : source with
+            var rewards = (source.Cycle as WoodcuttingCycle)?.Rewards;
+            var incidentalIds = rewards?.Entries.Where(row => row.Chance > 0).Select(row => row.ItemId)
+                ?? recipe.RandomProductsPerHit.Concat(recipe.RandomProductsPerCut)
+                    .Where(row => row.Chance > 0).Select(row => row.Item.Id);
+            foreach (var itemId in incidentalIds.Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Effective Woodcutting bonus reward data is unavailable.");
+        }
+    }
+
+    internal static ConditionGroup?[] WoodcuttingRequirements(WoodcuttingRecipe recipe, WoodcuttingTree? tree = null)
+    {
+        var category = tree?.Category ?? recipe.Category;
+        return [recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements];
+    }
+
+    internal static GatheringActivitySnapshot ReadWoodcuttingActivity(WoodcuttingActionComponent? component,
+        WoodcuttingRecipe recipe, WoodcuttingTree? tree, bool includeRewards = true, bool includeTiming = true)
+    {
+        var groups = WoodcuttingRequirements(recipe, tree);
+        var source = Source(component, "Woodcutting", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
+            ArtisanRecipeReader.ReadRequirements(groups), hasWrapper: tree is not null, hidden: tree?.IsHidden == true)
+            with { IsQuestOnly = ArtisanRecipeReader.HasQuestRequirements(groups) };
+        if (source.IsQuestOnly || !includeTiming)
+            return source;
+        var stats = tree?.Stats;
+        var rewards = includeRewards && (stats is not null || !source.IsAvailable)
+            ? ReadWoodcuttingRewards(recipe, tree, stats) : null;
+        if (stats is null)
+            return source.IsAvailable ? source : source with
             {
                 RawHitInterval = recipe.BaseInterval,
                 EffectiveYield = recipe.Product.Quantity,
@@ -72,23 +90,17 @@ internal static class GatheringSourceReader
                 RawDoubling = 0,
                 Cycle = new WoodcuttingCycle(recipe.BaseMaxHealth, 0, 0, 0) { Rewards = rewards },
                 UsesBaseStats = true
-            } : source with
-            {
-                RawHitInterval = stats.Interval?.Value,
-                EffectiveYield = quantity,
-                DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
-                RawDoubling = stats.DoublingChance?.Total?.Value,
-                Cycle = new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
-                    stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value) { Rewards = rewards }
             };
-            yield return source;
-
-            var incidentalIds = rewards?.Entries.Where(row => row.Chance > 0).Select(row => row.ItemId)
-                ?? recipe.RandomProductsPerHit.Concat(recipe.RandomProductsPerCut)
-                    .Where(row => row.Chance > 0).Select(row => row.Item.Id);
-            foreach (var itemId in incidentalIds.Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
-                yield return Incidental(source, itemId, "Effective Woodcutting bonus reward data is unavailable.");
-        }
+        var quantity = stats.ProductQuantity?.Value;
+        return source with
+        {
+            RawHitInterval = stats.Interval?.Value,
+            EffectiveYield = quantity,
+            DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
+            RawDoubling = stats.DoublingChance?.Total?.Value,
+            Cycle = new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
+                stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value) { Rewards = rewards }
+        };
     }
 
     private static WoodcuttingRewards ReadWoodcuttingRewards(WoodcuttingRecipe recipe, WoodcuttingTree? tree,

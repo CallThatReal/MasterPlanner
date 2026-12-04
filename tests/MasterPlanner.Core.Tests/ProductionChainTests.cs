@@ -109,6 +109,15 @@ internal static class ProductionChainTests
         (nameof(UnavailableInputsAndBalancesAreNotZero), UnavailableInputsAndBalancesAreNotZero),
         (nameof(WoodcuttingShortageAddsExpectedAndConservativePreparation), WoodcuttingShortageAddsExpectedAndConservativePreparation),
         (nameof(WoodcuttingGoldValuesPrimaryAndAllIncidentalRewards), WoodcuttingGoldValuesPrimaryAndAllIncidentalRewards),
+        (nameof(WoodcuttingGoldRanksTheWholeTargetWithFiniteOvergrowth), WoodcuttingGoldRanksTheWholeTargetWithFiniteOvergrowth),
+        (nameof(WoodcuttingSticksRankTheFullTargetWithFiniteBoosts), WoodcuttingSticksRankTheFullTargetWithFiniteBoosts),
+        (nameof(WoodcuttingSticksDoubleTheFinalBoostedHitOnce), WoodcuttingSticksDoubleTheFinalBoostedHitOnce),
+        (nameof(WoodcuttingSticksSpendOvergrowthEvenWhenTheFinishingHitMisses), WoodcuttingSticksSpendOvergrowthEvenWhenTheFinishingHitMisses),
+        (nameof(WoodcuttingSticksUseEffectiveChanceTimingAndOrdinaryDoubling), WoodcuttingSticksUseEffectiveChanceTimingAndOrdinaryDoubling),
+        (nameof(WoodcuttingSticksBoundLargeForecastsAndPreserveScope), WoodcuttingSticksBoundLargeForecastsAndPreserveScope),
+        (nameof(WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks), WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks),
+        (nameof(WoodcuttingLevelsPreserveExternalGatesAndFixedFallback), WoodcuttingLevelsPreserveExternalGatesAndFixedFallback),
+        (nameof(WoodcuttingLevelGatesRespectNativeAlternatives), WoodcuttingLevelGatesRespectNativeAlternatives),
         (nameof(WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut), WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut),
         (nameof(WoodcuttingOvergrowthIsPerBushAndSharedAcrossDependencies), WoodcuttingOvergrowthIsPerBushAndSharedAcrossDependencies),
         (nameof(WoodcuttingRejectedDependencyRouteRestoresOvergrowth), WoodcuttingRejectedDependencyRouteRestoresOvergrowth),
@@ -992,11 +1001,166 @@ internal static class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), plan.Expected.TotalDuration);
         Equal<decimal?>(0, plan.Expected.InventoryUsed);
         Equal<long?>(5, plan.Conservative.Gathering!.CyclesRequired);
+        Equal(true, plan.Expected.Gathering!.IsApproximate);
+        Equal(false, plan.Conservative.Gathering.IsApproximate);
         var noDoubling = ProductionChainCalculator.Calculate(target, tree with { RawDoubling = 0 }, inventory);
         Equal<long?>(2, noDoubling.Expected.Gathering!.CyclesRequired);
         var unavailable = ProductionChainCalculator.Calculate(target, tree with { RawDoubling = null }, inventory);
         Equal<TimeSpan?>(null, unavailable.Expected.TotalDuration);
     }
+
+    private static void WoodcuttingGoldRanksTheWholeTargetWithFiniteOvergrowth()
+    {
+        var tree = WoodcuttingMethod("Tree", interval: 2_000, value: 9);
+        var bush = WoodcuttingMethod("Bush", interval: 1_000, value: 3, overgrowth: 1);
+        var nest = WoodcuttingMethod("Nest tree", interval: 2_000, value: 9);
+        var cycle = (WoodcuttingCycle)nest.Cycle!;
+        nest = nest with
+        {
+            Cycle = cycle with
+            {
+                Rewards = cycle.Rewards! with
+                {
+                    Entries = [.. cycle.Rewards.Entries, new("Nest", GatheringRewardCadence.OnHit, 1, 0.5, 10)]
+                }
+            }
+        };
+        var locked = tree with { ActivityId = "Locked", RawHitInterval = 100, IsAvailable = false };
+        var quest = tree with { ActivityId = "Quest", RawHitInterval = 100, IsQuestOnly = true };
+        GatheringActivitySnapshot[] methods = [quest, locked, tree, bush, nest];
+
+        Equal("Bush", WoodcuttingRoutes.Gold(methods, 6, null)?.ActivityId);
+        Equal("Nest tree", WoodcuttingRoutes.Gold(methods, 60, null)?.ActivityId);
+        Equal("Tree", WoodcuttingRoutes.Gold(methods, 60, "Tree")?.ActivityId);
+        Equal("Locked", WoodcuttingRoutes.Gold(methods, 60, "Locked")?.ActivityId);
+        Equal<WoodcuttingRoutes.Route?>(null, WoodcuttingRoutes.Gold(methods, 60, "Quest"));
+        Equal("Tree", WoodcuttingRoutes.Gold([tree, nest], 8, null)?.ActivityId);
+
+        var depleted = WoodcuttingMethod("Bush", interval: 1_000, value: 3);
+        Equal("Tree", WoodcuttingRoutes.Gold([tree, depleted], 6, null)?.ActivityId);
+    }
+
+    private static void WoodcuttingSticksRankTheFullTargetWithFiniteBoosts()
+    {
+        var boosted = StickBush("Boosted", stacks: 1, bonus: 1);
+        var steady = StickBush("Steady", interval: 1_500, quantity: 2);
+        Equal(new WoodcuttingRoutes.Route("Boosted", TimeSpan.FromSeconds(2)),
+            WoodcuttingRoutes.Sticks([boosted, steady], 4, null));
+        Equal(new WoodcuttingRoutes.Route("Steady", TimeSpan.FromSeconds(15)),
+            WoodcuttingRoutes.Sticks([boosted, steady], 20, null));
+        Equal(new WoodcuttingRoutes.Route("Boosted", TimeSpan.FromSeconds(18)),
+            WoodcuttingRoutes.Sticks([boosted, steady], 20, "Boosted"));
+    }
+
+    private static void WoodcuttingSticksDoubleTheFinalBoostedHitOnce()
+    {
+        var bush = StickBush("Bush", quantity: 2, stacks: 1, bonus: 1, doubling: 1);
+        // Three boosted sticks double to six on both hits. Later hits give four.
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(2)),
+            WoodcuttingRoutes.Sticks([bush], 12, null));
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(3)),
+            WoodcuttingRoutes.Sticks([bush], 16, null));
+    }
+
+    private static void WoodcuttingSticksSpendOvergrowthEvenWhenTheFinishingHitMisses()
+    {
+        var bush = StickBush("Bush", health: 1, chance: 0.5, stacks: 1, bonus: 1);
+        // One boosted attempt either obtains both sticks or consumes the stack with no drop.
+        // In the latter case, ordinary drops need four more hits on average.
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(3)),
+            WoodcuttingRoutes.Sticks([bush], 2, null));
+    }
+
+    private static void WoodcuttingSticksUseEffectiveChanceTimingAndOrdinaryDoubling()
+    {
+        var bush = StickBush("Bush", interval: 2_000, chance: 0.5, doubling: 0.5);
+        // Each successful drop yields one or two Sticks. The target needs 1.5 drops on average.
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(6)),
+            WoodcuttingRoutes.Sticks([bush], 2, null));
+        var cycle = (WoodcuttingCycle)bush.Cycle!;
+        var instant = bush with { Cycle = cycle with { RawInstantCut = 1 }, RawDoubling = 0 };
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(8)),
+            WoodcuttingRoutes.Sticks([instant], 2, null));
+        var boosted = StickBush("Fast cut", stacks: 1, bonus: 1);
+        var boostedCycle = (WoodcuttingCycle)boosted.Cycle!;
+        boosted = boosted with { Cycle = boostedCycle with { RawInstantCut = 1 } };
+        Equal(new WoodcuttingRoutes.Route("Fast cut", TimeSpan.FromSeconds(3)),
+            WoodcuttingRoutes.Sticks([boosted], 4, null));
+    }
+
+    private static void WoodcuttingSticksBoundLargeForecastsAndPreserveScope()
+    {
+        var bush = StickBush("Bush", stacks: 100, bonus: 1, doubling: 1);
+        var quest = bush with { ActivityId = "Quest", RawHitInterval = 1, IsQuestOnly = true };
+        var locked = bush with { ActivityId = "Locked", RawHitInterval = 1, IsAvailable = false };
+        var unknown = bush with { ActivityId = "Missing chance", RawDoubling = null };
+        var nonSource = WoodcuttingMethod("No sticks");
+        GatheringActivitySnapshot[] activities = [quest, locked, unknown, nonSource, bush];
+        Equal(new WoodcuttingRoutes.Route("Bush", TimeSpan.FromSeconds(49_800)),
+            WoodcuttingRoutes.Sticks(activities, 100_000, null));
+        Equal<WoodcuttingRoutes.Route?>(null, WoodcuttingRoutes.Sticks(activities, 100, "Quest"));
+        Equal("Locked", WoodcuttingRoutes.Sticks(activities, 100, "Locked")?.ActivityId);
+        Equal<WoodcuttingRoutes.Route?>(null, WoodcuttingRoutes.Sticks(activities, 100, "No sticks"));
+    }
+
+    private static GatheringActivitySnapshot StickBush(string id, int interval = 1_000, int health = 2,
+        int quantity = 1, double chance = 1, int stacks = 0, int bonus = 0, double doubling = 0) =>
+        WoodcuttingMethod(id, interval) with
+        {
+            RawDoubling = doubling,
+            Cycle = new WoodcuttingCycle(health, 0, 0, 0)
+            {
+                Rewards = new(stacks, [new(WoodcuttingRoutes.StickItemId, GatheringRewardCadence.OnHit,
+                    quantity + bonus, chance, 0, OvergrowthQuantity: bonus)])
+            }
+        };
+
+    private static void WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks()
+    {
+        var early = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("Early"), 6, 0);
+        var next = new WoodcuttingRoutes.LevelMethod(
+            WoodcuttingMethod("Next") with { IsAvailable = false, IsHidden = true }, 10, 10);
+        var route = WoodcuttingRoutes.Level([early, next], 1, 23, null);
+        // Two early cuts raise XP to 13, so one cut of the newly unlocked method completes the target.
+        Equal(new WoodcuttingRoutes.Route("Early", TimeSpan.FromSeconds(3)), route);
+        Equal(new WoodcuttingRoutes.Route("Early", TimeSpan.FromSeconds(4)),
+            WoodcuttingRoutes.Level([early, next], 1, 23, "Early"));
+        Equal(new WoodcuttingRoutes.Route("Next", TimeSpan.FromSeconds(2)),
+            WoodcuttingRoutes.Level([early, next], 13, 26, null));
+    }
+
+    private static void WoodcuttingLevelsPreserveExternalGatesAndFixedFallback()
+    {
+        var ordinary = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("Ordinary"), 6, 0);
+        var locked = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("External") with { IsAvailable = false }, 500, null);
+        var unreadable = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("No XP"), null, 0);
+        var noWrapper = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("No wrapper") with { HasLiveWrapper = false }, 500, 8);
+        var quest = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("Quest") with { IsQuestOnly = true }, 500, 0);
+        Equal(new WoodcuttingRoutes.Route("Ordinary", TimeSpan.FromSeconds(4)),
+            WoodcuttingRoutes.Level([ordinary, locked, unreadable, quest, noWrapper], 0, 24, null));
+        Equal<WoodcuttingRoutes.Route?>(null, WoodcuttingRoutes.Level([locked, unreadable], 0, 24, null));
+        Equal<WoodcuttingRoutes.Route?>(null, WoodcuttingRoutes.Level([ordinary], 24, 24, null));
+        Equal(new WoodcuttingRoutes.Route("External", TimeSpan.FromSeconds(1)),
+            WoodcuttingRoutes.Level([ordinary, locked], 0, 24, "External"));
+    }
+
+    private static void WoodcuttingLevelGatesRespectNativeAlternatives()
+    {
+        Equal<double?>(null, WoodcuttingRoutes.UnlockXp([new(false, false, 12), new(false, false)]));
+        Equal<double?>(12, WoodcuttingRoutes.UnlockXp([new(false, false), new(true, false, 12), new(false, true)]));
+        Equal<double?>(20, WoodcuttingRoutes.UnlockXp([new(false, false, 12), new(true, true), new(false, false, 20)]));
+    }
+
+    private static GatheringActivitySnapshot WoodcuttingMethod(string id, int interval = 1_000, int value = 1, int overgrowth = 0) =>
+        new(id, "Product", true, interval, 1 + overgrowth, 1, 0, new WoodcuttingCycle(1, 0, 0, 0)
+        {
+            Rewards = new(overgrowth, [new("Product", GatheringRewardCadence.PrimaryProduct, 1 + overgrowth,
+                1, value, OvergrowthQuantity: overgrowth)])
+        })
+        {
+            Identity = new("Woodcutting", "Woodcutting", id),
+            HasLiveWrapper = true
+        };
 
     private static void WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut()
     {
