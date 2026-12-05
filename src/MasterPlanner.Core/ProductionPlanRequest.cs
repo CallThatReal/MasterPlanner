@@ -11,7 +11,7 @@ using MasterPlanner.Core;
 namespace MasterPlanner.Core;
 
 public enum ProductionTargetUnit { Items, CompletedCrafts, CreditedSteps, SingleProductItems }
-public enum CalculationModel { Expected, Conservative, NoPreservation }
+public enum CalculationModel { Expected, Conservative, NoPreservation, NoPreservationOrDoubling }
 public enum UpgradeRouteKind { Recipe, Gathering, Shop, Upgrade, Passive, Combat }
 
 public sealed record UpgradeRoute(UpgradeRouteKind Kind, string Id, string Name, string? Location, bool Locked)
@@ -101,7 +101,8 @@ public sealed class ProductionPlanRequest
         IEnumerable<EffectiveArtisanRecipeSnapshot>? recipes, IEnumerable<ArtisanRecipeSnapshot>? recipeDefinitions = null,
         IEnumerable<GatheringActivitySnapshot>? gatheringActivities = null,
         IReadOnlyDictionary<string, string>? passiveSources = null,
-        IEnumerable<ShopPurchaseSnapshot>? shopPurchases = null, UpgradeRouteSelection? upgradeRoutes = null)
+        IEnumerable<ShopPurchaseSnapshot>? shopPurchases = null, UpgradeRouteSelection? upgradeRoutes = null,
+        IReadOnlyDictionary<string, string>? accessibleUntimedSources = null)
     {
         Target = target;
         Inventory = inventory;
@@ -120,6 +121,9 @@ public sealed class ProductionPlanRequest
                 .Select(itemId => (ItemId: itemId, Purchase: purchase)))
             .ToLookup(entry => entry.ItemId, entry => entry.Purchase, StringComparer.Ordinal);
         UpgradeRoutes = upgradeRoutes;
+        AccessibleUntimedSources = new ReadOnlyDictionary<string, string>(accessibleUntimedSources is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(accessibleUntimedSources, StringComparer.Ordinal));
     }
 
     public ProductionTarget Target { get; }
@@ -129,7 +133,8 @@ public sealed class ProductionPlanRequest
     public bool NoPreservation { get; init; }
     /// <summary>The player's model. Internal acquisition checks can use null for the mean forecast.</summary>
     public CalculationModel? Model { get; init; }
-    internal bool UsesFullInputCosts => NoPreservation || Model == CalculationModel.NoPreservation;
+    internal bool UsesFullInputCosts => NoPreservation || Model is CalculationModel.NoPreservation or CalculationModel.NoPreservationOrDoubling;
+    internal bool ExcludesDoubling => Model == CalculationModel.NoPreservationOrDoubling;
 
     /// <summary>Effective costs, outputs and modifiers retain the raw units of the capture.</summary>
     public IReadOnlyList<EffectiveArtisanRecipeSnapshot>? Recipes { get; }
@@ -141,6 +146,7 @@ public sealed class ProductionPlanRequest
     public ILookup<string, GatheringActivitySnapshot>? GatheringSources { get; }
 
     public IReadOnlyDictionary<string, string> PassiveSources { get; }
+    public IReadOnlyDictionary<string, string> AccessibleUntimedSources { get; }
 
     public ILookup<string, ShopPurchaseSnapshot> ShopPurchases { get; }
     internal UpgradeRouteSelection? UpgradeRoutes { get; }

@@ -6,11 +6,11 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner 0.4.1 supports 1,522 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1.
+MasterPlanner V0.4.2 supports 1,528 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (46.97%).
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting skill-level and Stick objectives.
-- **Firemaking:** Completed burns and supported item rewards.
+- **Firemaking:** 62 of 63 objectives, including completed burns, item rewards and all six skill-level objectives.
 - **Gold-value objectives:** Supported artisan, gathering and Thieving activities.
 - **Thieving:** Ordinary targets, heists and rare-item acquisition.
 - **Agility:** Course completions, Arena tokens, Marks, individual techniques and overall skill levels.
@@ -21,10 +21,11 @@ MasterPlanner 0.4.1 supports 1,522 of the 3,253 assigned mastery objectives in M
 - Native Plan buttons and completed-objective indicators in the Mastery Guild.
 - Inventory-aware recursive production plans with shared resource and surplus accounting.
 - Estimated completion times, preparation requirements, material shortages and applicable modifier calculations.
-- Three production calculation models for material budgeting: Expected (95%), Conservative (99%) and No Preservation.
-- Recipe and acquisition source selection, with automatic initial recommendations for supported objective families. Dynamic Recommended Route for Woodcutting GP, skill-level and Stick objectives.
+- Four material-budget options: Expected (95%), Conservative (99%), No Preservation, and No Preservation or Doubling.
+- Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including Fishing and affordable shop purchases.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
-- Progression-aware Hunting, Agility and Woodcutting level forecasts.
+- Progression-aware Hunting, Agility, Woodcutting and Firemaking forecasts. Firemaking level plans can show how far banked materials will take you. Firemaking and Woodcutting level recommendations show the order of activities.
+- Material availability indicators show whether stock covers the displayed requirement without relying on color.
 - Verified acquisition sources and drop probabilities for supported rare-item and equipment objectives.
 - Independent planner selections for applicable recipes, activities, traps and bait.
 - Native-styled, draggable, resizable and minimizable planner windows.
@@ -32,9 +33,9 @@ MasterPlanner 0.4.1 supports 1,522 of the 3,253 assigned mastery objectives in M
 
 ## Estimate Limitations
 
-Master Planner provides expected completion times rather than guaranteed durations. Production material budgets target 95% or 99% whole-plan completion confidence where supported. No Preservation uses the 99% model without relying on preservation. Unsupported probability mechanics use explicitly identified fallback estimates. Random outcomes, changing modifiers and progression can still affect actual results; material confidence targets are not guarantees or completion-time confidence levels.
+Master Planner estimates completion times. Production material budgets target 95% or 99% completion confidence where supported. No Preservation budgets full input costs. No Preservation or Doubling also excludes output doubling for material budgeting. Random outcomes, changing modifiers and progression can affect actual results. Material confidence describes the estimated supplies needed and does not give a completion-time probability.
 
-Combat acquisition, fixed upgrade transactions, shop purchases and passive Farming and Ranching acquisition remain untimed. Partial duration estimates identify known preparation and production time.
+Combat acquisition, fixed upgrade transactions, manual shop transactions and passive Farming and Ranching are untimed. Preparation for shop item costs can still be included. Partial estimates identify known preparation and production time.
 
 Food consumption, survival and AFK safety are not estimated. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
 

@@ -30,11 +30,16 @@ internal static class ProductionModelTests
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
+        (nameof(FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating), FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating),
+        (nameof(LevelPlannerPreferencesAndSharedRouteRowsRetainChoices), LevelPlannerPreferencesAndSharedRouteRowsRetainChoices),
+        (nameof(ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans), ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans),
+        (nameof(ProductionTimingTooltipWrapPreservesWordingAndParagraphs), ProductionTimingTooltipWrapPreservesWordingAndParagraphs),
         (nameof(AgilityTrapCapNoteUsesNativePercentage), AgilityTrapCapNoteUsesNativePercentage),
         (nameof(PlannerLabelsKeepOnlyDistinctAcquisitionInformation), PlannerLabelsKeepOnlyDistinctAcquisitionInformation),
         (nameof(MasteryCompletionKeepsOneMessageUntilClose), MasteryCompletionKeepsOneMessageUntilClose),
         (nameof(MasteryCompletionDisplaysActualProgress), MasteryCompletionDisplaysActualProgress),
         (nameof(HerbloreManualRecipeSelectionSurvivesReopeningAndReordering), HerbloreManualRecipeSelectionSurvivesReopeningAndReordering),
+        (nameof(FiremakingManualRecipeSelectionCanReturnToRecommendation), FiremakingManualRecipeSelectionCanReturnToRecommendation),
         (nameof(WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault), WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault),
         (nameof(EquipmentMasteryRefreshReplacesAcquisitionWithOwnedStatusAndNativeCompletion), EquipmentMasteryRefreshReplacesAcquisitionWithOwnedStatusAndNativeCompletion),
         (nameof(EquipmentMasteryBankMessagesStayStableAcrossRefreshesUntilClose), EquipmentMasteryBankMessagesStayStableAcrossRefreshesUntilClose),
@@ -163,21 +168,121 @@ internal static class ProductionModelTests
             ProductionPlanLabels.WoodcuttingLevelTooltip);
     }
 
+    private static void LevelPlannerPreferencesAndSharedRouteRowsRetainChoices()
+    {
+        var preferences = new MasteryRecipeSelection();
+        Equal(true, preferences.UseBankedMaterials);
+        preferences.UseBankedMaterials = false;
+        preferences.Remember("Level60", "Willow");
+        Equal(1, preferences.Restore("Level60", ["Oak", "Willow"], 0));
+        Equal(false, preferences.UseBankedMaterials);
+        preferences.Clear();
+        Equal(true, preferences.UseBankedMaterials);
+        var rows = ProductionPlanLabels.LevelRouteRows([("Tree", 2, 1, 13), ("Bush", 1, 13, 19), ("Tree", 3, 19, 25)],
+            [10], xp => (int)(xp / 10) + 1, 1, 3);
+        Equal(true, rows.SequenceEqual([new("1 → 2", "Tree", 2), new("2 → 3", "Bush", 1), new(null, "Tree", 3)]));
+    }
+
+    private static void FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating()
+    {
+        Equal(0d, ProductionPlanLabels.BankedProgressFraction(40, 60, null));
+        Equal(0.5d, ProductionPlanLabels.BankedProgressFraction(40, 60, 50));
+        Equal(1d, ProductionPlanLabels.BankedProgressFraction(40, 60, 68));
+        var first = new ProductionChainNode(ProductionMaterialKind.Item, "Log", 4, 4, 0, 0, 0,
+            null, null, [], null, null, null, [], []) { AvailableStock = 10 };
+        var second = first with { RequiredQuantity = 8, InventoryUsed = 6, ShortageQuantity = 2, AvailableStock = 6,
+            Gathering = new("Tree", 2) };
+        var third = second with { RequiredQuantity = 2, InventoryUsed = 0, AvailableStock = 0, Gathering = new("Tree", 2) };
+        var merged = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, third]).Single();
+        Equal<decimal?>(14, merged.RequiredQuantity);
+        Equal<decimal?>(10, merged.AvailableStock);
+        Equal<decimal?>(4, merged.ShortageQuantity);
+        Equal<long?>(4, merged.Gathering!.CyclesRequired);
+        var mixed = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, third with { Gathering = new("Other tree", 2) }]).Single();
+        Equal(true, mixed.Ingredients!.Select(node => node.Gathering!.ActivityId).SequenceEqual(["Tree", "Other tree"]));
+    }
+
     private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()
     {
         const string models = "Estimates account for your current bonuses.\n\n" +
             "Expected: Targets 95% completion confidence.\n" +
             "Conservative: Targets 99% completion confidence.\n" +
-            "No Preservation: Assumes no ingredients are preserved.";
+            "No Preservation: Assumes no ingredients are preserved.\n" +
+            "No Preservation or Doubling: Targets 99% material confidence without either bonus.";
         const string preparation = "Preparation time is unavailable. Production excludes untimed acquisition.";
         Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, false));
         Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, true));
         Equal(preparation, ProductionPlanLabels.RequiredMaterialsTooltip(false, preparation, false));
         Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false));
-        Equal(models + "\n\nWhole-plan confidence unavailable.",
+        Equal(models + "\n\nGathering estimates use average yields.",
             ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true));
-        Equal(models + "\n\n" + preparation + "\n\nWhole-plan confidence unavailable.",
+        Equal(models + "\n\n" + preparation + "\n\nGathering estimates use average yields.",
             ProductionPlanLabels.RequiredMaterialsTooltip(true, preparation, true));
+        const string fallback = "The selected confidence target is not verified for all production materials.";
+        Equal(models + "\n\n" + fallback, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false, true));
+        Equal(models + "\n\nGathering estimates use average yields.\n\n" + fallback,
+            ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true, true));
+
+        var recipeFallback = new ProductionChainNode(ProductionMaterialKind.Item, "Recipe", 1, 0, 0, 1, 0,
+            "Recipe", 1, [], null, null, null, [], []) { HasConfidenceFallback = true };
+        var averageGathering = recipeFallback with { RecipeId = null, Gathering = new("Spot", 1) };
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback));
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { Gathering = new("Spot", null) }));
+        Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { HasConfidenceFallback = false }));
+        Equal(true, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback with { Ingredients = [averageGathering] }));
+        Equal(false, ProductionPlanLabels.UsesProductionBudgetFallback(averageGathering));
+        Equal(true, ProductionPlanLabels.UsesProductionBudgetFallback(recipeFallback with
+            { Ingredients = [recipeFallback with { HasProductionConfidenceFallback = true }] }));
+    }
+
+    private static void ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans()
+    {
+        var production = TimeSpan.FromSeconds(8);
+        var recipe = new ProductionChainNode(ProductionMaterialKind.Item, "Potion", 1, 0, 0, 1, 0,
+            "Potion", 1, [], production, TimeSpan.Zero, production, [], []);
+        var shop = recipe with
+        {
+            RecipeId = null, ProductionDuration = null, TotalDuration = TimeSpan.Zero,
+            ShopPurchase = new("Sand", "Bucket of Sand", "Materials", 188) { GoldCost = 940 }
+        };
+
+        var plain = ProductionPlanLabels.SummarizeTimings(recipe);
+        Equal("Total", plain.TotalHeading);
+        Equal<string?>(null, plain.TotalTooltip);
+
+        var shopOnly = ProductionPlanLabels.SummarizeTimings(recipe with { Ingredients = [shop] });
+        Equal("Total", shopOnly.TotalHeading);
+        Equal<TimeSpan?>(production, shopOnly.Total);
+        Equal("Times exclude untimed acquisition, including manual shop transactions.", shopOnly.TotalTooltip);
+
+        var pending = recipe with { PreparationDuration = null, TotalDuration = null };
+        var known = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [recipe] });
+        Equal("Known total", known.TotalHeading);
+        Equal<TimeSpan?>(production + production, known.Total);
+        Equal("Known times exclude untimed acquisition.", known.TotalTooltip);
+
+        var passive = shop with { ShopPurchase = null, PassiveAcquisitionSource = "Farming", TotalDuration = null };
+        var mining = recipe with { MiningLogs = new(2, 1, 0) };
+        var thieving = recipe with { Lockpicks = new(2, 1, 0) };
+        var combined = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [shop, passive, mining, thieving] });
+        Equal("Known total", combined.TotalHeading);
+        Equal("Known times exclude untimed acquisition, including passive Farming and Ranching and manual shop transactions and " +
+            "obtaining and equipping additional sightings logs and obtaining and equipping additional lockpicks.", combined.TotalTooltip);
+
+        var unavailable = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [passive] });
+        Equal<TimeSpan?>(null, unavailable.Preparation);
+        Equal<string?>(null, unavailable.TotalTooltip);
+        Equal("Preparation time is unavailable. Production excludes untimed acquisition, including passive Farming and Ranching.",
+            unavailable.ExclusionNote);
+    }
+
+    private static void ProductionTimingTooltipWrapPreservesWordingAndParagraphs()
+    {
+        const string note = "Known times exclude untimed acquisition, including manual shop transactions.\n\nOther information.";
+        var wrapped = ProductionPlanLabels.WrapTooltip(note, line => line.Length <= 28);
+        Equal(true, wrapped.Split('\n').All(line => line.Length <= 28));
+        Equal(note, string.Join("\n\n", wrapped.Split("\n\n").Select(paragraph => paragraph.Replace('\n', ' '))));
+        Equal("Short note.", ProductionPlanLabels.WrapTooltip("Short note.", line => line.Length <= 28));
     }
 
     private static void AgilityTechniqueTooltipSeparatesRecommendationAndEstimate()
@@ -250,6 +355,18 @@ internal static class ProductionModelTests
         Equal(0, selection.Restore("FishingPotions", ["P2-A", "P2-B"], 0));
         Equal("Est. batches 2", ProductionPlanLabels.BrewingBatches(2));
         Equal("Est. batches Unavailable", ProductionPlanLabels.BrewingBatches(null));
+    }
+
+    private static void FiremakingManualRecipeSelectionCanReturnToRecommendation()
+    {
+        var selection = new MasteryRecipeSelection();
+        selection.Remember("Ash", "Ashen");
+        selection.Remember("Cinder", "Magic");
+        Equal(1, selection.Restore("Ash", ["Normal", "Ashen"], -1));
+        Equal(0, selection.Restore("Ash", ["Ashen", "Normal"], -1));
+        selection.Forget("Ash");
+        Equal(-1, selection.Restore("Ash", ["Normal", "Ashen"], -1));
+        Equal(0, selection.Restore("Cinder", ["Magic", "Yew"], -1));
     }
 
     private static void WoodcuttingManualChoicesSurviveReopeningWithRecommendedDefault()
@@ -795,13 +912,13 @@ internal static class ProductionModelTests
 
         Equal<long?>(9, result.Expected.CraftsRequired);
         Equal<long?>(11, result.Conservative.CraftsRequired);
-        Equal<decimal?>(45, result.Expected.Outputs!.Single().Quantity);
+        Equal(44.8m, decimal.Round(result.Expected.Outputs!.Single().Quantity!.Value, 5));
         Equal<decimal?>(44, result.Conservative.Outputs!.Single().Quantity);
         Equal<decimal?>(28, result.Expected.Materials![0].RequiredQuantity);
         Equal<decimal?>(28, result.Expected.Materials[1].RequiredQuantity);
         Equal<decimal?>(2, result.Expected.Materials[0].ShortageQuantity);
         Equal<decimal?>(44, result.Conservative.Materials![0].RequiredQuantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(27), result.Expected.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(268_800_002), result.Expected.ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(44), result.Conservative.ProductionDuration);
     }
 
@@ -811,12 +928,12 @@ internal static class ProductionModelTests
             [new("MelvorBase:CopperArrowtips", 10, 1)], 2_000, 2, 0.1, 0, 0.5);
         var result = Calculate("MelvorBase:CopperArrowtips", 21, stats);
 
-        Equal<long?>(2, result.Expected.CraftsRequired);
+        Equal<long?>(3, result.Expected.CraftsRequired);
         Equal<long?>(3, result.Conservative.CraftsRequired);
-        Equal<decimal?>(22, result.Expected.Outputs!.Single().Quantity);
+        Equal<decimal?>(30.91m, result.Expected.Outputs!.Single().Quantity);
         Equal<decimal?>(30, result.Conservative.Outputs!.Single().Quantity);
-        Equal<decimal?>(2, result.Expected.Materials!.Single().RequiredQuantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), result.Expected.ProductionDuration);
+        Equal<decimal?>(3, result.Expected.Materials!.Single().RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8.43), result.Expected.ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(12), result.Conservative.ProductionDuration);
     }
 
@@ -858,7 +975,7 @@ internal static class ProductionModelTests
         var expected = result.Expected.Materials!.Single(material => material.Kind == ProductionMaterialKind.Item);
         var expectedCurrency = result.Expected.Materials!.Single(material => material.Kind == ProductionMaterialKind.Currency);
 
-        Equal<decimal?>(6.6m, result.Expected.Outputs!.Single().Quantity);
+        Equal<decimal?>(6.27m, result.Expected.Outputs!.Single().Quantity);
         Equal<decimal?>(3.6m, expected.RequiredQuantity);
         Equal<decimal?>(3, expected.ShortageQuantity);
         Equal<decimal?>(null, expectedCurrency.RequiredQuantity);
@@ -980,18 +1097,18 @@ internal static class ProductionModelTests
         };
         var baseline = Calculate("test:Meal", 3, stats);
         var fullCost = Calculate("test:Meal", 3, stats, noPreservation: true);
-        Equal<long?>(4, fullCost.Expected.CraftsRequired);
+        Equal<long?>(5, fullCost.Expected.CraftsRequired);
         Equal(baseline.Expected.CraftsRequired, fullCost.Expected.CraftsRequired);
-        Equal<decimal?>(3, fullCost.Expected.Outputs!.Single().Quantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), fullCost.Expected.ProductionDuration);
-        Equal<decimal?>(4.25m, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Fish").RequiredQuantity);
+        Equal<decimal?>(3.375m, fullCost.Expected.Outputs!.Single().Quantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4.5), fullCost.Expected.ProductionDuration);
+        Equal<decimal?>(5m, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Fish").RequiredQuantity);
         Equal<decimal?>(null, baseline.Expected.Materials!.Single(cost => cost.Id == "test:Coins").RequiredQuantity);
-        Equal(true, fullCost.Expected.Materials!.All(cost => cost.RequiredQuantity == 8));
+        Equal(true, fullCost.Expected.Materials!.All(cost => cost.RequiredQuantity == 10));
         Equal<long?>(null, fullCost.Conservative.CraftsRequired);
 
         var unknownPreservation = Calculate("test:Meal", 3,
             stats with { RawPreservation = null, Cooking = new CookingOutcomeSnapshot(0.5, null) }, noPreservation: true);
-        Equal(true, unknownPreservation.Expected.Materials!.All(cost => cost.RequiredQuantity == 8));
+        Equal(true, unknownPreservation.Expected.Materials!.All(cost => cost.RequiredQuantity == 10));
     }
 
     private static ProductionPlanEstimates Calculate(string itemId, long quantity, EffectiveArtisanRecipeStats? stats,

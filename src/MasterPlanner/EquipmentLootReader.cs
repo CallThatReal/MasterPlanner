@@ -28,7 +28,7 @@ internal static class EquipmentLootReader
         internal Texture2D? Artwork => Enemy?.Sprite ?? Chest?.Icon ?? Portrait;
     }
 
-    internal static IReadOnlyDictionary<string, List<Source>> Read(Game game, bool equipmentOnly = true)
+    internal static IReadOnlyDictionary<string, List<Source>> Read(Game game, bool equipmentOnly = true, bool directSourcesOnly = false)
     {
         var sources = new Dictionary<string, List<Source>>(StringComparer.Ordinal);
         foreach (var combat in game.Entities.GetAllObjects().OfType<CombatEntity>())
@@ -55,11 +55,11 @@ internal static class EquipmentLootReader
                         continue;
                     foreach (var item in DroppedItems(enemy.Drops).Where(item => !equipmentOnly || IsEquipment(item)))
                         Add(item.Id, new($"kill:{area.Id}:{enemy.Id}", enemy.DisplayName.Text, area.DisplayName.Text,
-                            EquipmentLoot.Unit.Kill, DropProbability(enemy.Drops, item.Id), requirements, Enemy: enemy));
+                            EquipmentLoot.Unit.Kill, directSourcesOnly ? null : DropProbability(enemy.Drops, item.Id), requirements, Enemy: enemy));
                 }
             }
 
-            if (area is not Dungeon chestDungeon)
+            if (directSourcesOnly || area is not Dungeon chestDungeon)
                 continue;
             foreach (var chest in DroppedItems(chestDungeon.Rewards))
             {

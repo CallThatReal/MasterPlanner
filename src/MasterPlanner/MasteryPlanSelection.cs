@@ -11,8 +11,10 @@ namespace MasterPlanner;
 internal sealed class MasteryRecipeSelection
 {
     private readonly Dictionary<string, string> _recipes = new(StringComparer.Ordinal);
+    internal bool UseBankedMaterials { get; set; } = true;
 
     internal void Remember(string objectiveId, string recipeId) => _recipes[objectiveId] = recipeId;
+    internal void Forget(string objectiveId) => _recipes.Remove(objectiveId);
     internal string? Get(string objectiveId) => _recipes.GetValueOrDefault(objectiveId);
 
     internal int Restore(string objectiveId, IReadOnlyList<string> eligibleRecipes, int fallback)
@@ -24,7 +26,11 @@ internal sealed class MasteryRecipeSelection
         return fallback;
     }
 
-    internal void Clear() => _recipes.Clear();
+    internal void Clear()
+    {
+        _recipes.Clear();
+        UseBankedMaterials = true;
+    }
 }
 
 internal sealed class EquipmentMastery

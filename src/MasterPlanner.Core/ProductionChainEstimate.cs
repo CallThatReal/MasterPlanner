@@ -41,10 +41,12 @@ public sealed record ProductionChainNode(
     public IReadOnlyList<UpgradeRoute>? AcquisitionRoutes { get; init; }
     internal bool HasManualRoute { get; init; }
     public string? PassiveAcquisitionSource { get; init; }
+    public string? UntimedAcquisitionSource { get; init; }
     public bool IsLocked { get; init; }
     public bool IsAcquisitionBlocked { get; init; }
     public bool UsesBaseStats { get; init; }
     public bool HasConfidenceFallback { get; init; }
+    public bool HasProductionConfidenceFallback { get; init; }
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     internal bool HasPreservableCosts { get; init; }
     public bool CanUsePreservation => HasPreservableCosts || Ingredients?.Any(child => child.CanUsePreservation) == true;

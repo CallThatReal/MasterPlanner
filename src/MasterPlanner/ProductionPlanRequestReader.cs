@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Conditions;
@@ -24,6 +25,7 @@ namespace MasterPlanner;
 
 internal static class ProductionPlanRequestReader
 {
+    private static readonly ConditionalWeakTable<Game, IReadOnlyDictionary<string, List<EquipmentLootReader.Source>>> DirectLoot = new();
     public static ProductionPlanRequest? Read(Game? game, ProductionTarget target, ArtisanRecipe? selectedRecipe = null,
         CalculationModel? model = null, ProductionInventory? inventory = null, bool requireCurrentPassiveAccess = false,
         IEnumerable<ShopPurchaseSnapshot>? upgrades = null, UpgradeRouteSelection? upgradeRoutes = null) =>
@@ -32,7 +34,8 @@ internal static class ProductionPlanRequestReader
     internal static IEnumerable<ProductionPlanRequest?> Capture(Game? game, ProductionTarget target,
         ArtisanRecipe? selectedRecipe = null, CalculationModel? model = null, ProductionInventory? inventory = null,
         bool requireCurrentPassiveAccess = false, IEnumerable<ShopPurchaseSnapshot>? upgrades = null,
-        UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null)
+        UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null,
+        IEnumerable<string>? additionalAcquisitionItems = null)
     {
         if (GameAccess.IsComputingOffline || game is not { IsSaveLoaded: true })
             yield break;
@@ -94,9 +97,27 @@ internal static class ProductionPlanRequestReader
             shop.Add(purchase);
             yield return null;
         }
+        var untimed = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (upgradeRoutes is null && target.ItemUpgradeId is null)
+        {
+            var loot = DirectLoot.GetValue(game, current => EquipmentLootReader.Read(current, equipmentOnly: false, directSourcesOnly: true));
+            yield return null;
+            var relevant = definitions.SelectMany(recipe => recipe.ItemIngredients).Select(cost => cost.ItemId)
+                .Concat(recipes.SelectMany(recipe => recipe.Stats?.ItemCosts ?? []).Select(cost => cost.ItemId))
+                .Concat(shop.SelectMany(purchase => purchase.ItemCosts).Select(cost => cost.ItemId))
+                .Concat(additionalAcquisitionItems ?? []).Append(target.ItemId).Distinct(StringComparer.Ordinal);
+            foreach (var item in relevant)
+            {
+                var available = loot.TryGetValue(item, out var sources)
+                    ? sources.FirstOrDefault(source => source.Requirements.All(group => group?.AreMet != false)) : null;
+                if (available is not null)
+                    untimed[item] = $"Combat · {available.Name} ({available.Location})";
+                yield return null;
+            }
+        }
         yield return new ProductionPlanRequest(target, inventory, recipes,
             artisan is null && cooking is null && definitions.Count == 0 ? null : definitions, gathering,
-            ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess), shop, upgradeRoutes)
+            ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess), shop, upgradeRoutes, untimed)
         { Model = model };
     }
 

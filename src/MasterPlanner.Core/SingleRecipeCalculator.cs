@@ -67,21 +67,94 @@ public static class SingleRecipeCalculator
             ProductionTargetUnit.CreditedSteps => RequiredCraftsForSteps(quantity, stats.Steps, recipe.RecipeId, gaps),
             _ => RequiredCrafts(itemId, quantity, recipe.RecipeId, yields, conservative, gaps)
         };
+        decimal? expectedAttempts = crafts;
+        RewardLots? reward = null;
+        if (!conservative && sacrificialAnvil is null && crafts > 0 &&
+            unit is ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems &&
+            stats.Products?.Where(product => product.ItemId == itemId && product.Quantity > 0 &&
+                product.RawChance != 0).ToArray() is [var product] &&
+            Probability(product.RawChance) is > 0 and var chance && success is > 0 && doubling is { } doubleChance)
+        {
+            reward = new(decimal.Ceiling(quantity / product.Quantity), chance * success.Value, doubleChance);
+            expectedAttempts = ExpectedRewardAttempts(reward.Value);
+            crafts = expectedAttempts is { } count ? (long)decimal.Ceiling(count) : null;
+            if (crafts is null)
+                gaps.Add(new(recipe.RecipeId, "The required craft count exceeds the supported range."));
+        }
         var outputs = sacrificialAnvil is not null ? [] : yields?.Select(yield => new ProductionOutputEstimate(yield.Key,
-            ProjectQuantity(yield.Key, yield.Value, crafts, gaps))).ToArray();
+            ProjectQuantity(yield.Key, yield.Value, expectedAttempts, gaps))).ToArray();
         // In Herblore each production attempt is one bottling tick, including in a partial batch.
         var materials = MaterialEstimates(stats, recipe.RecipeId, inventory, crafts, conservative || noPreservation, gaps);
         var herblore = stats.Herblore;
         var brewing = herblore is null ? null : ReadBrewingEstimate(herblore, recipe.RecipeId, crafts, gaps);
         var duration = omitDuration ? null : herblore is not null && brewing is not null
-            ? BrewingDuration(herblore, recipe.RecipeId, brewing, gaps)
-            : Duration(stats, recipe.RecipeId, crafts, conservative, gaps);
+            ? BrewingDuration(herblore, recipe.RecipeId, brewing, gaps, expectedAttempts,
+                reward is { } lots && expectedAttempts is { } attempts && herblore.BottlesPerBatch is > 0 and var size
+                    ? ExpectedBrewingBatches(lots, size, attempts) : null)
+            : Duration(stats, recipe.RecipeId, expectedAttempts, conservative, gaps);
         return new ProductionEstimate(materials, null, duration, gaps.AsReadOnly())
         {
             CraftsRequired = crafts,
             Brewing = brewing,
             Outputs = outputs is null ? null : Array.AsReadOnly(outputs)
         };
+    }
+
+    private readonly record struct RewardLots(decimal Required, decimal Chance, decimal Doubling);
+
+    private static decimal? ExpectedRewardAttempts(RewardLots reward)
+    {
+        var d = reward.Doubling;
+        var lots = reward.Required;
+        // Condition on a successful reward first. Each reward advances by one or two lots.
+        // The recurrence E[n] = 1 + (1-d)E[n-1] + dE[n-2] has this closed form.
+        var awarded = d switch
+        {
+            0 => lots,
+            1 => decimal.Ceiling(lots / 2),
+            _ when lots == 1 => 1,
+            _ => lots / (1 + d) + d * (1 - (lots % 2 == 0 ? 1 : -1) *
+                (decimal)Math.Pow((double)d, (double)lots)) / ((1 + d) * (1 + d))
+        };
+        return reward.Chance > 0 && awarded <= long.MaxValue * reward.Chance ? awarded / reward.Chance : null;
+    }
+
+    private static decimal ExpectedBrewingBatches(RewardLots reward, int size, decimal attempts)
+    {
+        if (size == 1)
+            return attempts;
+        if (reward.Chance == 1 && reward.Doubling is 0 or 1)
+            return decimal.Ceiling(attempts / size);
+        // Bound phase-state work independently of the target. Beyond the limit, the
+        // approximation differs from the true expected batch count by less than one batch.
+        const int phaseStateLimit = 65_536;
+        if (reward.Required > phaseStateLimit / size || reward.Chance < 0.000001m)
+            return decimal.Ceiling(attempts / size);
+
+        var previous = new decimal[size];
+        var twicePrevious = new decimal[size];
+        var current = new decimal[size];
+        var noReward = 1 - reward.Chance;
+        var single = reward.Chance * (1 - reward.Doubling);
+        var doubled = reward.Chance * reward.Doubling;
+        for (var lots = 1; lots <= (int)reward.Required; lots++)
+        {
+            var weight = 1m;
+            var first = 1m;
+            for (var phase = 0; phase < size; phase++)
+            {
+                var next = (phase + 1) % size;
+                current[phase] = single * previous[next] + doubled * twicePrevious[next];
+                first += weight * current[phase];
+                weight *= noReward;
+            }
+            // A full cycle without progress returns to the same state at the next batch start.
+            current[0] = first / (1 - weight);
+            for (var phase = size - 1; phase > 0; phase--)
+                current[phase] += noReward * current[(phase + 1) % size];
+            (twicePrevious, previous, current) = (previous, current, twicePrevious);
+        }
+        return previous[0];
     }
 
     internal static bool HasMultipleOutputs(IReadOnlyList<RecipeProduct>? products) =>
@@ -132,7 +205,7 @@ public static class SingleRecipeCalculator
     }
 
     internal static TimeSpan? BrewingDuration(HerbloreBrewingSnapshot stats, string recipeId, BrewingEstimate estimate,
-        List<ProductionDataGap> gaps)
+        List<ProductionDataGap> gaps, decimal? expectedBottles = null, decimal? expectedBatches = null)
     {
         if (stats.RawPreparingInterval is not { } prepare || !ValidInterval(prepare) ||
             stats.RawHeatingInterval is not { } heat || !ValidInterval(heat) ||
@@ -147,11 +220,13 @@ public static class SingleRecipeCalculator
 
         // Start from a fresh batch. Each additional batch repeats all three setup phases.
         var maxMilliseconds = (decimal)long.MaxValue / TimeSpan.TicksPerMillisecond;
-        var milliseconds = (prepare + heat + stir) * batches + bottle * bottles;
+        var batchCount = expectedBatches ?? batches;
+        var bottleCount = expectedBottles ?? bottles;
+        var milliseconds = (prepare + heat + stir) * (double)batchCount + bottle * (double)bottleCount;
         if (milliseconds <= (double)maxMilliseconds)
         {
-            var durationTicks = decimal.Ceiling((((decimal)prepare + (decimal)heat + (decimal)stir) * batches +
-                (decimal)bottle * bottles) * TimeSpan.TicksPerMillisecond);
+            var durationTicks = decimal.Ceiling((((decimal)prepare + (decimal)heat + (decimal)stir) * batchCount +
+                (decimal)bottle * bottleCount) * TimeSpan.TicksPerMillisecond);
             if (durationTicks <= long.MaxValue)
                 return TimeSpan.FromTicks((long)durationTicks);
         }
@@ -315,7 +390,7 @@ public static class SingleRecipeCalculator
         }
     }
 
-    private static decimal? ProjectQuantity(string id, decimal? perCraft, long? crafts, List<ProductionDataGap> gaps)
+    private static decimal? ProjectQuantity(string id, decimal? perCraft, decimal? crafts, List<ProductionDataGap> gaps)
     {
         if (perCraft is null)
         {
@@ -335,7 +410,7 @@ public static class SingleRecipeCalculator
         return perCraft.Value * crafts.Value;
     }
 
-    internal static TimeSpan? Duration(EffectiveArtisanRecipeStats stats, string recipeId, long? crafts,
+    internal static TimeSpan? Duration(EffectiveArtisanRecipeStats stats, string recipeId, decimal? crafts,
         bool conservative, List<ProductionDataGap> gaps)
     {
         // At most one creation step is skipped per craft. A craft still takes at least one interval.
@@ -352,6 +427,8 @@ public static class SingleRecipeCalculator
 
         // Compare before converting to decimal to keep unusually large raw values out of arithmetic.
         var timedSteps = (stats.Steps.Value - skippedSteps.Value) * crafts.Value;
+        if (timedSteps == 0)
+            return TimeSpan.Zero;
         if (interval > (double)(long.MaxValue / timedSteps / TimeSpan.TicksPerMillisecond))
         {
             gaps.Add(new(recipeId, "The production duration exceeds the supported range."));

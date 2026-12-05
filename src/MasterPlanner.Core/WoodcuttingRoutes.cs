@@ -11,11 +11,16 @@ namespace MasterPlanner.Core;
 public static class WoodcuttingRoutes
 {
     public const string StickItemId = "MelvorBase:Stick";
-    public sealed record Route(string ActivityId, TimeSpan Duration, long? Cuts = null);
+    public sealed record Route(string ActivityId, TimeSpan Duration, long? Cuts = null)
+    {
+        public IReadOnlyList<LevelStep>? LevelSteps { get; init; }
+    }
+    public sealed record LevelStep(string ActivityId, double Cuts, double StartXp, double EndXp);
+    private sealed record PathStep(LevelStep Step, PathStep? Prior);
     public sealed record LevelMethod(GatheringActivitySnapshot Activity, double? XpPerCut, double? UnlockXp);
     public readonly record struct UnlockCondition(bool IsOr, bool CurrentlyMet, double? WoodcuttingUnlockXp = null);
     private readonly record struct Method(string Id, double Xp, double Seconds, double? UnlockXp);
-    private readonly record struct Progress(double Xp, double Seconds, string? FirstActivity);
+    private readonly record struct Progress(double Xp, double Seconds, string? FirstActivity, PathStep? Path = null);
     private const int TransitionLimit = 4096;
 
     public static Route? Gold(IReadOnlyList<GatheringActivitySnapshot> activities, long target, string? selected,
@@ -161,6 +166,7 @@ public static class WoodcuttingRoutes
 
         // Compare every fixed method before searching, so the bounded search always has a completed fallback.
         Route? best = null;
+        PathStep? bestPath = null;
         var start = new Progress(currentXp, 0, null);
         var available = methods.Where(method => method.UnlockXp <= currentXp).ToArray();
         foreach (var method in available)
@@ -194,15 +200,24 @@ public static class WoodcuttingRoutes
                     fastest.TryGetValue(xp, out var earlier) && earlier <= seconds)
                     continue;
                 fastest[xp] = seconds;
-                pending.Enqueue(new(xp, seconds, state.FirstActivity ?? method.Id), (seconds, order++));
+                pending.Enqueue(new(xp, seconds, state.FirstActivity ?? method.Id,
+                    new(new(method.Id, cuts, state.Xp, xp), state.Path)), (seconds, order++));
             }
         }
-        return best;
+        var steps = new List<LevelStep>();
+        for (var path = bestPath; path is not null; path = path.Prior)
+            steps.Add(path.Step);
+        steps.Reverse();
+        return best with { LevelSteps = steps.AsReadOnly() };
 
         void Consider(Progress state, Method method)
         {
             if (Finish(state, method) is { } route && (best is null || route.Duration < best.Duration))
+            {
                 best = route;
+                var cuts = CutsToReach(state.Xp, targetXp, method.Xp);
+                bestPath = new(new(method.Id, cuts, state.Xp, state.Xp + cuts * method.Xp), state.Path);
+            }
         }
 
         Route? Finish(Progress state, Method method)

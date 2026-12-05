@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace MasterPlanner.Core;
@@ -12,7 +13,8 @@ internal static class ProductionConfidenceBudget
 
     internal static ProductionEstimate? Calculate(string itemId, decimal target, EffectiveArtisanRecipeStats stats,
         ProductionEstimate expected, ProductionTargetUnit unit, double risk, bool isFinalRecipe,
-        bool omitDuration, string recipeId, bool noPreservation)
+        bool omitDuration, string recipeId, bool noPreservation,
+        Dictionary<(int Attempts, double Chance, double Confidence), int>? quantiles = null)
     {
         if (expected.CraftsRequired is not (> 0 and <= AttemptLimit) || expected.Materials is null ||
             stats.ItemCosts is null || stats.CurrencyCosts is null)
@@ -96,7 +98,7 @@ internal static class ProductionConfidenceBudget
                 : target)];
         }
 
-        var paidBeforeLast = Quantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
+        var paidBeforeLast = ReadQuantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
         var materials = expected.Materials.Select(cost =>
         {
             // Reserve a whole input set for the final launch. Charge the entire reserve in the
@@ -126,14 +128,31 @@ internal static class ProductionConfidenceBudget
             Materials = materials, Outputs = outputs, CraftsRequired = budgetAttempts, Brewing = brewing,
             ProductionDuration = duration, DataGaps = gaps
         };
+
+        int LowerCount(int attempts, double chance, double tailRisk) =>
+            attempts - ReadQuantile(attempts, 1 - chance, 1 - tailRisk);
+
+        int ReadQuantile(int attempts, double chance, double confidence)
+        {
+            if (quantiles is null || attempts == 0 || chance is 0 or 1)
+                return Quantile(attempts, chance, confidence);
+            var key = (attempts, chance, confidence);
+            if (!quantiles.TryGetValue(key, out var count))
+            {
+                count = Quantile(attempts, chance, confidence);
+                if (quantiles.Count < 32_768)
+                    quantiles[key] = count;
+            }
+            return count;
+        }
     }
 
     private static bool Valid(double? chance) => chance is >= 0 and <= 1;
 
-    private static int LowerCount(int n, double chance, double risk) => n - Quantile(n, 1 - chance, 1 - risk);
 
     // Sum the discrete distribution from its mode in both directions. Relative weights
-    // avoid underflow at either endpoint and the tail stops when its weight underflows.
+    // avoid underflow at either endpoint. Past the mode, each weight is no greater
+    // than the last. Once an addition rounds away, subsequent additions do too.
     private static int Quantile(int n, double chance, double confidence)
     {
         if (n == 0 || chance == 0) return 0;
@@ -148,14 +167,18 @@ internal static class ProductionConfidenceBudget
         for (var k = mode; k > 0 && weight > 0; k--)
         {
             weight = Down(weight, k);
-            left += weight;
+            var next = left + weight;
+            if (next == left) break;
+            left = next;
         }
         var right = 0d;
         weight = 1d;
         for (var k = mode; k < n && weight > 0; k++)
         {
             weight = Up(weight, k);
-            right += weight;
+            var next = right + weight;
+            if (next == right) break;
+            right = next;
         }
         var threshold = (left + right) * confidence;
         var cumulative = left;
