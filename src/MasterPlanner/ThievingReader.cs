@@ -65,6 +65,10 @@ internal static class ThievingReader
                     cycle is null ? null : cycle with
                     {
                         ItemYield = yield,
+                        ItemYieldWithoutDoubling = new ThievingItemYield(
+                            ThievingRewards.ItemQuantity(itemId, stats?.CommonLootChance?.Value, common, fortune, 0) +
+                            ThievingRewards.ItemQuantity(itemId, stats?.RareLootChance?.Value, rare, fortune, 0),
+                            ThievingRewards.ItemQuantity(itemId, 1, completion, fortune, 0)) { FirstDrop = yield?.FirstDrop },
                         Heist = isHeist ? new(stats?.MaxStages?.Value, 0, FishingBaitReader.Total(stats?.SkipStageChance), null) : null
                     })
                 {

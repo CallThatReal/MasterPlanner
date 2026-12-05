@@ -62,7 +62,8 @@ internal sealed partial class MasteryPlan(ModContext context)
     private SceneTree PlannerTree => context.Tree;
     private sealed record Objective(string Title, string? ItemId = null, string? ItemGainedRecipeId = null,
         ICategorizedRecipe<RecipeCategory>[]? Recipes = null, bool ShowRecipeChoice = false,
-        GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null);
+        GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null,
+        int? FiremakingLevel = null);
     private sealed record EquipmentObjective(Item Item, EquipmentMastery.Acquisition Route)
     {
         internal bool ShopOnly => Route == EquipmentMastery.Acquisition.Shop;
@@ -148,7 +149,8 @@ internal sealed partial class MasteryPlan(ModContext context)
     private HuntingRankingRequest? _huntingRanking;
     private OpeningRankingWork<HuntingRankingRequest, HuntingRanking.Result>? _huntingWork;
     private sealed class RecipeRankingRequest(Game game, ActiveMasteryGuildTask task, Objective objective,
-        (double? Current, double? Required) progress, CalculationModel model, ProductionChainCalculator.RecipeCandidate fallback)
+        (double? Current, double? Required) progress, CalculationModel model, ProductionChainCalculator.RecipeCandidate fallback,
+        bool automaticFiremaking)
     {
         public Game Game { get; } = game;
         public ActiveMasteryGuildTask Task { get; } = task;
@@ -156,12 +158,15 @@ internal sealed partial class MasteryPlan(ModContext context)
         public (double? Current, double? Required) Progress { get; } = progress;
         public CalculationModel Model { get; } = model;
         public ProductionChainCalculator.RecipeCandidate Fallback { get; } = fallback;
+        public bool AutomaticFiremaking { get; } = automaticFiremaking;
         public List<ProductionChainCalculator.RecipeCandidate> Candidates { get; } = [];
         public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
         public ProductionPlanRequest? Snapshot { get; set; }
     }
+    private sealed record RecipeRankingResult(ProductionChainCalculator.RankedRecipe? Route, IReadOnlyList<object?>? Inputs, bool Unchanged = false);
     private RecipeRankingRequest? _recipeRanking;
-    private OpeningRankingWork<RecipeRankingRequest, ProductionChainCalculator.RankedRecipe>? _recipeWork;
+    private OpeningRankingWork<RecipeRankingRequest, RecipeRankingResult>? _recipeWork;
+    private IReadOnlyList<object?>? _lastFiremakingRankingInputs;
     private ulong _nextCheck;
     private bool _complete;
     private bool _bindingUnavailable;
@@ -216,6 +221,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     public void Suspend()
     {
         StopWoodcuttingRoutes();
+        StopFiremakingLevel();
         StopHuntingRanking();
         StopRecipeRanking();
         ClearButtons();
@@ -249,6 +255,8 @@ internal sealed partial class MasteryPlan(ModContext context)
     private void ResetPlan(bool keepFishingBait = false)
     {
         StopWoodcuttingRoutes();
+        StopFiremakingLevel();
+        _lastLevelInputs = null;
         _equipmentLootChoices = [];
         _equipmentLootSelection = null;
         StopHuntingRanking();
@@ -276,6 +284,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     private void ClearRenderedPlan()
     {
         _lastInputs = null;
+        _lastFiremakingRankingInputs = null;
         _productionView?.Clear();
     }
 
@@ -326,7 +335,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                     if (equipment || FindCookingRecipes(task).Any() || FindArtisanGoalRecipes(task).Any() || FindHerbloreRecipes(task).Any() ||
                         FindFiremakingRecipes(task).Any() || FindValueRecipes(task).Any() || IsGatheringGoal(task) ||
                         ReadThievingObjective(task) is not null || ReadAgilityObjective(task) is not null ||
-                        ReadWoodcuttingLevelObjective(task) is not null || ReadWoodcuttingStickObjective(task) is not null ||
+                        ReadWoodcuttingLevelObjective(task) is not null || ReadFiremakingLevelObjective(task) is not null || ReadWoodcuttingStickObjective(task) is not null ||
                         FindArtisanItemObjective(task) is not null)
                         yield return (id, view, IsComplete(task, equipment));
                 }
@@ -680,7 +689,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                 return;
             }
 
-            if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ??
+            if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ?? ReadFiremakingLevelObjective(task) ??
                  ReadWoodcuttingStickObjective(task) ??
                  ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
                 return;
@@ -738,6 +747,11 @@ internal sealed partial class MasteryPlan(ModContext context)
                 _productionView.HuntingBaitSelected += SelectHuntingBait;
                 _productionView.FishingBaitSelected += SelectFishingBait;
                 _productionView.CalculationModelChanged += RefreshManually;
+                _productionView.BankedMaterialsChanged += enabled =>
+                {
+                    _recipeSelection.UseBankedMaterials = enabled;
+                    RefreshManually();
+                };
                 _productionView.SacrificialAnvilChanged += enabled =>
                 {
                     _sacrificialAnvilOverride = enabled;
@@ -772,7 +786,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             _window.ScrollToTop();
             if (IsHuntingGold(objective.Gathering) && !task.IsComplete && objective.Gathering is { } hunting)
                 PrepareHuntingRanking(game, task, id, hunting, initialHuntingActivities);
-            else
+            else if (!OffersFiremakingRecommendation(objective))
                 PrepareRecipeRanking(game, task, id, objective);
             RefreshPlan(game);
         }
@@ -805,6 +819,22 @@ internal sealed partial class MasteryPlan(ModContext context)
                 return;
             _selectedRecipe = index;
             _recipeSelection.Remember(_selection.Value.Id, WoodcuttingOptionIds(woodcutting)[index]);
+            RefreshManually();
+            return;
+        }
+        if (OffersFiremakingRecommendation(objective))
+        {
+            var firemakingRecipes = objective.Recipes!;
+            if (index < 0 || index > firemakingRecipes.Length)
+                return;
+            var id = _selection.Value.Id;
+            if (index == 0)
+                _recipeSelection.Forget(id);
+            else
+            {
+                _selectedRecipe = index - 1;
+                _recipeSelection.Remember(id, firemakingRecipes[_selectedRecipe].Id);
+            }
             RefreshManually();
             return;
         }
@@ -1084,23 +1114,31 @@ internal sealed partial class MasteryPlan(ModContext context)
         return new(request, cancellation, Task.Run(() => rank(token), token));
     }
 
-    private void PrepareRecipeRanking(Game game, ActiveMasteryGuildTask task, string id, Objective objective)
+    private static bool OffersFiremakingRecommendation(Objective objective) =>
+        objective.ShowRecipeChoice && objective.Recipes is [FiremakingRecipe, ..];
+
+    private bool UsesFiremakingRecommendation(string id, Objective objective) => OffersFiremakingRecommendation(objective) &&
+        _recipeSelection.Restore(id, objective.Recipes!.Select(recipe => recipe.Id).ToArray(), -1) < 0;
+
+    private bool PrepareRecipeRanking(Game game, ActiveMasteryGuildTask task, string id, Objective objective)
     {
+        var automaticFiremaking = UsesFiremakingRecommendation(id, objective);
         if (task.IsComplete || !objective.ShowRecipeChoice || objective.Recipes is not { Length: > 1 } recipes ||
             _recipeSelection.Restore(id, recipes.Select(recipe => recipe.Id).ToArray(), -1) >= 0 ||
-            task.Task.Goal is not (CookRecipeGoal or CreateRecipeGoal or CreateRecipeGoalCategoryGoal or CompleteStepGoal or GainItemGoal) ||
+            (!automaticFiremaking && task.Task.Goal is not (CookRecipeGoal or CreateRecipeGoal or CreateRecipeGoalCategoryGoal or CompleteStepGoal or GainItemGoal)) ||
             ReadTarget(task, objective, recipes[_selectedRecipe]) is not { Quantity: > 0 } target ||
-            target.SourceSkillId is not ("MelvorBase:Cooking" or "MelvorBase:Crafting" or "MelvorBase:Runecrafting" or
-                "MelvorBase:Smithing" or "MelvorBase:Beastcrafting") || _productionView is not { } view)
-            return;
+            (!automaticFiremaking && target.SourceSkillId is not ("MelvorBase:Cooking" or "MelvorBase:Crafting" or "MelvorBase:Runecrafting" or
+                "MelvorBase:Smithing" or "MelvorBase:Beastcrafting")) || _productionView is not { } view)
+            return false;
 
         var request = new RecipeRankingRequest(game, task, objective, ReadObjectiveProgress(task), view.Model,
-            new(_selectedRecipe, target));
+            new(_selectedRecipe, target), automaticFiremaking);
         request.Capture = CaptureRecipeRanking(request, recipes).GetEnumerator();
         _recipeRanking = request;
         SetArtisanOptions(view, objective);
-        view.SetFindingBestMethod(true);
+        view.SetFindingBestMethod(!automaticFiremaking || _lastFiremakingRankingInputs is null);
         context.Tree.ProcessFrame += PollRecipeRanking;
+        return true;
     }
 
     private static IEnumerable<ProductionPlanRequest?> CaptureRecipeRanking(RecipeRankingRequest request,
@@ -1113,7 +1151,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                 request.Candidates.Add(new(index, target));
             yield return null;
         }
-        if (request.Candidates.Count < 2)
+        if (!request.AutomaticFiremaking && request.Candidates.Count < 2)
             yield break;
         foreach (var step in ProductionPlanRequestReader.Capture(request.Game, request.Fallback.Target,
             model: request.Model, objectiveRecipes: recipes.OfType<ArtisanRecipe>().ToArray()))
@@ -1137,6 +1175,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         _window?.Visible == true && request.Game.IsSaveLoaded && ReferenceEquals(GameAccess.CurrentGame, request.Game) &&
         _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
         ReferenceEquals(selection.Game, request.Game) && !request.Task.IsComplete &&
+        (!request.AutomaticFiremaking || UsesFiremakingRecommendation(selection.Id, selection.Objective)) &&
         ReadObjectiveProgress(request.Task) == request.Progress && _productionView?.Model == request.Model;
 
     private void PollRecipeRanking()
@@ -1151,17 +1190,28 @@ internal sealed partial class MasteryPlan(ModContext context)
                     _ = finished.Task.Exception;
                 else
                 {
-                    var result = finished.Task.GetAwaiter().GetResult();
+                    var evaluation = finished.Task.GetAwaiter().GetResult();
+                    var result = evaluation?.Route;
                     var request = finished.Request;
-                    var current = IsCurrentRecipeRanking(request);
+                    var current = IsCurrentRecipeRanking(request) && (!request.AutomaticFiremaking ||
+                        request.Objective.Recipes!.Select((recipe, index) => (recipe, index))
+                            .Where(option => !IsLocked(option.recipe)).Select(option => option.index)
+                            .SequenceEqual(request.Candidates.Select(candidate => candidate.Index)));
                     StopRecipeRanking();
-                    if (current && result is not null && _productionView is { } view && _window is { } window &&
-                        (result.Candidate.Index == request.Fallback.Index || !IsLocked(request.Objective.Recipes![result.Candidate.Index])))
+                    if (current && evaluation?.Unchanged == true)
+                        _window?.ShowContent();
+                    else if (current && result is not null && _productionView is { } view && _window is { } window &&
+                        (!IsLocked(request.Objective.Recipes![result.Candidate.Index]) ||
+                            result.Candidate.Index == request.Fallback.Index && (!request.AutomaticFiremaking || request.Candidates.Count == 0)))
                     {
                         _selectedRecipe = result.Candidate.Index;
+                        _lastInputs = null;
+                        if (request.AutomaticFiremaking)
+                            _lastFiremakingRankingInputs = evaluation!.Inputs;
                         SetArtisanOptions(view, request.Objective);
                         RenderRecipeResult(view, request.Game, request.Task, request.Objective.Recipes![_selectedRecipe],
-                            result.Candidate.Target, result.Estimate);
+                            result.Candidate.Target, result.Estimate, request.AutomaticFiremaking
+                                ? result.IsRecommended ? "Recommended recipe" : "Fallback recipe" : null);
                         window.ShowContent();
                     }
                     else
@@ -1192,20 +1242,29 @@ internal sealed partial class MasteryPlan(ModContext context)
             if (pending.Snapshot is not { } snapshot)
             {
                 StopRecipeRanking();
-                RefreshPlan(GameAccess.CurrentGame);
+                RefreshPlan(GameAccess.CurrentGame, allowFiremakingRanking: false);
                 return;
             }
             var candidates = pending.Candidates.ToArray();
-            var fallback = pending.Fallback;
-            _recipeWork = StartOpeningRanking(pending,
-                token => ProductionChainCalculator.RankRecipes(snapshot, candidates, token, fallback));
+            var automatic = pending.AutomaticFiremaking;
+            var fallback = automatic ? candidates.FirstOrDefault() ?? pending.Fallback : pending.Fallback;
+            var previous = _lastFiremakingRankingInputs;
+            _recipeWork = StartOpeningRanking(pending, token =>
+            {
+                var inputs = automatic ? ProductionChainCalculator.CaptureInputs(snapshot,
+                    candidates.Length > 0 ? candidates.Select(candidate => candidate.Target).ToArray() : [fallback.Target], token) : null;
+                if (inputs is not null && previous?.SequenceEqual(inputs) == true)
+                    return new RecipeRankingResult(null, inputs, Unchanged: true);
+                return new RecipeRankingResult(ProductionChainCalculator.RankRecipes(snapshot, candidates, token,
+                    fallback, allowSingleCompleteRoute: automatic), inputs);
+            });
             pending.Snapshot = null;
         }
         catch (Exception ex)
         {
             StopRecipeRanking();
             ReportErrorOnce("recipe-ranking", "ranking mastery recipes", ex);
-            RefreshPlan(GameAccess.CurrentGame);
+            RefreshPlan(GameAccess.CurrentGame, allowFiremakingRanking: false);
         }
     }
 
@@ -1334,7 +1393,10 @@ internal sealed partial class MasteryPlan(ModContext context)
     private void RefreshManually()
     {
         StopWoodcuttingRoutes();
+        StopFiremakingLevel();
+        _lastLevelInputs = null;
         StopRecipeRanking();
+        _lastFiremakingRankingInputs = null;
         if (GameAccess.IsComputingOffline)
         {
             Suspend();
@@ -1495,7 +1557,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         _window?.ShowContent();
     }
 
-    private void RefreshPlan(Game? game)
+    private void RefreshPlan(Game? game, bool allowFiremakingRanking = true)
     {
         if (_window is not { Visible: true } window || _productionView is not { } view || _selection is not { } selection || _complete)
             return;
@@ -1524,7 +1586,18 @@ internal sealed partial class MasteryPlan(ModContext context)
             _nextCheck = Time.GetTicksMsec() + CheckInterval;
             window.SetRefreshVisible(true);
             window.SetRefreshEnabled(true);
+            if (selection.Objective.FiremakingLevel is not null)
+            {
+                RefreshFiremakingLevel(game, selection.Task, selection.Objective);
+                return;
+            }
             if (_recipeRanking is not null)
+            {
+                window.ShowContent();
+                return;
+            }
+            if (allowFiremakingRanking && UsesFiremakingRecommendation(selection.Id, selection.Objective) &&
+                PrepareRecipeRanking(game, selection.Task, selection.Id, selection.Objective))
             {
                 window.ShowContent();
                 return;
@@ -1637,7 +1710,8 @@ internal sealed partial class MasteryPlan(ModContext context)
 
             var estimates = ProductionChainCalculator.Calculate(request);
             _lastInputs = null;
-            RenderRecipeResult(view, game, selection.Task, selectedRecipe, request.Target, estimates.Expected);
+            RenderRecipeResult(view, game, selection.Task, selectedRecipe, request.Target, estimates.Expected,
+                UsesFiremakingRecommendation(selection.Id, selection.Objective) ? "Fallback recipe" : null);
             _lastInputs = inputs;
             window.ShowContent();
         }
@@ -1654,11 +1728,15 @@ internal sealed partial class MasteryPlan(ModContext context)
             ? objective.Recipes!.Select(recipe =>
                 (IsLocked(recipe) ? $"{recipe.DisplayName.Text} (Locked)" : recipe.DisplayName.Text,
                     ProductionPlanView.GetRecipeIcon(recipe))).ToArray() : [];
-        view.SetRecipeOptions(options, _selectedRecipe);
+        if (OffersFiremakingRecommendation(objective) && _selection is { } selection)
+            view.SetRecipeOptions([("Recommended Route", null), .. options],
+                UsesFiremakingRecommendation(selection.Id, objective) ? 0 : _selectedRecipe + 1);
+        else
+            view.SetRecipeOptions(options, _selectedRecipe);
     }
 
     private static void RenderRecipeResult(ProductionPlanView view, Game game, ActiveMasteryGuildTask task,
-        ICategorizedRecipe<RecipeCategory>? recipe, ProductionTarget target, ProductionChainNode estimate)
+        ICategorizedRecipe<RecipeCategory>? recipe, ProductionTarget target, ProductionChainNode estimate, string? routeLabel = null)
     {
         var note = task.ActiveGoal switch
         {
@@ -1667,6 +1745,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             _ when task.Task.Goal is GainItemValueGoal => target.SacrificialAnvil is not null
                 ? "Includes the chance to earn extra gold from the Sacrificial Anvil."
                 : "Uses base sell value and includes doubled items.",
+            _ when routeLabel is not null && recipe is not null => $"{routeLabel} · {recipe.DisplayName.Text}",
             _ => null
         };
         view.Render(game, target, estimate, recipe is HerbloreRecipe, note,
@@ -1890,6 +1969,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     private void CompletePlan(AddonWindow window, ProductionPlanView view, double? current, double? required)
     {
         StopWoodcuttingRoutes();
+        StopFiremakingLevel();
         StopHuntingRanking();
         StopRecipeRanking();
         _complete = true;
@@ -2585,6 +2665,9 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private static (double? Current, double? Required) ReadObjectiveProgress(ActiveMasteryGuildTask task)
     {
+        if (task.ConditionGoal is LevelCondition { Component.Entity: FiremakingEntity firemaking } firemakingLevel &&
+            ReferenceEquals(firemaking.Experience, firemakingLevel.Component))
+            return (firemaking.Experience.Level, firemakingLevel.Level);
         if (task.ActiveGoal is { } goal)
             return (goal.CurrentProgress, goal.MaxProgress);
         if (task.ConditionGoal is ItemStatisticCondition { Item: { } item, Statistic: ItemGainedStatistic statistic } condition)

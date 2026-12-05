@@ -30,6 +30,8 @@ internal sealed class ProductionPlanView
     private static readonly Color ConnectorColor = new(0.63f, 0.50f, 0.36f, 0.58f);
     private static readonly Color Sufficient = new(0.63f, 0.84f, 0.62f);
     private static readonly Color Insufficient = new(1f, 0.61f, 0.56f);
+    private readonly Texture2D? _stockSufficientIcon = LoadAvailabilityIcon("res://Assets/CheckMark.png");
+    private readonly Texture2D? _stockShortIcon = LoadAvailabilityIcon("res://Assets/cross.png");
     private readonly Font? _boldFont;
     private readonly OptionButton _recipeSelector = new()
     {
@@ -53,6 +55,8 @@ internal sealed class ProductionPlanView
     };
     private readonly VBoxContainer _calculationOptions = new() { Visible = false };
     private readonly OptionButton _calculationModel = new() { FitToLongestItem = false };
+    private readonly CheckBox _useBankedMaterials = new() { Text = "Use banked materials", ButtonPressed = true, Visible = false };
+    private Control? _bankedLevelSection;
     private readonly CheckBox _sacrificialAnvil = new() { Text = "Sacrificial Anvil", Visible = false };
     private readonly CheckBox _guaranteedAgility = new()
     {
@@ -95,9 +99,11 @@ internal sealed class ProductionPlanView
         _calculationModel.AddItem("Expected (95%)", (int)CalculationModel.Expected);
         _calculationModel.AddItem("Conservative (99%)", (int)CalculationModel.Conservative);
         _calculationModel.AddItem("No Preservation", (int)CalculationModel.NoPreservation);
+        _calculationModel.AddItem("No Preservation or Doubling", (int)CalculationModel.NoPreservationOrDoubling);
         _calculationModel.Select(0);
         _calculationOptions.AddChild(Text("Calculation Model", 13));
         _calculationOptions.AddChild(_calculationModel);
+        _calculationOptions.AddChild(_useBankedMaterials);
         _huntingBait.AddThemeConstantOverride("icon_max_width", RecipeIconWidth);
         Root.AddThemeConstantOverride("separation", RowGap);
         _breakdown.AddThemeConstantOverride("separation", RowGap);
@@ -128,6 +134,12 @@ internal sealed class ProductionPlanView
         _fishingBaitSelector.ItemSelected += index => FishingBaitSelected?.Invoke((int)index);
         _huntingBait.Toggled += useBait => HuntingBaitSelected?.Invoke(useBait);
         _calculationModel.ItemSelected += _ => CalculationModelChanged?.Invoke();
+        _useBankedMaterials.Toggled += enabled =>
+        {
+            if (GodotObject.IsInstanceValid(_bankedLevelSection) && !enabled)
+                _bankedLevelSection!.Hide();
+            BankedMaterialsChanged?.Invoke(enabled);
+        };
         _sacrificialAnvil.Toggled += value => SacrificialAnvilChanged?.Invoke(value);
     }
 
@@ -135,6 +147,13 @@ internal sealed class ProductionPlanView
     public VBoxContainer Summary { get; } = new();
     public void SetFindingBestMethod(bool finding) => _huntingRanking.Visible = finding;
     public CalculationModel Model => (CalculationModel)_calculationModel.GetSelectedId();
+    internal bool UseBankedMaterials => _useBankedMaterials.ButtonPressed;
+    internal void ShowBankedMaterialsOption(bool enabled)
+    {
+        _useBankedMaterials.SetPressedNoSignal(enabled);
+        _useBankedMaterials.Show();
+    }
+    internal event Action<bool>? BankedMaterialsChanged;
     public event Action<int>? RecipeSelected;
     public event Action<bool>? GuaranteedAgilityChanged;
     public event Action<bool>? IncludeArenasChanged;
@@ -271,6 +290,8 @@ internal sealed class ProductionPlanView
         ClearChildren(_staticLootSource);
         _staticLootSource.Hide();
         _calculationOptions.Show();
+        _useBankedMaterials.Hide();
+        _useBankedMaterials.SetPressedNoSignal(true);
         _guaranteedAgility.Hide();
         _includeArenas.Hide();
         SetSacrificialAnvil(false);
@@ -567,7 +588,8 @@ internal sealed class ProductionPlanView
 
     internal void RenderWoodcuttingRoute(Game game, string skill, Texture2D? skillIcon, string progress,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? activity, Texture2D? activityIcon,
-        TimeSpan? duration, long? cuts, bool locked, IReadOnlyList<RecipeRequirement> prerequisites, string unit)
+        TimeSpan? duration, long? cuts, bool locked, IReadOnlyList<RecipeRequirement> prerequisites, string unit,
+        IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route = null)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -585,14 +607,19 @@ internal sealed class ProductionPlanView
                 "sticks" => "Approximate time using current Stick drop chances, doubling and Overgrowth.\n\nOvergrowth runs out as you cut bushes. Actual drops vary.",
                 _ => ProductionPlanLabels.WoodcuttingGoldTooltip
             });
-        if (selected == 0)
-            _breakdown.AddChild(WrappedText("Recommended activity"));
-        var activityRow = RowWithIcon(activityIcon, 36);
-        var activityLabels = RowLabels(activityRow);
-        activityLabels.AddChild(NameLabel(activity ?? "Unavailable"));
-        if (cuts is { } count)
-            activityLabels.AddChild(WrappedText($"Est. cuts {count:N0}"));
-        _breakdown.AddChild(activityRow);
+        if (route is { Count: > 0 })
+            AddLevelRoute(route, "cut", "cuts");
+        else
+        {
+            if (selected == 0)
+                _breakdown.AddChild(WrappedText("Recommended activity"));
+            var activityRow = RowWithIcon(activityIcon, 36);
+            var activityLabels = RowLabels(activityRow);
+            activityLabels.AddChild(NameLabel(activity ?? "Unavailable"));
+            if (cuts is { } count)
+                activityLabels.AddChild(WrappedText($"Est. cuts {count:N0}"));
+            _breakdown.AddChild(activityRow);
+        }
         if (locked)
             AddPrerequisiteRows(game, _breakdown, prerequisites,
                 prerequisites.Count > 0 ? "Locked · Unmet requirements." : "Locked · Requirements unavailable.");
@@ -696,11 +723,23 @@ internal sealed class ProductionPlanView
         }
     }
 
+    internal sealed record LevelProgress(string Skill, int Current, int Target, double? BankedLevel, double Fraction,
+        IReadOnlyList<ProductionPlanLabels.LevelRouteRow> Route);
+
+    internal void ShowLevelForecastUnavailable()
+    {
+        ClearChildren(Summary);
+        ClearBreakdown();
+        _calculationOptions.Visible = true;
+        _breakdown.AddChild(WrappedText("Firemaking level forecast unavailable."));
+    }
+
     public void Render(Game game, ProductionTarget target, ProductionChainNode expected,
         bool isBrewing, string? progressNote, Texture2D? recipeIcon, bool isBurn,
         (string Name, string Unit)? gathering = null, ThievingCycle? thieving = null, bool failureFreeHunting = false,
         bool baitRequiredHunting = false, bool omitTimings = false, RecipeRequirementGroup? equipRequirements = null,
-        bool equipmentPlan = false, IReadOnlyDictionary<string, DependencySources>? dependencySources = null, Item? chestKey = null)
+        bool equipmentPlan = false, IReadOnlyDictionary<string, DependencySources>? dependencySources = null, Item? chestKey = null,
+        LevelProgress? levelProgress = null)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -715,7 +754,7 @@ internal sealed class ProductionPlanView
         var targetIcon = rareItem || HasArtwork(appearance.Icon) ? appearance.Icon : recipeIcon ?? appearance.Icon;
         var targetRow = RowWithIcon(targetIcon, 36);
         var targetLabels = RowLabels(targetRow);
-        targetLabels.AddChild(NameLabel(gathering?.Name ?? appearance.Name));
+        targetLabels.AddChild(NameLabel(levelProgress?.Skill ?? gathering?.Name ?? appearance.Name));
         var unit = target.Unit switch
         {
             ProductionTargetUnit.CompletedCrafts => " completions",
@@ -726,7 +765,7 @@ internal sealed class ProductionPlanView
             : expected.ShopPurchase is { } purchase ? ProductionPlanLabels.Shop(purchase) : isBrewing
             ? ProductionPlanLabels.BrewingBatches(expected.Brewing?.Batches)
             : $"Est. crafts {Quantity(expected.CraftsRequired)}";
-        var targetAmounts = TruncatedText(gathering is { } goal
+        var targetAmounts = TruncatedText(levelProgress is { } level ? $"Current level {level.Current} / {level.Target}" : gathering is { } goal
             ? $"Remaining {target.Quantity:N0} {(target.Quantity == 1 && goal.Unit is ("items" or "pickpockets" or "heists" or "course completions" or "tokens" or "marks") ? goal.Unit[..^1] : goal.Unit)}" + (expected.Gathering?.CyclesRequired is { } cycles
                 ? goal.Unit switch
                 {
@@ -764,6 +803,10 @@ internal sealed class ProductionPlanView
         if (thieving is not null)
             _breakdown.AddChild(WrappedText(thieving.Location));
 
+        _useBankedMaterials.Visible = levelProgress is not null;
+        if (levelProgress is not null && UseBankedMaterials)
+            AddBankedLevelProgress(levelProgress);
+
         var timing = ProductionPlanLabels.SummarizeTimings(expected);
         var hunting = gathering?.Unit == "captures" ||
             gathering?.Unit == "GP" && expected.Gathering?.Identity?.SkillId == "MelvorBase:Hunting";
@@ -798,6 +841,8 @@ internal sealed class ProductionPlanView
                 preparationOnly: true);
         else if (!upgrade && !omitTimings && !fixedShop)
             AddTimings(timing, expected.ProductionDuration, gathering is not null, completionTooltip);
+        if (levelProgress?.Route is { Count: > 0 } route)
+            AddLevelRoute(route);
         if (!timedUpgrade && lockedNote)
             _breakdown.AddChild(WrappedText(ProductionPlanLabels.LockedPlanAssumption));
         var productionExclusion = !upgrade && !omitTimings && !fixedShop && gathering is null
@@ -825,7 +870,8 @@ internal sealed class ProductionPlanView
             return;
 
         var materialsTooltip = ProductionPlanLabels.RequiredMaterialsTooltip(_calculationOptions.Visible,
-            timing.Preparation is null ? productionExclusion : null, ProductionPlanLabels.UsesAverageGatheringYields(expected));
+            timing.Preparation is null && timing.Total is null ? productionExclusion : null, ProductionPlanLabels.UsesAverageGatheringYields(expected),
+            ProductionPlanLabels.UsesProductionBudgetFallback(expected));
         _breakdown.AddChild(InformationHeading("Required Materials", materialsTooltip,
             fontSize: 14, bold: true, parchment: true));
         if (expected.Ingredients is not { Count: > 0 } materials)
@@ -838,6 +884,8 @@ internal sealed class ProductionPlanView
         }
 
         var estimatedQuantities = chestKey is null && (!upgrade || expected.HasProductionEstimate);
+        if (levelProgress is not null)
+            materials = ProductionPlanLabels.ConsolidateLevelMaterials(materials);
         var quantityHeading = ProductionPlanLabels.MaterialQuantityHeading(estimatedQuantities);
         var columns = Text(quantityHeading, 12);
         columns.HorizontalAlignment = HorizontalAlignment.Right;
@@ -893,7 +941,7 @@ internal sealed class ProductionPlanView
             if (thievingDamage && !chestSource)
                 RegisterDamageWarning(ThievingDamageWarning, labels);
             var activity = sources is null && node.Gathering?.Identity is { } identity ? ProductionPlanLabels.Gathering(identity, name) : null;
-            if ((activity ?? node.PassiveAcquisitionSource) is { } source)
+            if ((activity ?? node.UntimedAcquisitionSource ?? node.PassiveAcquisitionSource) is { } source)
                 note = note is null ? source : $"{note}  ·  {source}";
             if (note is not null && (sources is null || node.ShopPurchase is not null || node.Lockpicks is not null || node.MiningLogs is not null))
                 labels.AddChild(TruncatedText(note, 12));
@@ -956,19 +1004,43 @@ internal sealed class ProductionPlanView
                         ? "Stock includes items left in your bank and extras expected from earlier steps. Your results can change how much you need."
                         : "Stock reflects the items still available after earlier requirements.");
             quantities.MouseFilter = Control.MouseFilterEnum.Pass;
+            var quantityRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
+            quantityRow.AddThemeConstantOverride("separation", 8);
+            quantityRow.AddChild(quantities);
+            var availability = new TextureRect
+            {
+                CustomMinimumSize = new Vector2(12, 12), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MouseFilter = Control.MouseFilterEnum.Ignore
+            };
             if (node.ShortageQuantity is { } shortage)
+            {
                 quantities.AddThemeColorOverride("font_color", shortage == 0 ? Sufficient : Insufficient);
+                availability.Texture = shortage == 0 ? _stockSufficientIcon : _stockShortIcon;
+            }
+            quantities.TooltipText += node.ShortageQuantity switch
+            {
+                0 => "\nAllocated stock covers this requirement.",
+                > 0 => "\nAllocated stock is short.",
+                _ => "\nStock or requirement is unknown."
+            };
+            if (availability.Texture is not null)
+                quantityRow.AddChild(availability);
+            else
+                quantityRow.AddChild(new Label { Text = node.ShortageQuantity switch { 0 => "✓", > 0 => "×", _ => "·" },
+                    CustomMinimumSize = new Vector2(12, 12), HorizontalAlignment = HorizontalAlignment.Center,
+                    MouseFilter = Control.MouseFilterEnum.Ignore });
             if (chestPicks)
             {
                 var amounts = new VBoxContainer();
                 var heading = Text(rowHeading, 11);
                 heading.HorizontalAlignment = HorizontalAlignment.Right;
                 amounts.AddChild(heading);
-                amounts.AddChild(quantities);
+                amounts.AddChild(quantityRow);
                 row.AddChild(amounts);
             }
             else
-                row.AddChild(quantities);
+                row.AddChild(quantityRow);
 
             var children = node.Ingredients ?? [];
             var indent = new MarginContainer();
@@ -1175,6 +1247,60 @@ internal sealed class ProductionPlanView
         return banner;
     }
 
+    private void AddBankedLevelProgress(LevelProgress progress)
+    {
+        var section = new VBoxContainer();
+        var heading = new HBoxContainer();
+        var label = Text("Estimated level using banked materials", 13);
+        label.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        heading.AddChild(label);
+        heading.AddChild(Text(progress.BankedLevel is { } level ? (Math.Floor(level * 10) / 10).ToString("N1") : "Unavailable", 13, bold: true));
+        section.AddChild(heading);
+        var bar = new ProgressBar { MinValue = 0, MaxValue = 100, Step = 0, ShowPercentage = false,
+            CustomMinimumSize = new Vector2(0, 8), MouseFilter = Control.MouseFilterEnum.Pass,
+            TooltipText = "Uses banked materials and eligible crafting from banked ingredients under the selected material budget. The banked route may differ from the fastest route to the target." };
+        var track = new StyleBoxFlat { BgColor = new Color(0.13f, 0.12f, 0.09f) };
+        track.SetCornerRadiusAll(4);
+        var fill = (StyleBoxFlat)track.Duplicate();
+        fill.BgColor = new Color(0.77f, 0.64f, 0.32f);
+        bar.AddThemeStyleboxOverride("background", track);
+        bar.AddThemeStyleboxOverride("fill", fill);
+        bar.Value = progress.Fraction * 100;
+        section.AddChild(bar);
+        var endpoints = new HBoxContainer();
+        var current = Text($"Current level {progress.Current}", 12);
+        current.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        endpoints.AddChild(current);
+        endpoints.AddChild(Text($"Target level {progress.Target}", 12));
+        section.AddChild(endpoints);
+        _breakdown.AddChild(section);
+        _bankedLevelSection = section;
+    }
+
+    private void AddLevelRoute(IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, string singular = "action", string plural = "actions")
+    {
+        _breakdown.AddChild(NameLabel("Recommended Route"));
+        for (var index = 0; index < route.Count; index++)
+        {
+            var step = route[index];
+            if (index > 0 && step.Range is not null)
+                _breakdown.AddChild(BranchDivider());
+            var row = new HBoxContainer();
+            var range = Text(step.Range ?? "", 12);
+            range.CustomMinimumSize = new Vector2(72, 0);
+            row.AddChild(range);
+            var recipe = Text(step.Method, 13);
+            recipe.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            row.AddChild(recipe);
+            var actions = Text($"{step.Actions:N0} {(step.Actions == 1 ? singular : plural)}", 13);
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
+            row.AddChild(actions);
+            _breakdown.AddChild(row);
+        }
+    }
+
+    private static Texture2D? LoadAvailabilityIcon(string path) => ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
+
     private void AddTimings(ProductionPlanLabels.TimingSummary timing, TimeSpan? production, bool gathering, string? completionTooltip,
         bool preparationOnly = false)
     {
@@ -1185,7 +1311,7 @@ internal sealed class ProductionPlanView
             AddTiming(timing.Partial ? "Known preparation" : "Preparation", preparation);
         if (!preparationOnly)
             AddTiming(gathering ? "Est. Completion Time" : "Production", production);
-        if (!preparationOnly && !gathering && timing.Preparation is not null)
+        if (!preparationOnly && !gathering && (timing.Preparation is not null || timing.Total is not null))
             AddTiming(timing.TotalHeading, timing.Total, timing.TotalTooltip);
         var cardCount = grid.GetChildCount();
         grid.Resized += () =>

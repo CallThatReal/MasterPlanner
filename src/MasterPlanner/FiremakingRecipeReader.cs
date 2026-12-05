@@ -18,6 +18,11 @@ internal static class FiremakingRecipeReader
             recipe.Ingredients.Items.Count == 1 && recipe.Ingredients.Currencies.Count == 0 && recipe.CurrencyReward is null &&
             !ArtisanRecipeReader.HasQuestRequirements(recipe));
 
+    internal static IEnumerable<FiremakingRecipe> LevelRecipes(FiremakingActionComponent action) =>
+        action.Config.Recipes.Where(recipe => (recipe.Category?.Id is "MelvorBase:Logs" or "MelvorBase:Lanterns" or "MelvorBase:Prayer") &&
+            recipe.BaseExperience > 0 && recipe.Ingredients.Items.Count == 1 && recipe.Ingredients.Currencies.Count == 0 &&
+            !ArtisanRecipeReader.HasQuestRequirements(recipe));
+
     public static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> Read(Game game)
     {
         foreach (var skill in game.Entities.GetAllObjects().OfType<FiremakingEntity>())
@@ -40,7 +45,7 @@ internal static class FiremakingRecipeReader
                 {
                     var items = stats.ItemCost?.Values.Select(node => ArtisanRecipeReader.ReadItem(node.Value)).ToArray();
                     var currencies = stats.CurrencyCost?.Values.Select(node => ArtisanRecipeReader.ReadCurrency(node.Value)).ToArray();
-                    // ProductChances supplies effective quantity and chance, including applicable bonfire bonuses.
+                    // Read effective quantity and chance from the native recipe without attributing modifiers.
                     var products = stats.ProductChances?.Values.Select(node => ArtisanRecipeReader.ReadProduct(node.Value)).ToArray();
                     effective = new EffectiveArtisanRecipeStats(
                         items is null ? null : Array.AsReadOnly(items),

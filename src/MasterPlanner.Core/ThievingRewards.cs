@@ -25,6 +25,7 @@ public sealed record ThievingCycle(double? Success, double? Interval, double? St
     public ThievingHeist? Heist { get; init; }
     public decimal? CompletionItemOdds { get; init; }
     public ThievingItemYield? ItemYield { get; init; }
+    public ThievingItemYield? ItemYieldWithoutDoubling { get; init; }
 }
 
 public static class ThievingRewards

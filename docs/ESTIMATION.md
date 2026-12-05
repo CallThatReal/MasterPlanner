@@ -1,11 +1,12 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner 0.4.1, which supports 1,522 assigned mastery objectives.
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.2, which supports 1,528 of 3,253 assigned mastery objectives (46.97%).
 
 ## Contents
 
 - [General assumptions](#general-assumptions)
 - [Production calculations](#production-calculations)
+- [Firemaking](#firemaking)
 - [Woodcutting](#woodcutting)
 - [Mining](#mining)
 - [Fishing](#fishing)
@@ -17,7 +18,7 @@ Master Planner uses current character progress, inventory and effective game sta
 
 Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. Production material budgeting uses the selected calculation model described below. Standalone gathering and other skill-specific estimates retain their own calculation methods; their conservative scenarios do not imply the production confidence targets.
 
-Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
+Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, manual shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
 
 The mechanical references from [MI2 Calculator](https://mi2.ziboune.com/#home) inform parts of the model. Estimates use native effective statistics where available and retain assumptions where interactions cannot be verified.
 
@@ -25,13 +26,14 @@ The mechanical references from [MI2 Calculator](https://mi2.ziboune.com/#home) i
 
 ### Calculation models
 
-| Model | Material completion confidence target | Preservation |
-|---|---:|---|
-| Expected (default) | 95% | Effective preservation included |
-| Conservative | 99% | Effective preservation included |
-| No Preservation | 99% | Assumed zero |
+| Model | Material completion confidence target | Preservation | Output doubling |
+|---|---:|---|---|
+| Expected (default) | 95% | Included | Included |
+| Conservative | 99% | Included | Included |
+| No Preservation | 99% | Assumed zero | Included |
+| No Preservation or Doubling | 99% where randomness remains | Assumed zero | Assumed zero |
 
-The targets apply to the supported material budget for the whole production plan, conditional on the modeled mechanics, current effective statistics and required supplies. They are not guarantees. No Preservation uses the same output-risk allowance as Conservative and budgets full ingredient costs for every budgeted attempt, while retaining applicable output doubling, Cooking success and failure and other supported output modifiers. It does not assume worst-case output or change gameplay. A stock-covered dependency does not loosen another recipe's risk allowance.
+The targets describe supported material requirements under the modeled mechanics, current stats and required supplies. No Preservation uses the same output-risk allowance as Conservative and charges full ingredient costs for each budgeted attempt. No Preservation or Doubling also excludes output doubling from applicable budgets and recursive preparation. Deterministic routes under this model have exact material requirements. If supported randomness remains, such as a chance of failing to cook or of receiving no reward, the budget targets 99%. A stock-covered dependency does not loosen another recipe’s risk allowance.
 
 ### Ingredient requirements and output
 
@@ -41,13 +43,27 @@ For a fixed run of `N` attempts with effective input cost `c` and whole-set pres
 
 Ordinary multi-stage crafts consume ingredients and roll preservation at final completion; internal steps and skips affect duration, subject to the applicable mastery credit rules. Herblore uses bottling ticks as ingredient and preservation opportunities, with preparation, heating and stirring time handled separately. Cooking failures consume ingredients unless failure preservation succeeds. Successful and failed attempts use their respective preservation chances; output and consumption must therefore be considered together. Unverified currency preservation and special reward credit are not assumed.
 
+For supported fixed-quantity rewards, expected production time accounts for how many whole reward lots are needed, how often a reward occurs, and the chance of receiving two lots through doubling. This matters when a single drop would finish a small remaining target. Herblore estimates setup time separately from bottling time and can use an approximation for large or very rare targets. Variable rewards with unverified interactions retain their existing estimates.
+
 ### Recursive preparation and limitations
 
 Each recipe uses its own effective stats. The planner budgets supported output and consumption variance, rounds preparation to complete batches, and allocates stock through one shared inventory ledger. It credits only surplus dependable under the budget, rather than treating average future preserved ingredients or doubled products as certain stock. Risk is allocated across distinct production batches to protect the whole supported plan; individual batch confidence is not automatically whole-plan confidence. Fixed shop and upgrade costs do not receive preservation discounts.
 
-Preparation time reflects the selected material budget. Production time remains an expected estimate for the objective. The combined displayed duration is therefore not a completion-time percentile. Actual preparation and production can vary.
+Automatic material recommendations compare eligible Fishing spots and supported production, gathering and shop routes for the remaining shortage. Each comparison uses the same available stock, GP and finite supplies. A route can combine affordable purchases with other sources. Preparation for shop item costs can count toward the estimate. Time spent making manual shop purchases is excluded. When an accessible timed route cannot be found, a known accessible untimed source can take precedence over a locked route. Its time remains unknown.
 
-When an essential outcome cannot support the confidence calculation (for example, random loot acquisition or Sacrificial Anvil credit), the planner uses its available fallback estimates and indicates that whole-plan confidence is unavailable in the Required Materials information tooltip. The same tooltip identifies unavailable preparation timing where applicable. Green material quantities indicate stock covers the displayed requirement, not a guarantee of completing the run. Untimed acquisition and other existing exclusions still apply.
+Preparation time reflects the selected material budget. Expected production time for the objective continues to use current effective bonuses. The combined duration can change with the selected budget and does not express a completion-time percentile.
+
+The Required Materials tooltip separately indicates when gathering uses average yields and when a production material budget cannot verify the selected confidence target. Timing exclusions appear beside Total or Known total. If the plan has no total, the applicable timing note remains under Required Materials. Material symbols distinguish sufficient, short and unknown quantities using the stock assigned to the plan.
+
+## Firemaking
+
+Firemaking supports 62 of 63 assigned objectives. Exact-burn plans keep the named log and count ordinary and preserved burns once. Item-reward goals use current mastery progress and count actual rewards, including eligible doubling. Recommended Route compares eligible, currently unlocked burn recipes using total estimated time, including acquiring missing logs. Manual choices and locked alternatives remain available. Bonfires are outside supported planning.
+
+Level plans cover 10, 30, 60, 80, 92 and 99. They use current XP, native level thresholds and cap, effective XP per completed action, and whole actions. Excess XP carries across thresholds. The planner can compare fixed recipes with a stock-aware route that switches at eligible unlocks or when stock runs out. It includes eligible ordinary log, lantern and Prayer recipes when effective stats are readable. Unrelated prerequisites retain their current state. The search is bounded and may leave faster routes unexplored.
+
+The banked-material forecast estimates how high you can level using current supplies, including intermediates you can craft from them. Purchases and outside acquisition are excluded from that forecast. It respects the selected calculation model. Turning off Use banked materials hides this forecast and excludes banked items from the target plan, while eligible shop purchases can still use your wallet. The preference is remembered for the current character session. Route rows show level ranges, recipes and action counts in order.
+
+Live Willow burns confirmed fractional XP and equal XP on preserved burns. An observed Mithril Lantern unlocked with unchanged effective stats. Lantern and Prayer XP forecasts use the native calculated award. XP on those actions and during doubled rewards was not independently measured in the diagnostic capture.
 
 ## Woodcutting
 
@@ -84,6 +100,8 @@ The four Stick objectives use native remaining items-gained progress. Existing b
 Level plans use current native Woodcutting XP, the character's native XP table and level cap, and effective XP per completed cut. XP is awarded only on completion, including Instant Cut. Whole cuts are required to meet the remaining XP target; excess XP carries across level thresholds. Exact live XP award quantities and all bonus interactions have not been independently verified.
 
 Recommended Route compares eligible paths through future Woodcutting level unlocks where effective statistics are available. External prerequisites remain at their current state: for example, reaching Woodcutting level 80 does not fulfill Ashen Tree's Agility completion requirement. The bounded search (up to 4,096 states) retains the best viable fixed-activity forecast as a fallback; global optimality is not guaranteed. Within a forecast unrelated bonuses remain at their captured values rather than projecting future equipment changes, purchases or independent progression.
+
+The route display lists level ranges, the recommended tree or bush, and cut counts in execution order.
 
 ### Recommendations and limitations
 
