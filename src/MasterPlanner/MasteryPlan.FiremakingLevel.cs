@@ -9,6 +9,7 @@ using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
 using GamesByMalcs.Melvor2.Entities.Firemaking;
+using GamesByMalcs.Melvor2.Entities.Cooking;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
 using MelvorModLoader;
@@ -22,6 +23,10 @@ internal sealed partial class MasteryPlan
         CalculationModel Model, string? FixedRecipe, bool UseBankedMaterials)
     {
         public List<ProductionChainCalculator.LevelRecipe> Methods { get; } = [];
+        public List<ProductionChainCalculator.CookingLevelRecipe> CookingMethods { get; } = [];
+        public ProductionChainCalculator.CookingLevelThreshold[] CookingThresholds { get; set; } = [];
+        public bool MissingCookingMethods { get; set; }
+        public Func<bool>? CurrentCookingSupplies { get; set; }
         public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
         public ProductionPlanRequest? Snapshot { get; set; }
     }
@@ -45,25 +50,26 @@ internal sealed partial class MasteryPlan
     private void RefreshFiremakingLevel(Game game, ActiveMasteryGuildTask task, Objective objective)
     {
         if (_firemakingLevelRequest is not null || _productionView is not { } view ||
-            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity skill } level)
+            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity } level)
             return;
         SetArtisanOptions(view, objective);
         view.ShowBankedMaterialsOption(_recipeSelection.UseBankedMaterials);
-        var experience = skill.Experience;
+        var experience = (ExperienceComponent)level.Component;
         var table = experience.Table;
         if (table is null || level.Level > experience.LevelCap || !double.IsFinite(experience.Xp) ||
             Math.Min(experience.LevelCap, table.GetLevelFromXp(experience.Xp)) != experience.Level)
         {
-            view.ShowLevelForecastUnavailable();
+            view.ShowLevelForecastUnavailable(objective.CookingLevel.HasValue);
             _window?.ShowContent();
             return;
         }
 
         var request = new FiremakingLevelRequest(game, task, objective, experience, experience.Xp,
             table.GetXpForLevel(level.Level), table.GetXpForLevel(experience.LevelCap), experience.LevelCap,
-            view.Model, _selection is { } selection && !UsesFiremakingRecommendation(selection.Id, objective)
+            view.Model, _selection is { } selection && !UsesRecommendedRecipe(selection.Id, objective)
                 ? objective.Recipes![_selectedRecipe].Id : null, view.UseBankedMaterials);
-        request.Capture = CaptureFiremakingLevel(request, skill).GetEnumerator();
+        request.Capture = level.Component.Entity is CookingEntity cooking ? CaptureCookingLevel(request, cooking).GetEnumerator() :
+            CaptureFiremakingLevel(request, (FiremakingEntity)level.Component.Entity).GetEnumerator();
         _firemakingLevelRequest = request;
         view.SetFindingBestMethod(_lastLevelInputs is null);
         _window?.ShowContent();
@@ -102,16 +108,18 @@ internal sealed partial class MasteryPlan
         }
         if (request.Methods.FirstOrDefault() is { } first)
             foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
-                additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)))
+                additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
+                additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId)))
                 yield return step;
     }
 
     private bool CurrentFiremakingLevel(FiremakingLevelRequest request) => !GameAccess.IsComputingOffline && !_complete &&
         request.Game.IsSaveLoaded && ReferenceEquals(request.Game, GameAccess.CurrentGame) && _window is { Visible: true } &&
         _selection is { } selection && ReferenceEquals(selection.Task, request.Task) && !request.Task.IsComplete &&
-        (UsesFiremakingRecommendation(selection.Id, selection.Objective) ? null : selection.Objective.Recipes![_selectedRecipe].Id) == request.FixedRecipe &&
+        (UsesRecommendedRecipe(selection.Id, selection.Objective) ? null : selection.Objective.Recipes![_selectedRecipe].Id) == request.FixedRecipe &&
         request.UseBankedMaterials == _productionView?.UseBankedMaterials &&
-        request.Model == _productionView?.Model && request.Current == request.Experience.Xp && request.LevelCap == request.Experience.LevelCap;
+        request.Model == _productionView?.Model && request.Current == request.Experience.Xp && request.LevelCap == request.Experience.LevelCap &&
+        request.CurrentCookingSupplies?.Invoke() != false;
 
     private void PollFiremakingLevel()
     {
@@ -136,6 +144,8 @@ internal sealed partial class MasteryPlan
                     _lastLevelInputs = result.Inputs;
                     RenderFiremakingLevel(request, result.Forecast);
                 }
+                else if (result?.Unchanged == true)
+                    _productionView?.RefreshOwnedMaterials();
                 return;
             }
 
@@ -154,10 +164,23 @@ internal sealed partial class MasteryPlan
                 return;
             }
             var methods = request.Methods.ToArray();
+            var cooking = request.CookingMethods.ToArray();
+            var thresholds = request.CookingThresholds;
+            var isCooking = request.Objective.CookingLevel.HasValue;
             var previous = _lastLevelInputs;
             _firemakingLevelWork = StartOpeningRanking(request, token =>
             {
                 var inputs = new List<object?> { request.Current, request.Target, request.Cap, request.Model, request.FixedRecipe, request.UseBankedMaterials };
+                if (isCooking)
+                {
+                    inputs.Add(request.MissingCookingMethods);
+                    inputs.AddRange(thresholds);
+                    foreach (var method in cooking)
+                    {
+                        inputs.Add((method.ProficiencyWithoutSupplies, method.Difficulty, method.Recipe.Stats.Cooking));
+                        inputs.AddRange(method.Supplies);
+                    }
+                }
                 foreach (var method in methods)
                 {
                     inputs.Add((method.Id, method.Xp, method.UnlockXp, method.Stats.RawInterval, method.Stats.RawPreservation));
@@ -174,14 +197,17 @@ internal sealed partial class MasteryPlan
                     methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)
                         .Distinct(StringComparer.Ordinal).Select(item => new ProductionTarget(item, 1)).ToArray(), token));
                 var unchanged = previous?.SequenceEqual(inputs) == true;
-                return new FiremakingLevelResult(unchanged ? null : ProductionChainCalculator.ForecastLevel(snapshot, methods,
-                    request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials), inputs.ToArray(), unchanged);
+                var forecast = unchanged ? null : isCooking ? ProductionChainCalculator.ForecastCookingLevel(snapshot, cooking, thresholds,
+                    request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials) :
+                    ProductionChainCalculator.ForecastLevel(snapshot, methods,
+                    request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials);
+                return new FiremakingLevelResult(forecast, inputs.ToArray(), unchanged);
             });
         }
         catch (Exception ex)
         {
             StopFiremakingLevel();
-            _productionView?.ShowLevelForecastUnavailable();
+            _productionView?.ShowLevelForecastUnavailable(request.Objective.CookingLevel.HasValue);
             _window?.ShowContent();
             ReportErrorOnce("firemaking-level", "forecasting Firemaking levels", ex);
         }
@@ -208,7 +234,7 @@ internal sealed partial class MasteryPlan
     {
         if (_productionView is not { } view || forecast is null)
         {
-            _productionView?.ShowLevelForecastUnavailable();
+            _productionView?.ShowLevelForecastUnavailable(request.Objective.CookingLevel.HasValue);
             _window?.ShowContent();
             return;
         }
@@ -222,17 +248,23 @@ internal sealed partial class MasteryPlan
                 table.GetXpForLevel(attained), table.GetXpForLevel(attained + 1));
         }
         var recipe = request.Objective.Recipes!.FirstOrDefault(option => option.Id == forecast.Plan.RecipeId);
-        var targetLevel = request.Objective.FiremakingLevel!.Value;
+        var targetLevel = (request.Objective.CookingLevel ?? request.Objective.FiremakingLevel)!.Value;
+        var cooking = request.Objective.CookingLevel.HasValue;
         var rows = request.FixedRecipe is null ? ProductionPlanLabels.LevelRouteRows(forecast.Steps.Select(step =>
-            (request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
+            (step.RecipeId, request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
                 (double)step.Actions, step.StartXp, step.EndXp)).ToArray(),
             request.Methods.Select(method => method.UnlockXp).OfType<double>().ToArray(),
             table.GetLevelFromXp, level, targetLevel) : [];
         var fixedNote = request.FixedRecipe is not null && recipe is not null && forecast.Steps is [var fixedStep]
             ? $"{recipe.DisplayName.Text} × {fixedStep.Actions:N0}" : null;
-        view.Render(request.Game, new(forecast.Plan.Id, 1), forecast.Plan, false, fixedNote,
+        if (cooking)
+            fixedNote = string.Join("\n", new[] { fixedNote,
+                request.CookingMethods.Any(method => method.Supplies.Count > 0) ? "Equipment timing assumes one dose per eligible attempt." : null,
+                request.MissingCookingMethods ? "Some recipes could not be estimated with the current equipment or statistics." : null }
+                .OfType<string>()).Trim();
+        view.Render(request.Game, new(forecast.Plan.Id, 1), forecast.Plan, false, string.IsNullOrEmpty(fixedNote) ? null : fixedNote,
             recipe is null ? null : ProductionPlanView.GetRecipeIcon(recipe), false,
-            levelProgress: new("Firemaking", level, targetLevel, fraction,
+            levelProgress: new(cooking ? "Cooking" : "Firemaking", level, targetLevel, fraction,
                 ProductionPlanLabels.BankedProgressFraction(request.Current, request.Target, forecast.BankedXp), rows));
         SetArtisanOptions(view, request.Objective);
         _window?.ShowContent();

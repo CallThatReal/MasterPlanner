@@ -1,11 +1,12 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.2, which supports 1,528 of 3,253 assigned mastery objectives (46.97%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.3, which supports 1,540 of 3,253 assigned mastery objectives (47.34%).
 
 ## Contents
 
 - [General assumptions](#general-assumptions)
 - [Production calculations](#production-calculations)
+- [Cooking](#cooking)
 - [Firemaking](#firemaking)
 - [Woodcutting](#woodcutting)
 - [Mining](#mining)
@@ -53,7 +54,19 @@ Automatic material recommendations compare eligible Fishing spots and supported 
 
 Preparation time reflects the selected material budget. Expected production time for the objective continues to use current effective bonuses. The combined duration can change with the selected budget and does not express a completion-time percentile.
 
-The Required Materials tooltip separately indicates when gathering uses average yields and when a production material budget cannot verify the selected confidence target. Timing exclusions appear beside Total or Known total. If the plan has no total, the applicable timing note remains under Required Materials. Material symbols distinguish sufficient, short and unknown quantities using the stock assigned to the plan.
+The Required Materials tooltip separately indicates when gathering uses average yields and when a production material budget cannot verify the selected confidence target. Timing exclusions appear beside Total or Known total. If the plan has no total, the applicable timing note remains under Required Materials. Material symbols distinguish sufficient, short and unknown quantities. Firemaking and Cooking level plans show actual owned quantities against combined estimated requirements, even when banked materials are excluded. Other plans retain their applicable allocated-stock display. Matching preparation branches and nested requirements are consolidated for display without changing the underlying allocations or budgets.
+
+## Cooking
+
+Level plans cover 10, 30, 60, 80, 92 and 99. Successful cooks award effective recipe XP once; failed attempts award none, and doubled output does not award extra XP. The planner uses native current XP, thresholds and cap, retains excess XP across levels and projects the observed one-point proficiency increase per Cooking level. Effective success is modeled as `min(1, (69 + proficiency) / (69 + difficulty))` for reconciled recipes. Other modifiers stay at their captured values unless supported finite supplies apply. New Cooking-level unlocks can become eligible; external requirements retain their current state.
+
+Recommended Route compares eligible complete preparation and cooking times using shared supplies, retaining a complete baseline when available. Manual recipe choices and ordinary locked alternatives remain available. The six gold-value objectives compare complete estimated times for eligible recipes; existing finished stock does not count toward newly earned value. The search is bounded and does not guarantee the fastest possible route.
+
+Recursive Cooking preparation can contribute projected XP before training steps. Credit a lower bound on successful cooks required to produce the assigned shortage, allowing for maximum eligible doubled output. Banked materials, reused surplus, failures and additional confidence-budgeted attempts do not earn projected XP. Preparation duration still uses captured effective stats. Ingredient budgets account for success and failure preservation, including a complete input set for the final attempt.
+
+Supported equipped Rabbit Oven Mitts and Cooking Potion P1-A are modeled with one dose per eligible attempt using an expected-credit approximation. The last modeled dose applies to its full attempt. Slot preservation can extend actual coverage. The ingredient budget uses the unassisted success floor. Recommended Route retains an unassisted candidate and identifies it when chosen. Automatic procurement and optimization of consumables, and unverified depletion mechanics such as Dragonrune Skillet usage, are not included. A preparation run crossing a level boundary and equipment depletion within a projected level route have not been independently verified live.
+
+The bank-only forecast estimates progress possible from current banked materials, including supported craftable intermediates. Excluding banked materials excludes them from the target calculation, while the actual owned quantities remain visible. The expandable route displays level ranges and successful cooks; the estimated time includes failed attempts. Consecutive identical activities and matching material branches are combined for display without altering calculations.
 
 ## Firemaking
 
@@ -61,7 +74,7 @@ Firemaking supports 62 of 63 assigned objectives. Exact-burn plans keep the name
 
 Level plans cover 10, 30, 60, 80, 92 and 99. They use current XP, native level thresholds and cap, effective XP per completed action, and whole actions. Excess XP carries across thresholds. The planner can compare fixed recipes with a stock-aware route that switches at eligible unlocks or when stock runs out. It includes eligible ordinary log, lantern and Prayer recipes when effective stats are readable. Unrelated prerequisites retain their current state. The search is bounded and may leave faster routes unexplored.
 
-The banked-material forecast estimates how high you can level using current supplies, including intermediates you can craft from them. Purchases and outside acquisition are excluded from that forecast. It respects the selected calculation model. Turning off Use banked materials hides this forecast and excludes banked items from the target plan, while eligible shop purchases can still use your wallet. The preference is remembered for the current character session. Route rows show level ranges, recipes and action counts in order.
+The banked-material forecast estimates how high you can level using current supplies, including intermediates you can craft from them. Purchases and outside acquisition are excluded from that forecast. It respects the selected calculation model. Turning off Use banked materials hides this forecast and excludes banked items from the target plan, while eligible shop purchases can still use your wallet. The preference is remembered for the current character session. The route section starts collapsed and expands to show level ranges, recipes and action counts in order. Consecutive identical activities are combined for display. Owned quantities remain visible when banked materials are excluded.
 
 Live Willow burns confirmed fractional XP and equal XP on preserved burns. An observed Mithril Lantern unlocked with unchanged effective stats. Lantern and Prayer XP forecasts use the native calculated award. XP on those actions and during doubled rewards was not independently measured in the diagnostic capture.
 
@@ -101,7 +114,7 @@ Level plans use current native Woodcutting XP, the character's native XP table a
 
 Recommended Route compares eligible paths through future Woodcutting level unlocks where effective statistics are available. External prerequisites remain at their current state: for example, reaching Woodcutting level 80 does not fulfill Ashen Tree's Agility completion requirement. The bounded search (up to 4,096 states) retains the best viable fixed-activity forecast as a fallback; global optimality is not guaranteed. Within a forecast unrelated bonuses remain at their captured values rather than projecting future equipment changes, purchases or independent progression.
 
-The route display lists level ranges, the recommended tree or bush, and cut counts in execution order.
+The expandable route display lists level ranges, the recommended tree or bush, and cut counts in execution order. Consecutive identical activities are combined for display.
 
 ### Recommendations and limitations
 
@@ -135,7 +148,7 @@ Sightings routes budget one log per hit, successful or otherwise. The last equip
 
 ## Fishing
 
-Catch counts, item yields and GP mastery use the same final catch distribution. An ordinary draw uses the effective fish chance multiplied by each fish's share of positive catch weights. Item and GP forecasts use the midpoint of each applicable quantity range and apply ordinary doubling once. An expected cast uses the midpoint of the effective interval range. The conservative estimate uses the maximum interval and guaranteed rewards. It gives no credit for beneficial redraws, doubling or special duplication.
+Catch counts, item yields and GP mastery use the same final catch distribution. An ordinary draw uses the effective fish chance multiplied by each fish's share of positive catch weights. Ordinary item and eligible catch-count timing uses the discrete payout distribution, including zero awards, applicable quantity ranges and ordinary doubling. For a single missing item, expected casts are the reciprocal of the probability of a positive qualifying award. Larger targets account for whole payouts and stop at the first award that meets the target; bounded approximations are used when exact evaluation is too costly. GP timing retains an approximate mean-value model because joint special payout interactions remain unverified. An expected cast uses the midpoint of the effective interval range. The conservative estimate uses the maximum interval and guaranteed rewards. It gives no credit for beneficial redraws, doubling or special duplication.
 
 ### Priority and junk
 
@@ -147,17 +160,23 @@ Catch counts, item yields and GP mastery use the same final catch distribution. 
 
 All six objectives use native base sell value for each awarded fish, Junk and special item. The model uses one Junk item before doubling. When Junk converts to GP, currency replaces the item and credits mastery without extra doubling. Fractional conversion payouts remain unavailable because rounding has not been verified.
 
-The special table runs once per completed cast, independently of the final fish or Junk outcome. Use effective quantities and chances, order by increasing effective chance, retain native row order for ties, and award the first success. Ameria Major 1 duplicates that award. The expected special value multiplies by both the ordinary doubling factor and the effective duplication factor. The combination and special order are modeling assumptions. Rare high-value items can make live completion times vary substantially. Quest-only spots are excluded and dedicated incidental-reward objectives remain deferred.
+The model treats the special table as a separate roll from the final fish or Junk outcome on a completed cast. Use effective quantities and chances, order by increasing effective chance, retain native row order for ties, and award the first success. Ameria Major 1 is modeled as a repeat of the selected award. The expected special value multiplies by both the ordinary doubling factor and the effective duplication factor. Mixed doubled and ordinary special awards have been observed; statistical independence, independent selection, exact order and combined payout behavior remain unverified. Rare high-value items can make live completion times vary substantially. Quest-only spots are excluded and dedicated incidental-reward objectives remain deferred.
 
 ### Finite bait
 
-The model budgets one bait per cast, including failed catches, with no extra cost for retries. The last bait applies to the full cast. After the guaranteed coverage runs out, forecasts continue using unbaited rates. Preservation can extend live coverage. It contributes no guaranteed casts to the model. Fishing branches share bait with other dependency inputs and release reservations when a route is rejected.
+The model budgets one bait per cast, including failed catches, with no extra cost for retries. The last bait applies to the full cast. After the guaranteed coverage runs out, forecasts continue using unbaited rates. Preservation can extend live coverage. It contributes no guaranteed casts to the model. Fishing branches share bait with other dependency inputs and release reservations when a route is rejected. Finite bait timing accounts for the remaining-target distribution when coverage ends, with bounded approximations for larger requests. Native bait depletion has not been independently verified.
 
 Stocked-bait forecasts require reconciled effective baited and unbaited statistics. Selected bait with zero stock uses ordinary rates. The planner does not change the native selection.
 
 Fishing mastery plans default to the native bait choice. The planner selector offers None and the native compatible bait list, with current stock beside each bait. A planner choice persists across refreshes and compatible Fishing spots while the window stays open. Zero-stock choices forecast unbaited casts until stock becomes available. Selecting None removes the native bait contribution for the estimate.
 
-Alternative bait forecasts remove only attributable native modifiers and apply the planner bait's structured bonus against the same live totals. Chance changes must reconcile with the native fish, junk or special reward values. Ambiguous chance formulas or unsupported modifier definitions leave the affected forecast unavailable. The selector applies to catch-count and GP mastery. Fishing used in production dependencies continues to use native bait settings and existing shared stock reservations.
+Alternative bait forecasts remove only attributable native modifiers and apply the planner bait's structured bonus against the same live totals. Chance changes must reconcile with the native fish, junk or special reward values. Ambiguous chance formulas or unsupported modifier definitions leave the affected forecast unavailable. The selector applies to catch-count, GP and level mastery. Fishing used in production dependencies continues to use native bait settings and existing shared stock reservations.
+
+### Skill-level objectives and recommendations
+
+Level plans cover 10, 30, 60, 80, 92 and 99. Each completed cast awards XP once, including Junk catches; doubled output and special rewards do not grant extra cast XP. Use current native XP, thresholds, cap and effective award, with whole casts and excess XP carried across levels. Recommended Route compares eligible paths through Fishing-level unlocks with readable statistics, retaining a complete baseline when available. Other prerequisites remain at their current state. The bounded search may leave faster routes unexplored.
+
+Selected bait applies across compatible steps until modeled stock runs out; forecasts then continue unbaited. Recommendations do not automatically choose bait. The expandable route lists spots, level ranges and cast counts, combining consecutive identical activities. Manual spot choices persist for the objective during the character session; ordinary locked alternatives retain their requirements. GP plans compare eligible spots for the full remaining GP target under the selected bait and unbaited continuation. GP timing remains approximate.
 
 ## Hunting
 

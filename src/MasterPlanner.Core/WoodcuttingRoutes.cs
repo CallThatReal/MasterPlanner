@@ -16,7 +16,7 @@ public static class WoodcuttingRoutes
         public IReadOnlyList<LevelStep>? LevelSteps { get; init; }
     }
     public sealed record LevelStep(string ActivityId, double Cuts, double StartXp, double EndXp);
-    private sealed record PathStep(LevelStep Step, PathStep? Prior);
+    private sealed record PathStep(TrainingStep<double> Step, PathStep? Prior);
     public sealed record LevelMethod(GatheringActivitySnapshot Activity, double? XpPerCut, double? UnlockXp);
     public readonly record struct UnlockCondition(bool IsOr, bool CurrentlyMet, double? WoodcuttingUnlockXp = null);
     private readonly record struct Method(string Id, double Xp, double Seconds, double? UnlockXp);
@@ -153,7 +153,7 @@ public static class WoodcuttingRoutes
         string? selected, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!double.IsFinite(currentXp) || !double.IsFinite(targetXp) || currentXp < 0 || targetXp <= currentXp)
+        if (!Progression.IsValid(currentXp, targetXp))
             return null;
         var methods = activities.Select(ReadMethod).OfType<Method>().ToArray();
         if (selected is not null)
@@ -174,8 +174,7 @@ public static class WoodcuttingRoutes
         if (best is null)
             return null;
 
-        var unlocks = methods.Select(method => method.UnlockXp).OfType<double>()
-            .Where(xp => xp > currentXp && xp < targetXp).Distinct().Order().ToArray();
+        var unlocks = Progression.Boundaries(methods.Select(method => method.UnlockXp), currentXp, targetXp);
         var pending = new PriorityQueue<Progress, (double Seconds, int Order)>();
         var fastest = new Dictionary<double, double> { [currentXp] = 0 };
         var order = 0;
@@ -185,18 +184,18 @@ public static class WoodcuttingRoutes
             cancellationToken.ThrowIfCancellationRequested();
             if (state.Seconds != fastest[state.Xp] || state.Seconds >= best.Duration.TotalSeconds)
                 continue;
-            var nextUnlock = unlocks.FirstOrDefault(xp => xp > state.Xp);
+            var nextUnlock = Progression.NextBoundary(unlocks, state.Xp, targetXp);
             foreach (var method in methods)
             {
                 if (!(method.UnlockXp <= state.Xp))
                     continue;
                 Consider(state, method);
-                if (nextUnlock == 0)
+                if (nextUnlock is not { } boundary)
                     continue;
-                var cuts = CutsToReach(state.Xp, nextUnlock, method.Xp);
-                var xp = state.Xp + cuts * method.Xp;
+                var cuts = CutsToReach(state.Xp, boundary, method.Xp);
+                var xp = Progression.CarryXp(state.Xp, method.Xp, cuts);
                 var seconds = state.Seconds + cuts * method.Seconds;
-                if (xp < nextUnlock || xp >= targetXp || seconds >= best.Duration.TotalSeconds ||
+                if (xp < boundary || xp >= targetXp || seconds >= best.Duration.TotalSeconds ||
                     fastest.TryGetValue(xp, out var earlier) && earlier <= seconds)
                     continue;
                 fastest[xp] = seconds;
@@ -206,7 +205,7 @@ public static class WoodcuttingRoutes
         }
         var steps = new List<LevelStep>();
         for (var path = bestPath; path is not null; path = path.Prior)
-            steps.Add(path.Step);
+            steps.Add(new(path.Step.ActivityId, path.Step.Actions, path.Step.StartXp, path.Step.EndXp));
         steps.Reverse();
         return best with { LevelSteps = steps.AsReadOnly() };
 
@@ -216,7 +215,7 @@ public static class WoodcuttingRoutes
             {
                 best = route;
                 var cuts = CutsToReach(state.Xp, targetXp, method.Xp);
-                bestPath = new(new(method.Id, cuts, state.Xp, state.Xp + cuts * method.Xp), state.Path);
+                bestPath = new(new(method.Id, cuts, state.Xp, Progression.CarryXp(state.Xp, method.Xp, cuts)), state.Path);
             }
         }
 
@@ -232,26 +231,12 @@ public static class WoodcuttingRoutes
     private static double CutsToReach(double current, double target, double award)
     {
         var cuts = Math.Max(1, Math.Ceiling((target - current) / award));
-        return current + cuts * award < target ? cuts + 1 : cuts;
+        return Progression.CompleteCrossing(current, target, award, cuts);
     }
 
     // Native requirement groups are conjunctions of alternatives. Only the matching skill's XP can satisfy a future gate.
-    public static double? UnlockXp(IReadOnlyList<UnlockCondition> group)
-    {
-        var required = 0d;
-        for (var index = 0; index < group.Count;)
-        {
-            var alternative = Threshold(group[index++]);
-            while (index < group.Count && group[index].IsOr)
-                alternative = Math.Min(alternative, Threshold(group[index++]));
-            required = Math.Max(required, alternative);
-        }
-        return double.IsFinite(required) ? required : null;
-
-        static double Threshold(UnlockCondition condition) => condition.CurrentlyMet ? 0 :
-            condition.WoodcuttingUnlockXp is >= 0 and < double.PositiveInfinity
-                ? condition.WoodcuttingUnlockXp.Value : double.PositiveInfinity;
-    }
+    public static double? UnlockXp(IReadOnlyList<UnlockCondition> group) =>
+        Progression.UnlockXp(group, static condition => new(condition.IsOr, condition.CurrentlyMet, condition.WoodcuttingUnlockXp));
 
     private static Method? ReadMethod(LevelMethod entry)
     {

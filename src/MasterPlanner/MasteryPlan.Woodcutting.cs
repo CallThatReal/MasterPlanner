@@ -48,7 +48,7 @@ internal sealed partial class MasteryPlan
     private OpeningRankingWork<WoodcuttingRequest, WoodcuttingRoutes.Route>? _woodcuttingWork;
     private static readonly ProductionInventory EmptyWoodcuttingInventory = new(null);
 
-    private static string[] WoodcuttingOptionIds(GatheringObjective objective) =>
+    private static string[] GatheringRouteOptionIds(GatheringObjective objective) =>
         ["", .. objective.Choices.Select(choice => choice.Id)];
 
     private static Objective? ReadWoodcuttingLevelObjective(ActiveMasteryGuildTask task) =>
@@ -294,7 +294,7 @@ internal sealed partial class MasteryPlan
             : $"Remaining {request.RemainingReward:N0} {reward}";
         var route = request.SelectedId is null && level is { } target && result?.LevelSteps is { } steps
             ? ProductionPlanLabels.LevelRouteRows(steps.Select(step =>
-                (request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
+                (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                     step.Cuts, step.StartXp, step.EndXp)).ToArray(),
                 request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
                 request.Skill.Experience.Table.GetLevelFromXp, request.Skill.Experience.Level, target)

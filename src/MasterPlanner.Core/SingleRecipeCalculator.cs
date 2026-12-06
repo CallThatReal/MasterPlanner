@@ -104,19 +104,10 @@ public static class SingleRecipeCalculator
 
     private static decimal? ExpectedRewardAttempts(RewardLots reward)
     {
-        var d = reward.Doubling;
-        var lots = reward.Required;
-        // Condition on a successful reward first. Each reward advances by one or two lots.
-        // The recurrence E[n] = 1 + (1-d)E[n-1] + dE[n-2] has this closed form.
-        var awarded = d switch
-        {
-            0 => lots,
-            1 => decimal.Ceiling(lots / 2),
-            _ when lots == 1 => 1,
-            _ => lots / (1 + d) + d * (1 - (lots % 2 == 0 ? 1 : -1) *
-                (decimal)Math.Pow((double)d, (double)lots)) / ((1 + d) * (1 + d))
-        };
-        return reward.Chance > 0 && awarded <= long.MaxValue * reward.Chance ? awarded / reward.Chance : null;
+        if (reward.Chance <= 0 || reward.Required / 2 > long.MaxValue * reward.Chance)
+            return null;
+        var attempts = DiscreteRewardStoppingTime.FixedLots(reward.Required, reward.Chance, reward.Doubling);
+        return attempts <= long.MaxValue ? attempts : null;
     }
 
     private static decimal ExpectedBrewingBatches(RewardLots reward, int size, decimal attempts)

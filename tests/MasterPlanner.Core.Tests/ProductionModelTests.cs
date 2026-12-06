@@ -178,13 +178,27 @@ internal static class ProductionModelTests
         Equal(false, preferences.UseBankedMaterials);
         preferences.Clear();
         Equal(true, preferences.UseBankedMaterials);
-        var rows = ProductionPlanLabels.LevelRouteRows([("Tree", 2, 1, 13), ("Bush", 1, 13, 19), ("Tree", 3, 19, 25)],
+        var rows = ProductionPlanLabels.LevelRouteRows([("tree", "Tree", 2, 1, 13), ("bush", "Bush", 1, 13, 19),
+            ("tree", "Tree", 3, 19, 25)],
             [10], xp => (int)(xp / 10) + 1, 1, 3);
         Equal(true, rows.SequenceEqual([new("1 → 2", "Tree", 2), new("2 → 3", "Bush", 1), new(null, "Tree", 3)]));
+        Equal("Recommended Route · 3 steps", ProductionPlanLabels.LevelRouteHeading(rows.Count));
+        Equal("Recommended Route · 1 step", ProductionPlanLabels.LevelRouteHeading(1));
+        var combined = ProductionPlanLabels.LevelRouteRows([("tree", "Tree", 2, 1, 13), ("tree", "Tree", 4, 13, 22),
+            ("distinct", "Tree", 3, 22, 35)], [10], xp => (int)(xp / 10) + 1, 1, 4);
+        Equal(true, combined.SequenceEqual([new("1 → 3", "Tree", 6), new("3 → 4", "Tree", 3)]));
+        Equal("Recommended Route · 2 steps", ProductionPlanLabels.LevelRouteHeading(combined.Count));
+        Equal(true, ProductionPlanLabels.CookingLevelTimingTooltip.Contains("successful cooks", StringComparison.Ordinal));
     }
 
     private static void FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating()
     {
+        Equal("Owned / Est. required", ProductionPlanLabels.OwnedMaterialHeading);
+        Equal("Banked materials excluded from this plan.", ProductionPlanLabels.BankedMaterialsExcluded);
+        Equal<decimal?>(0, ProductionPlanLabels.OwnedMaterialShortage(20, 15));
+        Equal<decimal?>(5, ProductionPlanLabels.OwnedMaterialShortage(10, 15));
+        Equal<decimal?>(null, ProductionPlanLabels.OwnedMaterialShortage(null, 15));
+        Equal<decimal?>(null, ProductionPlanLabels.OwnedMaterialShortage(20, null));
         Equal(0d, ProductionPlanLabels.BankedProgressFraction(40, 60, null));
         Equal(0.5d, ProductionPlanLabels.BankedProgressFraction(40, 60, 50));
         Equal(1d, ProductionPlanLabels.BankedProgressFraction(40, 60, 68));
@@ -200,6 +214,20 @@ internal static class ProductionModelTests
         Equal<long?>(4, merged.Gathering!.CyclesRequired);
         var mixed = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, third with { Gathering = new("Other tree", 2) }]).Single();
         Equal(true, mixed.Ingredients!.Select(node => node.Gathering!.ActivityId).SequenceEqual(["Tree", "Other tree"]));
+        var planks = new ProductionChainNode(ProductionMaterialKind.Item, "Plank", 4, 0, 0, 4, 0,
+            "Saw", 2, [], null, null, null, [second], []);
+        var planksLater = planks with { RequiredQuantity = 2, ShortageQuantity = 2, CraftsRequired = 1, Ingredients = [third] };
+        var other = planksLater with { RecipeId = "Hand Saw" };
+        var combinedPlanks = ProductionPlanLabels.ConsolidateLevelMaterials([planks, planksLater, other]).Single();
+        Equal<decimal?>(8, combinedPlanks.RequiredQuantity);
+        Equal(true, combinedPlanks.Ingredients!.Select(node => node.RecipeId).SequenceEqual(["Saw", "Hand Saw"]));
+        Equal<long?>(3, combinedPlanks.Ingredients![0].CraftsRequired);
+        Equal<decimal?>(10, combinedPlanks.Ingredients[0].Ingredients!.Single().RequiredQuantity);
+        Equal<long?>(2, planks.CraftsRequired);
+        Equal<decimal?>(8, planks.Ingredients!.Single().RequiredQuantity);
+        var demand = ProductionPlanLabels.CombinedLevelMaterialDemand([first, planks, planksLater, other]);
+        Equal<decimal?>(16, demand[(ProductionMaterialKind.Item, "Log")]);
+        Equal<decimal?>(6, ProductionPlanLabels.OwnedMaterialShortage(10, demand[(ProductionMaterialKind.Item, "Log")]));
     }
 
     private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()
