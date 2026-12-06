@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 using MasterPlanner.Core;
@@ -87,6 +88,25 @@ public static partial class ProductionChainCalculator
                 keys.AddRange(rewards);
             return phase with { SpecialRewards = null };
         }
+    }
+
+    public static GatheringActivitySnapshot? RecommendFishingGold(IEnumerable<GatheringActivitySnapshot> activities, long remaining)
+    {
+        GatheringActivitySnapshot? best = null;
+        TimeSpan? fastest = null;
+        foreach (var activity in activities)
+        {
+            if (activity is not { IsAvailable: true, HasLiveWrapper: true, IsHidden: false, IsQuestOnly: false, IsIncidental: false,
+                Cycle: FishingCycle })
+                continue;
+            var estimate = GatheringCalculator.Calculate(activity, remaining, false, countActions: true, countGoldValue: true);
+            if (estimate.Duration is { } duration && (fastest is null || duration < fastest))
+            {
+                best = activity;
+                fastest = duration;
+            }
+        }
+        return best;
     }
 
     public static ProductionChainEstimates Calculate(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
@@ -211,7 +231,7 @@ public static partial class ProductionChainCalculator
         cost.Kind == ProductionMaterialKind.Currency ? inventory.GetCurrencyQuantity(cost.Id) : inventory.GetItemQuantity(cost.Id);
     public static ProductionChainEstimates Calculate(ProductionPlanRequest request)
     {
-        var catalog = BuildCatalog(request);
+        var catalog = GetCatalog(request);
         var item = new Material(ProductionMaterialKind.Item, request.Target.ItemId);
         return new ProductionChainEstimates(
             WithConfidenceFallback(request, new Scenario(request, catalog, conservative: false)
@@ -239,7 +259,7 @@ public static partial class ProductionChainCalculator
         CancellationToken cancellationToken, RecipeCandidate? fallback = null, bool allowSingleCompleteRoute = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var catalog = BuildCatalog(request);
+        var catalog = GetCatalog(request);
         RankedRecipe? best = null;
         RankedRecipe? defaultEstimate = null;
         var qualified = 0;
@@ -275,7 +295,7 @@ public static partial class ProductionChainCalculator
 
     internal static Func<string, decimal, CancellationToken, bool> CreateAcquisitionCheck(ProductionPlanRequest request)
     {
-        var catalog = BuildCatalog(request);
+        var catalog = GetCatalog(request);
         return (itemId, required, cancellationToken) =>
             new Scenario(request, catalog, conservative: false, currentOnly: true, cancellationToken: cancellationToken)
                 .Resolve(new Material(ProductionMaterialKind.Item, itemId), required).IsResolved;
@@ -285,7 +305,7 @@ public static partial class ProductionChainCalculator
     public static IReadOnlyList<object?> CaptureInputs(ProductionPlanRequest request, IReadOnlyList<ProductionTarget>? targets = null,
         CancellationToken cancellationToken = default)
     {
-        var catalog = BuildCatalog(request);
+        var catalog = GetCatalog(request);
         var seen = new HashSet<(string ItemId, bool Root)>();
         var keys = new List<object?> { request.Recipes is null, request.RecipeDefinitions is null,
             request.GatheringSources is null, request.UsesFullInputCosts, request.Model };
@@ -387,6 +407,195 @@ public static partial class ProductionChainCalculator
     private static bool RequiresRecipe(ProductionTarget? source) =>
         source?.SourceSkillId is not null || source?.SourceRecipeId is not null || source is { Unit: not ProductionTargetUnit.Items };
 
+    public sealed record ProductionDependencies(IReadOnlySet<string> Items, IReadOnlySet<string> Currencies,
+        IReadOnlySet<string> Recipes);
+
+    /// <summary>Discover all material routes before budgeting, including alternatives that may be locked or untimed.</summary>
+    public static ProductionDependencies? CollectDependencies(ProductionPlanRequest request,
+        IEnumerable<ProductionTarget> targets, IEnumerable<string> additionalItems, IEnumerable<string> additionalCurrencies) =>
+        ScanDependencies(request, targets, additionalItems, additionalCurrencies).LastOrDefault();
+
+    public static IEnumerable<ProductionDependencies?> ScanDependencies(ProductionPlanRequest request,
+        IEnumerable<ProductionTarget> targets, IEnumerable<string> additionalItems, IEnumerable<string> additionalCurrencies)
+    {
+        if (request.UpgradeRoutes is not null || request.Target.ItemUpgradeId is not null)
+            yield break;
+        var catalog = GetCatalog(request);
+        foreach (var step in WalkDependencies(targets.Prepend(request.Target), additionalItems, additionalCurrencies,
+            item => (catalog.Products.GetValueOrDefault(item) ?? []).Select(row => row.Id),
+            id => catalog.Recipes.GetValueOrDefault(id) ?? [], item => request.ShopPurchases[item],
+            item => request.GatheringSources?[item] ?? []))
+            yield return step;
+    }
+
+    // Native capture already has the rows. Index them incrementally instead of constructing and
+    // sorting a second full request in one capture slice just to discover reachability.
+    public static IEnumerable<ProductionDependencies?> ScanDependencies(IEnumerable<ProductionTarget> targets,
+        IEnumerable<string> additionalItems, IEnumerable<string> additionalCurrencies,
+        IEnumerable<ArtisanRecipeSnapshot> definitions, IEnumerable<EffectiveArtisanRecipeSnapshot> wrappers,
+        IEnumerable<GatheringActivitySnapshot> gathering, IEnumerable<ShopPurchaseSnapshot> purchases)
+    {
+        var byProduct = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var byRecipe = new Dictionary<string, List<Recipe>>(StringComparer.Ordinal);
+        var firstDefinitions = new HashSet<string>(StringComparer.Ordinal);
+        var byGathering = new Dictionary<string, List<GatheringActivitySnapshot>>(StringComparer.Ordinal);
+        var byPurchase = new Dictionary<string, List<ShopPurchaseSnapshot>>(StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        {
+            if (firstDefinitions.Add(definition.RecipeId))
+                AddRecipe(new(definition.RecipeId, definition, null), definition.Products);
+            yield return null;
+        }
+        foreach (var wrapper in wrappers)
+        {
+            AddRecipe(new(wrapper.RecipeId, null, wrapper), wrapper.Stats?.Products ?? []);
+            yield return null;
+        }
+        foreach (var source in gathering)
+        {
+            if (!source.IsObjectiveOnly && !source.IsQuestOnly)
+                Add(byGathering, source.ItemId, source);
+            yield return null;
+        }
+        foreach (var purchase in purchases)
+        {
+            foreach (var product in purchase.Products.Where(row => row.Quantity > 0).Select(row => row.ItemId).Distinct(StringComparer.Ordinal))
+                Add(byPurchase, product, purchase);
+            yield return null;
+        }
+        foreach (var step in WalkDependencies(targets, additionalItems, additionalCurrencies,
+            item => byProduct.GetValueOrDefault(item) ?? [], id => byRecipe.GetValueOrDefault(id) ?? [],
+            item => byPurchase.GetValueOrDefault(item) ?? [], item => byGathering.GetValueOrDefault(item) ?? []))
+            yield return step;
+
+        void AddRecipe(Recipe row, IEnumerable<RecipeProduct> products)
+        {
+            Add(byRecipe, row.Id, row);
+            foreach (var product in products)
+                Add(byProduct, product.ItemId, row.Id);
+        }
+
+        static void Add<T>(Dictionary<string, List<T>> index, string key, T row)
+        {
+            if (!index.TryGetValue(key, out var rows))
+                index.Add(key, rows = []);
+            rows.Add(row);
+        }
+    }
+
+    private static IEnumerable<ProductionDependencies?> WalkDependencies(IEnumerable<ProductionTarget> targets,
+        IEnumerable<string> additionalItems, IEnumerable<string> additionalCurrencies,
+        Func<string, IEnumerable<string>> matchingRecipeIds, Func<string, IEnumerable<Recipe>> recipeRows,
+        Func<string, IEnumerable<ShopPurchaseSnapshot>> shopRows, Func<string, IEnumerable<GatheringActivitySnapshot>> gatheringRows)
+    {
+        const int limit = 4_096;
+        var items = new HashSet<string>(StringComparer.Ordinal);
+        var currencies = new HashSet<string>(StringComparer.Ordinal);
+        var recipes = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<string>();
+        var pendingRecipes = new Queue<string>();
+        foreach (var currency in additionalCurrencies)
+        {
+            currencies.Add(currency);
+            if (OverLimit()) yield break;
+            yield return null;
+        }
+        foreach (var target in targets)
+        {
+            if (target.ItemUpgradeId is not null)
+                yield break;
+            Visit(target.ItemId);
+            if (target.SourceRecipeId is { } recipe)
+                QueueRecipe(recipe);
+            if (OverLimit()) yield break;
+            yield return null;
+        }
+        foreach (var item in additionalItems)
+        {
+            Visit(item);
+            if (OverLimit()) yield break;
+            yield return null;
+        }
+
+        while (pending.Count > 0 || pendingRecipes.Count > 0)
+        {
+            if (pendingRecipes.TryDequeue(out var recipe))
+            {
+                foreach (var row in recipeRows(recipe))
+                {
+                    foreach (var cost in row.Definition?.ItemIngredients ?? []) Visit(cost.ItemId);
+                    foreach (var cost in row.Wrapper?.Stats?.ItemCosts ?? []) Visit(cost.ItemId);
+                    currencies.UnionWith((row.Definition?.CurrencyIngredients ?? []).Select(cost => cost.CurrencyId));
+                    currencies.UnionWith((row.Wrapper?.Stats?.CurrencyCosts ?? []).Select(cost => cost.CurrencyId));
+                    if (OverLimit()) yield break;
+                    yield return null;
+                }
+                continue;
+            }
+            var item = pending.Dequeue();
+            foreach (var candidate in matchingRecipeIds(item))
+            {
+                QueueRecipe(candidate);
+                if (OverLimit()) yield break;
+                yield return null;
+            }
+            foreach (var listing in shopRows(item))
+            {
+                foreach (var cost in listing.ItemCosts)
+                    Visit(cost.ItemId);
+                currencies.UnionWith(listing.CurrencyCosts.Select(cost => cost.CurrencyId));
+                if (OverLimit()) yield break;
+                yield return null;
+            }
+            foreach (var source in gatheringRows(item))
+            {
+                switch (source.Cycle)
+                {
+                    case FishingCycle { Bait: { } bait }:
+                        Visit(bait.ItemId);
+                        break;
+                    case HuntingCycle hunt:
+                        if (hunt.TrapItemId is { } trap) Visit(trap);
+                        if (hunt.Bait is { } huntingBait) Visit(huntingBait.ItemId);
+                        break;
+                    case MiningCycle { SightingsLogs: { } logs }:
+                        Visit(logs.ItemId);
+                        break;
+                    case ThievingCycle { Lockpicks: { } picks }:
+                        Visit(picks.ItemId);
+                        break;
+                    case AgilityCycle agility:
+                        foreach (var cost in agility.EntryCosts)
+                            if (cost.Kind == ProductionMaterialKind.Currency) currencies.Add(cost.Id);
+                            else Visit(cost.Id);
+                        break;
+                    case null or WoodcuttingCycle or FishingCycle or MiningCycle or ThievingCycle:
+                        break;
+                    default:
+                        yield break;
+                }
+                if (OverLimit()) yield break;
+                yield return null;
+            }
+            yield return null;
+        }
+        yield return new(items, currencies, recipes);
+
+        void Visit(string item)
+        {
+            if (items.Add(item))
+                pending.Enqueue(item);
+        }
+
+        bool OverLimit() => items.Count + currencies.Count + recipes.Count > limit;
+
+        void QueueRecipe(string id)
+        {
+            if (recipes.Add(id))
+                pendingRecipes.Enqueue(id);
+        }
+    }
+
     private static bool CanUseRecipe(Recipe recipe, ProductionTarget? source) =>
         source?.ItemUpgradeId is null && (source?.SourceRecipeId is null || recipe.Id == source.SourceRecipeId) &&
         (source?.SourceSkillId is null || (recipe.Wrapper?.EntityId ?? recipe.Definition?.SkillId) == source.SourceSkillId ||
@@ -422,6 +631,11 @@ public static partial class ProductionChainCalculator
             ? Recipes.GetValueOrDefault(target!.SourceRecipeId!) : Products.GetValueOrDefault(itemId);
     }
 
+    private static readonly ConditionalWeakTable<ProductionPlanRequest, Lazy<RecipeCatalog>> Catalogs = new();
+
+    private static RecipeCatalog GetCatalog(ProductionPlanRequest request) =>
+        Catalogs.GetValue(request, static snapshot => new Lazy<RecipeCatalog>(() => BuildCatalog(snapshot))).Value;
+
     private static RecipeCatalog BuildCatalog(ProductionPlanRequest request)
     {
         var definitions = (request.RecipeDefinitions ?? []).ToLookup(recipe => recipe.RecipeId, StringComparer.Ordinal);
@@ -454,7 +668,6 @@ public static partial class ProductionChainCalculator
         return new RecipeCatalog(byProduct, byRecipe);
     }
 
-    private readonly record struct Material(ProductionMaterialKind Kind, string Id);
     private sealed record Recipe(string Id, ArtisanRecipeSnapshot? Definition, EffectiveArtisanRecipeSnapshot? Wrapper)
     {
         public bool IsLocked => Definition?.Requirements?.AreMet == false || Definition?.DisplayRequirements?.AreMet == false;
@@ -468,19 +681,11 @@ public static partial class ProductionChainCalculator
         public bool IsResolved => CanProject && !NeedsExternalSupply && !RequiresUnlock;
     }
 
-    private readonly record struct Stock(decimal? Inventory, decimal Surplus = 0);
-    // Immutable maps let nested candidates keep a checkpoint without copying the entire ledger.
-    private readonly record struct Allocations(ImmutableDictionary<Material, Stock> Stock, ImmutableDictionary<string, long> Purchases,
-        ImmutableDictionary<string, long> Overgrowth, ImmutableDictionary<string, long> EquippedSupplies);
-
     private sealed partial class Scenario(ProductionPlanRequest request, RecipeCatalog catalog, bool conservative,
         bool currentOnly = false, CancellationToken cancellationToken = default, ProductionTarget? rankedTarget = null,
         bool bankedOnly = false, bool excludeBankedItems = false)
     {
-        private Allocations _allocations = new(ImmutableDictionary<Material, Stock>.Empty,
-            ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
-            ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
-            ImmutableDictionary.Create<string, long>(StringComparer.Ordinal));
+        private Allocations _allocations = Allocations.Empty;
         private bool UsesConfidence => !conservative && request.Model is not null;
         private readonly HashSet<string> _activeItems = new(StringComparer.Ordinal);
         private string _path = "";
@@ -536,7 +741,7 @@ public static partial class ProductionChainCalculator
                 inventoryUsed = available.Inventory is { } inventory ? Math.Min(required.Value, inventory) : null;
                 var unfilled = required.Value - inventoryUsed.GetValueOrDefault();
                 surplusUsed = Math.Min(unfilled, available.Surplus);
-                SetStock(material, new Stock(available.Inventory - inventoryUsed, available.Surplus - surplusUsed));
+                SetStock(material, available.Spend(inventoryUsed.GetValueOrDefault(), surplusUsed));
                 unfilled -= surplusUsed;
 
                 if (unfilled == 0)
@@ -1069,9 +1274,13 @@ public static partial class ProductionChainCalculator
                 var outputs = products.Where(product => product.Quantity > 0)
                     .Select(product => new ProductionOutputEstimate(product.Id, product.Quantity * batches)).ToArray();
                 var gaps = new List<ProductionDataGap>();
+                bool? supportedInputs = null;
                 foreach (var output in outputs)
-                    CreditSurplus(new Material(ProductionMaterialKind.Item, output.ItemId),
-                        output.Quantity!.Value - (output.ItemId == material.Id ? shortage : 0), gaps);
+                {
+                    var excess = output.Quantity!.Value - (output.ItemId == material.Id ? shortage : 0);
+                    if (excess > 0 && (!UsesConfidence || (supportedInputs ??= ingredients.All(ingredient => !HasBudgetGap(ingredient.Node)))))
+                        CreditSurplus(new Material(ProductionMaterialKind.Item, output.ItemId), excess, ResourceCredit.DeterministicBatch, gaps);
+                }
                 var result = Node((long)batches, Array.AsReadOnly(outputs), ingredientNodes, gaps, true,
                     ingredients.Any(ingredient => ingredient.NeedsExternalSupply), ingredients.Any(ingredient => ingredient.RequiresUnlock));
                 if (result.IsResolved || locked && !result.NeedsExternalSupply || ingredientNodes.Any(child => child.HasManualRoute))
@@ -1096,6 +1305,15 @@ public static partial class ProductionChainCalculator
             _ => null
         };
 
+        private GatheringCalculator.Estimate RefineFishing(GatheringActivitySnapshot source, decimal shortage)
+        {
+            var adjusted = request.ExcludesDoubling ? WithoutAcquisitionDoubling(source) : source;
+            var reserved = source.Cycle is FishingCycle { Bait: { } bait }
+                ? bait.Stock - Math.Min(bait.Stock, AvailableBait(bait.ItemId) ?? 0) : 0;
+            return GatheringCalculator.Calculate(adjusted, shortage, conservative: false, reservedBait: reserved,
+                cancellationToken: cancellationToken, fishingWorkLimit: 1_000_000);
+        }
+
         private Resolution? Gather(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
             decimal shortage, bool hasPassiveSource, bool locked, string? selectedId = null)
         {
@@ -1104,6 +1322,12 @@ public static partial class ProductionChainCalculator
             MiningLogEstimate? supplyUse = null;
             string? supplyItem = null;
             Type? rankingFamily = null;
+            var refinements = 2;
+            var uncertainFishingComparison = false;
+
+            static bool Overlaps(GatheringCalculator.Estimate first, GatheringCalculator.Estimate second) =>
+                first.FishingMilliseconds is { } a && second.FishingMilliseconds is { } b &&
+                (!a.IsExact || !b.IsExact) && a.Lower <= b.Upper && b.Lower <= a.Upper;
             foreach (var activity in request.GatheringSources?[material.Id] ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -1142,6 +1366,23 @@ public static partial class ProductionChainCalculator
                         reservedOvergrowth: activity.Cycle is WoodcuttingCycle
                             ? _allocations.Overgrowth.GetValueOrDefault(activity.ActivityId) : 0,
                         cancellationToken: cancellationToken);
+                if (rankingFamily == typeof(FishingCycle) && chosen is not null && estimate is not null &&
+                    Overlaps(candidate, estimate))
+                {
+                    if (refinements > 0)
+                    {
+                        refinements--;
+                        if (estimate.FishingMilliseconds is { IsExact: false })
+                            estimate = RefineFishing(chosen, shortage);
+                        if (candidate.FishingMilliseconds is { IsExact: false } && Overlaps(candidate, estimate))
+                            candidate = RefineFishing(activity, shortage);
+                    }
+                    uncertainFishingComparison |= Overlaps(candidate, estimate);
+                }
+                var faster = candidate.FishingMilliseconds is { } candidateBounds && estimate?.FishingMilliseconds is { } currentBounds &&
+                    candidate.Duration.HasValue && estimate.Duration.HasValue
+                    ? candidateBounds.Midpoint < currentBounds.Midpoint
+                    : candidate.Duration < estimate?.Duration;
                 var suppliesNeeded = activity.Cycle switch
                 {
                     MiningCycle { SightingsLogs: { } logs } when candidate.MiningHitsRequired is { } hits =>
@@ -1159,7 +1400,7 @@ public static partial class ProductionChainCalculator
                 }
                 var needsSupply = candidateSupply?.NeedsExternalSupply == true;
                 var selectedNeedsSupply = supplyUse?.NeedsExternalSupply == true;
-                if ((rankingFamily is not null && !needsSupply && candidate.Duration < estimate?.Duration) ||
+                if ((rankingFamily is not null && !needsSupply && faster) ||
                     estimate is null || (estimate.Cycles is null && candidate.Cycles is not null) ||
                     (candidate.Cycles is not null && selectedNeedsSupply && !needsSupply) ||
                     (estimate.Duration is null && candidate.Duration is not null && !needsSupply))
@@ -1205,6 +1446,8 @@ public static partial class ProductionChainCalculator
             var gaps = estimate?.Gaps.ToList() ?? [new(chosen.ActivityId, chosen.IsAvailable
                 ? "Gathering activity is hidden."
                 : "Gathering activity is locked by unmet requirements.")];
+            if (uncertainFishingComparison)
+                gaps.Add(new(chosen.ActivityId, "Some Fishing routes could not be separated reliably within the calculation limit."));
             if (estimate is { OvergrowthSpent: > 0 })
             {
                 var spent = _allocations.Overgrowth.GetValueOrDefault(chosen.ActivityId) + estimate.OvergrowthSpent;
@@ -1215,10 +1458,10 @@ public static partial class ProductionChainCalculator
             {
                 var trap = new Material(ProductionMaterialKind.Item, usedTrapId);
                 var stock = GetStock(trap);
-                var reserved = UsesConfidence && stock.Inventory is { } onHand
+                var reserved = estimate.ExpectedTrapsConsumed > 0 && UsesConfidence && stock.Inventory is { } onHand
                     ? Math.Min(onHand, estimate.TrapsRequired)
                     : estimate.ExpectedTrapsConsumed;
-                SetStock(trap, stock with { Inventory = stock.Inventory - reserved });
+                SetStock(trap, stock.Spend(reserved));
             }
             var usedBaitId = chosen.Cycle switch
             {
@@ -1231,7 +1474,7 @@ public static partial class ProductionChainCalculator
                 var bait = new Material(ProductionMaterialKind.Item, usedBaitId);
                 var stock = GetStock(bait);
                 var fromInventory = Math.Min(decimal.Floor(stock.Inventory ?? 0), estimate.BaitRequired);
-                SetStock(bait, new Stock(stock.Inventory - fromInventory, stock.Surplus - (estimate.BaitRequired - fromInventory)));
+                SetStock(bait, stock.Spend(fromInventory, estimate.BaitRequired - fromInventory));
             }
             IReadOnlyList<ProductionChainNode> supplies = [];
             if (supplyUse is not null && supplyItem is { } supplyId)
@@ -1240,12 +1483,18 @@ public static partial class ProductionChainCalculator
                 _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(supplyId, equippedUsed) };
                 var supplyMaterial = new Material(ProductionMaterialKind.Item, supplyId);
                 var stock = GetStock(supplyMaterial);
-                SetStock(supplyMaterial, stock with { Inventory = stock.Inventory - supplyUse.BankUsed });
+                SetStock(supplyMaterial, stock.Spend(supplyUse.BankUsed));
                 var supplyNode = MiningLogNode(supplyId, supplyUse);
                 supplies = [chosen.Cycle is ThievingCycle ? supplyNode with { MiningLogs = null, Lockpicks = supplyUse } : supplyNode];
             }
-            if (!UsesConfidence && estimate?.Output is { } output)
-                CreditSurplus(material, output - shortage, gaps);
+            if (estimate?.Output is { } output)
+            {
+                var dependable = !confidenceFallback && !locked && !chosen.UsesBaseStats
+                    ? estimate.DependableOutput ?? (HasFixedGatheringLot(chosen) ? output : null)
+                    : null;
+                CreditSurplus(material, (dependable ?? output) - shortage,
+                    dependable.HasValue ? ResourceCredit.DeterministicBatch : ResourceCredit.StatisticalExpected, gaps);
+            }
             var canProject = estimate?.Cycles is not null;
             return new Resolution(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
                 shortage, canProject ? 0 : shortage, null, null, [new(material.Id, estimate?.Output)],
@@ -1260,6 +1509,22 @@ public static partial class ProductionChainCalculator
                 HasConfidenceFallback = confidenceFallback,
                 Prerequisites = chosen.Prerequisites
             }, canProject, NeedsExternalSupply: supplyUse?.NeedsExternalSupply == true, RequiresUnlock: locked);
+        }
+
+        private bool HasFixedGatheringLot(GatheringActivitySnapshot source)
+        {
+            if (source.RawDoubling is not (0 or 1) || (UsesConfidence || conservative) && source.RawDoubling != 0)
+                return false;
+            return source.Cycle switch
+            {
+                WoodcuttingCycle { Rewards: null } => true,
+                WoodcuttingCycle { Rewards: { HasCompleteRewardTable: true } rewards } =>
+                    rewards.Entries.Where(row => row.ItemId == source.ItemId).All(row => row.Chance == 0 ||
+                        row.Chance == 1 && row.Cadence != GatheringRewardCadence.OnHit),
+                MiningCycle { RawExtraProductChance: 0 or 1, RawShatterChance: 0 or 1 } rock =>
+                    !(UsesConfidence || conservative) || rock is { RawExtraProductChance: 0, RawShatterChance: 0 },
+                _ => false
+            };
         }
 
         private Resolution Expand(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
@@ -1337,19 +1602,31 @@ public static partial class ProductionChainCalculator
 
             var canProject = stats.ItemCosts is not null && stats.CurrencyCosts is not null &&
                 ingredients is not null && ingredients.All(ingredient => ingredient.CanProject);
-            if (canProject && (!UsesConfidence || !confidenceFallback))
+            if (canProject && !confidenceFallback)
             {
+                bool? supportedInputs = null;
                 foreach (var (cost, ingredient) in estimate.Materials!.Zip(ingredients!))
-                    ReturnUnconsumedStock(cost, ingredient.Node, gaps);
+                    if (cost.ConsumedQuantity == 0 && cost.RequiredQuantity > 0 && CanCredit())
+                        ReturnUnconsumedStock(cost, ingredient.Node, gaps);
 
                 // Inputs and external shortages are accounted for before promising any output to later branches.
                 foreach (var output in estimate.Outputs ?? [])
                 {
                     var excess = output.Quantity - (unit is ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems &&
                         output.ItemId == material.Id ? shortage : 0);
-                    if (excess is > 0)
-                        CreditSurplus(new Material(ProductionMaterialKind.Item, output.ItemId), excess.Value, gaps);
+                    if (excess is > 0 && CanCredit())
+                    {
+                        // These quantities are covered by the producing branch's existing share
+                        // of the plan risk. Spending them cannot issue a new risk allowance.
+                        var basis = UsesConfidence ? ResourceCredit.ConfidenceBudget
+                            : HasFixedRecipeOutput(stats, unit, material.Id, output.ItemId)
+                                ? ResourceCredit.DeterministicBatch : ResourceCredit.StatisticalExpected;
+                        CreditSurplus(new Material(ProductionMaterialKind.Item, output.ItemId), excess.Value, basis, gaps);
+                    }
                 }
+
+                bool CanCredit() => !UsesConfidence ||
+                    (supportedInputs ??= ingredients!.All(ingredient => !HasBudgetGap(ingredient.Node)));
             }
 
             var preparation = ingredients is null || stats.ItemCosts is null || stats.CurrencyCosts is null
@@ -1374,32 +1651,47 @@ public static partial class ProductionChainCalculator
                 recipe.IsLocked || ingredients?.Any(ingredient => ingredient.RequiresUnlock) == true);
         }
 
+        private bool HasFixedRecipeOutput(EffectiveArtisanRecipeStats stats, ProductionTargetUnit unit, string target, string output)
+        {
+            if (stats.Cooking is { RawSuccessChance: not 1 } || !conservative && stats.RawDoubling is not (0 or 1))
+                return false;
+            var fixedCount = unit is ProductionTargetUnit.CompletedCrafts or ProductionTargetUnit.CreditedSteps;
+            return stats.Products?.Where(product => product.ItemId == output || !fixedCount && product.ItemId == target)
+                .All(product => product.RawChance is 0 or 1) == true;
+        }
+
         private void ReturnUnconsumedStock(ProductionMaterialEstimate cost, ProductionChainNode ingredient,
             List<ProductionDataGap> gaps)
         {
-            if (cost.ConsumedQuantity is not { } consumed || cost.RequiredQuantity is not { } required || required <= consumed)
-                return;
-
-            // Stock must cover the starting cost. Only expected consumption reduces stock for later recipes.
+            // Only a verified zero-consumption outcome returns the reserved start set.
             var material = new Material(cost.Kind, cost.Id);
-            var returnedToInventory = Math.Max(0, ingredient.InventoryUsed.GetValueOrDefault() - consumed);
+            var returnedToInventory = ingredient.InventoryUsed.GetValueOrDefault();
             if (returnedToInventory > 0)
             {
                 var stock = GetStock(material);
-                SetStock(material, stock with { Inventory = stock.Inventory + returnedToInventory });
+                SetStock(material, stock with
+                {
+                    Inventory = stock.Inventory + returnedToInventory,
+                    ReturnedFromInventory = stock.ReturnedFromInventory + returnedToInventory
+                });
             }
 
-            CreditSurplus(material, required - consumed - returnedToInventory, gaps);
+            CreditSurplus(material, cost.RequiredQuantity!.Value - returnedToInventory, ResourceCredit.ReturnedInput, gaps);
         }
 
-        private void CreditSurplus(Material material, decimal excess, List<ProductionDataGap> gaps)
+        private void CreditSurplus(Material material, decimal excess, ResourceCredit basis, List<ProductionDataGap> gaps)
         {
-            if (excess <= 0)
+            if (excess <= 0 || basis == ResourceCredit.StatisticalExpected)
                 return;
 
             var stock = GetStock(material);
             if (excess <= decimal.MaxValue - stock.Surplus)
-                SetStock(material, stock with { Surplus = stock.Surplus + excess });
+                SetStock(material, basis switch
+                {
+                    ResourceCredit.DeterministicBatch => stock with { Deterministic = stock.Deterministic + excess },
+                    ResourceCredit.ConfidenceBudget => stock with { Budgeted = stock.Budgeted + excess },
+                    _ => stock with { Returned = stock.Returned + excess }
+                });
             else
                 gaps.Add(new(material.Id, "Projected surplus exceeds the supported range."));
         }

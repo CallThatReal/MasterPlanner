@@ -11,7 +11,11 @@ public sealed class MasterPlannerMod : IMod
     public void OnLoad(ModContext context)
     {
         var plan = new MasteryPlan(context);
-        var monitor = new CharacterMonitor(context, (_, _) => plan.Clear(), (game, state) =>
+        var monitor = new CharacterMonitor(context, (_, _) =>
+        {
+            NativeResourceCatalog.Invalidate();
+            plan.Clear();
+        }, (game, state) =>
         {
             switch (state)
             {
@@ -19,6 +23,7 @@ public sealed class MasterPlannerMod : IMod
                     plan.Refresh(game);
                     break;
                 case CharacterState.Offline:
+                    NativeResourceCatalog.Invalidate();
                     plan.Suspend();
                     break;
                 default:

@@ -46,6 +46,11 @@ internal static class FishingBaitReader
         FishingActionStats stats, FishingBaitComponent bait, Item item, FishingRates live) =>
         ChangeBait(action, recipe, stats, bait, live, item, null);
 
+    // These verified modifier identities can change rewards without changing cast XP or timing.
+    internal static bool AffectsOnlyRewards(FishingActionComponent action, Item item) => ReadModifier(action, item)?.Stat.Name is
+        nameof(FishingActionStats.FlatFishChance) or nameof(FishingActionStats.DoublingChance) or
+        nameof(FishingActionStats.JunkToGP) or nameof(FishingActionStats.IncreasedSpecialProductChance);
+
     private static FishingRates? ChangeBait(FishingActionComponent action, FishingRecipe recipe,
         FishingActionStats stats, FishingBaitComponent bait, FishingRates live, Item? native, Item? chosen)
     {

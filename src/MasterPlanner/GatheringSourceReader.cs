@@ -46,7 +46,9 @@ internal static class GatheringSourceReader
     private static IEnumerable<GatheringActivitySnapshot> ReadWoodcutting(Game game,
         IEnumerable<WoodcuttingActionComponent> components)
     {
-        var activities = Join(game.Data.GetDataRegistryOutput<WoodcuttingRecipe>()?.GetAllObjects(), components,
+        var registry = game.Data.GetDataRegistryOutput<WoodcuttingRecipe>();
+        var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
+        var activities = Join(definitions, components,
             component => component.Trees, recipe => recipe.Id);
         foreach (var (recipe, component, tree) in activities)
         {
@@ -156,7 +158,9 @@ internal static class GatheringSourceReader
 
     private static IEnumerable<GatheringActivitySnapshot> ReadMining(Game game, IEnumerable<MiningActionComponent> components)
     {
-        var activities = Join(game.Data.GetDataRegistryOutput<MiningRecipe>()?.GetAllObjects(), components,
+        var registry = game.Data.GetDataRegistryOutput<MiningRecipe>();
+        var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
+        var activities = Join(definitions, components,
             component => component.Rocks, recipe => recipe.Id);
         foreach (var (recipe, component, rock) in activities)
         {
@@ -235,15 +239,23 @@ internal static class GatheringSourceReader
     private static decimal GoldValue(Item item) =>
         item.SellsFor is { Quantity: > 0, Currency.Id: "MelvorBase:GoldPieces" } sell ? sell.Quantity : 0;
 
-    private static IEnumerable<GatheringActivitySnapshot> ReadFishing(Game game, IEnumerable<FishingActionComponent> components)
+    internal static IEnumerable<GatheringActivitySnapshot> ReadFishingObjectives(Game game, FishingActionComponent action) =>
+        ReadFishing(game, [action], objectivesOnly: true);
+
+    private static IEnumerable<GatheringActivitySnapshot> ReadFishing(Game game, IEnumerable<FishingActionComponent> components,
+        bool objectivesOnly = false)
     {
-        var activities = Join(game.Data.GetDataRegistryOutput<FishingRecipe>()?.GetAllObjects(), components,
+        var registry = game.Data.GetDataRegistryOutput<FishingRecipe>();
+        var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
+        var activities = Join(definitions, components,
             component => component.Recipes, recipe => recipe.Id);
         foreach (var (recipe, component, wrapper) in activities)
         {
             if (IsQuestFishingRecipe(recipe))
                 continue;
             var location = wrapper?.Location ?? recipe.Location;
+            if (objectivesOnly && ArtisanRecipeReader.HasQuestRequirements(location?.Requirements, location?.DisplayRequirements))
+                continue;
             var source = Source(component, "Fishing", recipe.Id, recipe.DisplayName.Text, "",
                 ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, location?.Requirements, location?.DisplayRequirements),
                 hasWrapper: wrapper is not null);
@@ -278,6 +290,8 @@ internal static class GatheringSourceReader
                 JunkSellValueGp = recipe.JunkItem is { } junkItem ? GoldValue(junkItem) : null
             };
             yield return source with { IsObjectiveOnly = true, Cycle = stats is null ? null : cycle };
+            if (objectivesOnly)
+                continue;
             foreach (var itemId in fishIds)
                 yield return source with
                 {
@@ -300,7 +314,9 @@ internal static class GatheringSourceReader
     {
         game.Entities.TryGetObjectById("MelvorBase:Bank", out var bankEntity);
         var bank = bankEntity as BankEntity;
-        var activities = Join(game.Data.GetDataRegistryOutput<HuntingAnimal>()?.GetAllObjects(), components,
+        var registry = game.Data.GetDataRegistryOutput<HuntingAnimal>();
+        var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
+        var activities = Join(definitions, components,
             component => component.Animals, animal => animal.Id);
         foreach (var (animal, component, wrapper) in activities)
         {

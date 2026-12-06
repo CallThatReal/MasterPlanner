@@ -149,6 +149,33 @@ internal static class ProductionConfidenceBudget
 
     private static bool Valid(double? chance) => chance is >= 0 and <= 1;
 
+    internal static (int Attempts, int InputSets)? SuccessfulActions(long successes, double minimumSuccess,
+        double maximumInputSpend, double risk)
+    {
+        if (successes is <= 0 or >= int.MaxValue || minimumSuccess is not (> 0 and <= 1) ||
+            !Valid(maximumInputSpend) || risk is not (> 0 and < 1))
+            return null;
+        var low = (int)successes;
+        var high = low;
+        while (!Covered(high))
+        {
+            if (high == int.MaxValue - 1)
+                return null;
+            low = high + 1;
+            high = (int)Math.Min(int.MaxValue - 1L, (long)high * 2);
+        }
+        while (low < high)
+        {
+            var mid = low + (high - low) / 2;
+            if (Covered(mid)) high = mid;
+            else low = mid + 1;
+        }
+        return (low, 1 + Quantile(low - 1, maximumInputSpend, 1 - risk / 2));
+
+        bool Covered(int attempts) =>
+            attempts - Quantile(attempts, 1 - minimumSuccess, 1 - risk / 2) >= successes;
+    }
+
 
     // Sum the discrete distribution from its mode in both directions. Relative weights
     // avoid underflow at either endpoint. Past the mode, each weight is no greater

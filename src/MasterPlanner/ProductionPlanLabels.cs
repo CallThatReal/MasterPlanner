@@ -14,6 +14,12 @@ internal static class ProductionPlanLabels
     internal static string OptionTooltip<T>(IReadOnlyList<T> options, int index, Func<T, string> label, string placeholder) =>
         OptionIndex(index, options.Count) < 0 ? placeholder : label(options[index]);
     internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Stock / Est. required" : "Stock / Required";
+    internal const string OwnedMaterialHeading = "Owned / Est. required";
+    internal const string BankedMaterialsExcluded = "Banked materials excluded from this plan.";
+    internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks. Production time includes failed attempts.";
+    internal static decimal? OwnedMaterialShortage(decimal? owned, decimal? required) =>
+        owned is { } stock && required is { } amount ? Math.Max(0, amount - stock) : null;
+    internal static string LevelRouteHeading(int count) => $"Recommended Route · {count:N0} {(count == 1 ? "step" : "steps")}";
 
     internal const string LockedPlanAssumption = "This plan assumes you meet the listed requirements.";
     internal const string WoodcuttingGoldTooltip = "Approximate time using current bonuses and Overgrowth.\n\n" +
@@ -35,19 +41,30 @@ internal static class ProductionPlanLabels
 
     internal sealed record LevelRouteRow(string? Range, string Method, double Actions);
     internal static IReadOnlyList<LevelRouteRow> LevelRouteRows(
-        IReadOnlyList<(string Method, double Actions, double StartXp, double EndXp)> steps, IReadOnlyList<double> unlocks,
+        IReadOnlyList<(string Id, string Method, double Actions, double StartXp, double EndXp)> steps, IReadOnlyList<double> unlocks,
         Func<double, int> levelAt, int currentLevel, int targetLevel)
     {
+        var grouped = new List<(string Id, string Method, double Actions, double StartXp, double EndXp)>();
+        foreach (var step in steps)
+        {
+            if (grouped.Count > 0 && grouped[^1].Id == step.Id)
+            {
+                var prior = grouped[^1];
+                grouped[^1] = (prior.Id, prior.Method, prior.Actions + step.Actions, prior.StartXp, step.EndXp);
+            }
+            else
+                grouped.Add(step);
+        }
         var rows = new List<LevelRouteRow>();
         var first = 0;
-        for (var index = 0; index < steps.Count; index++)
+        for (var index = 0; index < grouped.Count; index++)
         {
-            var step = steps[index];
-            if (index + 1 < steps.Count && !unlocks.Any(xp => xp > step.StartXp && xp <= step.EndXp))
+            var step = grouped[index];
+            if (index + 1 < grouped.Count && !unlocks.Any(xp => xp > step.StartXp && xp <= step.EndXp))
                 continue;
             var end = Math.Min(targetLevel, levelAt(step.EndXp));
             for (var row = first; row <= index; row++)
-                rows.Add(new(row == first ? $"{currentLevel} → {end}" : null, steps[row].Method, steps[row].Actions));
+                rows.Add(new(row == first ? $"{currentLevel} → {end}" : null, grouped[row].Method, grouped[row].Actions));
             first = index + 1;
             currentLevel = end;
         }
@@ -62,7 +79,7 @@ internal static class ProductionPlanLabels
             var rows = group.ToArray();
             if (rows.Length == 1)
             {
-                result.Add(rows[0]);
+                result.Add(WithChildren(rows[0]));
                 continue;
             }
             var used = Sum(rows.Select(node => node.InventoryUsed));
@@ -71,19 +88,23 @@ internal static class ProductionPlanLabels
             var remaining = last.AvailableStock - last.InventoryUsed - last.ProjectedSurplusUsed;
             var available = remaining is { } left ? used + surplus + Math.Max(0, left) : null;
             var acquired = rows.Where(node => node.ShortageQuantity != 0).ToArray();
-            var sameGathering = acquired.Length > 1 && acquired[0].Gathering is { } gathering &&
-                acquired.All(node => node.Gathering is { } source && source with { CyclesRequired = gathering.CyclesRequired } == gathering &&
-                    node.Ingredients is { Count: 0 } && node.Prerequisites.SequenceEqual(acquired[0].Prerequisites) &&
-                    node.IsLocked == acquired[0].IsLocked && node.UsesBaseStats == acquired[0].UsesBaseStats);
-            var basis = acquired.Length > 0 ? acquired[0] : rows[0];
-            if (sameGathering)
-                basis = basis with { Gathering = basis.Gathering! with
-                    { CyclesRequired = acquired.All(node => node.Gathering!.CyclesRequired.HasValue)
-                        ? acquired.Sum(node => node.Gathering!.CyclesRequired!.Value) : null } };
-            else if (acquired.Length > 1)
-                // Each acquisition branch retains its own stats, reservations and prerequisites.
-                basis = new(group.Key.Kind, group.Key.Id, null, null, 0, null, null, null, null, null,
-                    null, null, null, acquired, []);
+            var branches = new List<List<ProductionChainNode>>();
+            foreach (var node in acquired)
+            {
+                var match = branches.FirstOrDefault(branch => SameMethod(branch[0], node));
+                if (match is null)
+                    branches.Add([node]);
+                else
+                    match.Add(node);
+            }
+            var basis = branches.Count switch
+            {
+                0 => WithChildren(rows[0]),
+                1 => MergeBranch(branches[0]),
+                _ => new(group.Key.Kind, group.Key.Id, null, null, 0, null, null, null, null, null, null, null, null,
+                    branches.Select(branch => MergeBranch(branch) with
+                    { RequiredQuantity = Sum(branch.Select(node => node.ShortageQuantity)) }).ToArray(), [])
+            };
 
             result.Add(basis with
             {
@@ -98,17 +119,72 @@ internal static class ProductionPlanLabels
         }
         return result;
 
-        static decimal? Sum(IEnumerable<decimal?> values)
+        static ProductionChainNode WithChildren(ProductionChainNode node) => node.Ingredients is { Count: > 0 } children
+            ? node with { Ingredients = ConsolidateLevelMaterials(children) } : node;
+
+        static bool SameMethod(ProductionChainNode a, ProductionChainNode b) =>
+            a.IsLocked == b.IsLocked && a.IsAcquisitionBlocked == b.IsAcquisitionBlocked && a.UsesBaseStats == b.UsesBaseStats &&
+            a.HasConfidenceFallback == b.HasConfidenceFallback &&
+            a.HasProductionConfidenceFallback == b.HasProductionConfidenceFallback &&
+            a.Prerequisites.SequenceEqual(b.Prerequisites) && a.DataGaps.SequenceEqual(b.DataGaps) &&
+            a.ShopPurchase is null && b.ShopPurchase is null && a.Brewing is null && b.Brewing is null &&
+            a.MiningLogs is null && b.MiningLogs is null && a.Lockpicks is null && b.Lockpicks is null &&
+            a.SelectedRoute is null && b.SelectedRoute is null && a.UpgradeBatches is null && b.UpgradeBatches is null &&
+            a.PassiveAcquisitionSource == b.PassiveAcquisitionSource && a.UntimedAcquisitionSource == b.UntimedAcquisitionSource &&
+            (a.Gathering is { } gathering && b.Gathering is { } other &&
+                (gathering with { CyclesRequired = null }) == (other with { CyclesRequired = null }) &&
+                a.Ingredients is { Count: 0 } && b.Ingredients is { Count: 0 } ||
+             a.Gathering is null && b.Gathering is null && a.RecipeId is not null && a.RecipeId == b.RecipeId &&
+                a.Ingredients is not null && b.Ingredients is not null &&
+                a.Ingredients.Select(Key).ToHashSet().SetEquals(b.Ingredients.Select(Key)));
+
+        static (ProductionMaterialKind, string) Key(ProductionChainNode node) => (node.Kind, node.Id);
+
+        static ProductionChainNode MergeBranch(List<ProductionChainNode> branch)
         {
-            var total = 0m;
-            foreach (var value in values)
+            var first = branch[0];
+            return branch.Count == 1 ? WithChildren(first) : first with
             {
-                if (value is null)
-                    return null;
-                total += value.Value;
-            }
-            return total;
+                CraftsRequired = SumLong(branch.Select(node => node.CraftsRequired)),
+                Gathering = first.Gathering is { } gathering ? gathering with
+                { CyclesRequired = SumLong(branch.Select(node => node.Gathering!.CyclesRequired)) } : null,
+                Ingredients = ConsolidateLevelMaterials(branch.SelectMany(node => node.Ingredients!).ToArray())
+            };
         }
+    }
+
+    internal static Dictionary<(ProductionMaterialKind, string), decimal?> CombinedLevelMaterialDemand(
+        IReadOnlyList<ProductionChainNode> materials)
+    {
+        var result = new Dictionary<(ProductionMaterialKind, string), decimal?>();
+        Visit(materials);
+        return result;
+        void Visit(IReadOnlyList<ProductionChainNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                var key = (node.Kind, node.Id);
+                result[key] = result.GetValueOrDefault(key, 0) + node.RequiredQuantity;
+                if (node.Ingredients is { Count: > 0 } children)
+                    Visit(children);
+            }
+        }
+    }
+
+    private static decimal? Sum(IEnumerable<decimal?> values)
+    {
+        decimal? total = 0;
+        foreach (var value in values)
+            total += value;
+        return total;
+    }
+
+    private static long? SumLong(IEnumerable<long?> values)
+    {
+        long? total = 0;
+        foreach (var value in values)
+            total += value;
+        return total;
     }
 
     internal static string? RequiredMaterialsTooltip(bool showCalculationModel, string? unavailablePreparation, bool usesAverageGatheringYields,

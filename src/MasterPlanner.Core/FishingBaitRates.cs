@@ -8,6 +8,14 @@ namespace MasterPlanner.Core;
 
 public static class FishingBaitRates
 {
+    public static double? CastInterval(double? lower, double? upper, bool conservative = false)
+    {
+        if (lower is not { } minimum || !double.IsFinite(minimum) || minimum < 0 ||
+            upper is not { } maximum || !double.IsFinite(maximum) || maximum < minimum)
+            return null;
+        return conservative ? maximum : minimum + (maximum - minimum) / 2;
+    }
+
     // None is the first choice and has an empty key. A null override follows the native selection.
     public static int Select(IReadOnlyList<string> choices, string? manual, string? native)
     {

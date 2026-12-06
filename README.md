@@ -6,12 +6,12 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.2 supports 1,528 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (46.97%).
+MasterPlanner V0.4.3 supports 1,540 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (47.34%).
 
-- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives.
-- **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting skill-level and Stick objectives.
+- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking skill-level objectives.
+- **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting and Fishing skill-level objectives and Woodcutting Stick objectives.
 - **Firemaking:** 62 of 63 objectives, including completed burns, item rewards and all six skill-level objectives.
-- **Gold-value objectives:** Supported artisan, gathering and Thieving activities.
+- **Gold-value objectives:** Supported artisan, gathering and Thieving activities, including automatic Fishing and Cooking recommendations.
 - **Thieving:** Ordinary targets, heists and rare-item acquisition.
 - **Agility:** Course completions, Arena tokens, Marks, individual techniques and overall skill levels.
 - **Equipment and toolbelt:** Exact-item acquisition, crafting, purchases, native upgrades, enemy drops and dungeon reward chest contents.
@@ -24,8 +24,8 @@ MasterPlanner V0.4.2 supports 1,528 of the 3,253 assigned mastery objectives in 
 - Four material-budget options: Expected (95%), Conservative (99%), No Preservation, and No Preservation or Doubling.
 - Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including Fishing and affordable shop purchases.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
-- Progression-aware Hunting, Agility, Woodcutting and Firemaking forecasts. Firemaking level plans can show how far banked materials will take you. Firemaking and Woodcutting level recommendations show the order of activities.
-- Material availability indicators show whether stock covers the displayed requirement without relying on color.
+- Progression-aware Hunting, Agility, Woodcutting, Firemaking, Fishing and Cooking forecasts. Firemaking and Cooking level plans can show how far banked materials will take you. Woodcutting, Firemaking, Fishing and Cooking level recommendations show the order of activities in expandable routes.
+- Material availability indicators show whether stock covers the displayed requirement without relying on color. Firemaking and Cooking level plans consolidate matching preparation branches and show actual owned quantities even when banked materials are excluded.
 - Verified acquisition sources and drop probabilities for supported rare-item and equipment objectives.
 - Independent planner selections for applicable recipes, activities, traps and bait.
 - Native-styled, draggable, resizable and minimizable planner windows.

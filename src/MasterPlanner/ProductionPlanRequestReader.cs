@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Conditions;
@@ -25,7 +24,6 @@ namespace MasterPlanner;
 
 internal static class ProductionPlanRequestReader
 {
-    private static readonly ConditionalWeakTable<Game, IReadOnlyDictionary<string, List<EquipmentLootReader.Source>>> DirectLoot = new();
     public static ProductionPlanRequest? Read(Game? game, ProductionTarget target, ArtisanRecipe? selectedRecipe = null,
         CalculationModel? model = null, ProductionInventory? inventory = null, bool requireCurrentPassiveAccess = false,
         IEnumerable<ShopPurchaseSnapshot>? upgrades = null, UpgradeRouteSelection? upgradeRoutes = null) =>
@@ -35,32 +33,32 @@ internal static class ProductionPlanRequestReader
         ArtisanRecipe? selectedRecipe = null, CalculationModel? model = null, ProductionInventory? inventory = null,
         bool requireCurrentPassiveAccess = false, IEnumerable<ShopPurchaseSnapshot>? upgrades = null,
         UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null,
-        IEnumerable<string>? additionalAcquisitionItems = null)
+        IEnumerable<string>? additionalAcquisitionItems = null, IEnumerable<string>? additionalCurrencies = null,
+        IEnumerable<ProductionTarget>? alternativeTargets = null)
     {
         if (GameAccess.IsComputingOffline || game is not { IsSaveLoaded: true })
             yield break;
 
-        inventory ??= ReadInventory(game);
-        yield return null;
         var artisan = game.Data.GetDataRegistryOutput<ArtisanRecipe>();
         var cooking = game.Data.GetDataRegistryOutput<CookingRecipe>();
-        var skills = game.Entities.GetAllObjects().SelectMany(entity => entity.Components.Values.OfType<ArtisanActionComponent>()
-                .SelectMany(component => component.Config.Recipes.Select(recipe => (recipe.Id, Skill: entity.Id))))
-            .Concat(game.Entities.GetAllObjects().OfType<CookingEntity>()
-                .SelectMany(entity => entity.Config.Recipes.Select(recipe => (recipe.Id, Skill: entity.Id))))
-            .ToLookup(recipe => recipe.Id, recipe => recipe.Skill, StringComparer.Ordinal);
+        var catalog = NativeResourceCatalog.For(game);
+        var artisanDefinitions = catalog.Definitions(artisan, artisan?.Count ?? 0, () => artisan!.GetAllObjects());
+        var cookingDefinitions = catalog.Definitions(cooking, cooking?.Count ?? 0, () => cooking!.GetAllObjects());
+        var skills = catalog.RecipeOwners(game);
         yield return null;
         var definitions = new List<ArtisanRecipeSnapshot>();
+        var nativeDefinitions = new List<ArtisanRecipe>();
         var overrides = (objectiveRecipes ?? (selectedRecipe is null ? [] : [selectedRecipe]))
             .Where(recipe => recipe is not CookingRecipe && !ArtisanRecipeReader.HasQuestRequirements(recipe)).ToArray();
         var overrideIds = overrides.Select(recipe => recipe.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var recipe in (artisan?.GetAllObjects() ?? []).Concat(cooking?.GetAllObjects() ?? [])
+        foreach (var recipe in artisanDefinitions.Concat<ArtisanRecipe>(cookingDefinitions)
             .Where(recipe => !ArtisanRecipeReader.HasQuestRequirements(recipe) &&
                 !overrideIds.Contains(recipe.Id))
             .Concat(overrides).DistinctBy(recipe => recipe.Id))
         {
-            var skill = skills[recipe.Id].Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var id] ? id : null;
-            definitions.Add(ArtisanRecipeReader.ReadRecipe(recipe) with { SkillId = skill });
+            var skill = skills[recipe.Id].Take(2).ToArray() is [var id] ? id : null;
+            nativeDefinitions.Add(recipe);
+            definitions.Add(catalog.Definition(recipe) with { SkillId = skill });
             yield return null;
         }
 
@@ -97,15 +95,65 @@ internal static class ProductionPlanRequestReader
             shop.Add(purchase);
             yield return null;
         }
+        var definitionUnavailable = artisan is null && cooking is null && definitions.Count == 0;
+        // Base outputs alone cannot establish the candidate set. Discover effective outputs before narrowing.
+        ProductionChainCalculator.ProductionDependencies? dependencies = null;
+        if (!definitionUnavailable && upgrades is null && upgradeRoutes is null && !requireCurrentPassiveAccess &&
+            (objectiveRecipes is null || alternativeTargets is not null))
+        {
+            foreach (var step in ProductionChainCalculator.ScanDependencies((alternativeTargets ?? []).Prepend(target),
+                additionalAcquisitionItems ?? [], additionalCurrencies ?? [], definitions, recipes, gathering, shop))
+            {
+                dependencies = step;
+                yield return null;
+            }
+        }
+        for (var index = 0; index < nativeDefinitions.Count; index++)
+        {
+            if (dependencies is null || dependencies.Recipes.Contains(definitions[index].RecipeId))
+            {
+                definitions[index] = ArtisanRecipeReader.WithCurrentRequirements(nativeDefinitions[index], definitions[index]);
+                yield return null;
+            }
+        }
+        if (inventory is null)
+        {
+            if (dependencies is null)
+                inventory = ReadInventory(game);
+            else if (game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) && entity is BankEntity bank)
+            {
+                var itemBalances = new Dictionary<string, long>(StringComparer.Ordinal);
+                var currencyBalances = new Dictionary<string, long>(StringComparer.Ordinal);
+                var items = game.Data.GetDataRegistryOutput<Item>();
+                var currencies = game.Data.GetDataRegistryOutput<Currency>();
+                foreach (var id in dependencies.Items)
+                {
+                    if (items?.TryGetObjectById(id, out var item) == true)
+                        itemBalances.Add(id, bank.Inventory.GetQuantity(item));
+                    yield return null;
+                }
+                foreach (var id in dependencies.Currencies)
+                {
+                    if (currencies?.TryGetObjectById(id, out var currency) == true)
+                        currencyBalances.Add(id, bank.Wallet.GetQuantity(currency));
+                    yield return null;
+                }
+                inventory = new ProductionInventory(null, currencies is null ? null : currencyBalances,
+                    items is null ? null : itemBalances);
+            }
+            else
+                inventory = new ProductionInventory(null);
+        }
         var untimed = new Dictionary<string, string>(StringComparer.Ordinal);
         if (upgradeRoutes is null && target.ItemUpgradeId is null)
         {
-            var loot = DirectLoot.GetValue(game, current => EquipmentLootReader.Read(current, equipmentOnly: false, directSourcesOnly: true));
+            var loot = catalog.DirectLoot(game);
             yield return null;
             var relevant = definitions.SelectMany(recipe => recipe.ItemIngredients).Select(cost => cost.ItemId)
                 .Concat(recipes.SelectMany(recipe => recipe.Stats?.ItemCosts ?? []).Select(cost => cost.ItemId))
                 .Concat(shop.SelectMany(purchase => purchase.ItemCosts).Select(cost => cost.ItemId))
-                .Concat(additionalAcquisitionItems ?? []).Append(target.ItemId).Distinct(StringComparer.Ordinal);
+                .Concat(additionalAcquisitionItems ?? []).Append(target.ItemId)
+                .Where(item => dependencies is null || dependencies.Items.Contains(item)).Distinct(StringComparer.Ordinal);
             foreach (var item in relevant)
             {
                 var available = loot.TryGetValue(item, out var sources)
@@ -115,9 +163,17 @@ internal static class ProductionPlanRequestReader
                 yield return null;
             }
         }
-        yield return new ProductionPlanRequest(target, inventory, recipes,
-            artisan is null && cooking is null && definitions.Count == 0 ? null : definitions, gathering,
-            ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess), shop, upgradeRoutes, untimed)
+        var passive = ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess);
+        if (dependencies is not null)
+        {
+            definitions.RemoveAll(row => !dependencies.Recipes.Contains(row.RecipeId));
+            recipes.RemoveAll(row => !dependencies.Recipes.Contains(row.RecipeId));
+            gathering.RemoveAll(row => !dependencies.Items.Contains(row.ItemId));
+            shop.RemoveAll(row => !row.Products.Any(product => dependencies.Items.Contains(product.ItemId)));
+            passive = passive.Where(row => dependencies.Items.Contains(row.Key)).ToDictionary(StringComparer.Ordinal);
+        }
+        yield return new ProductionPlanRequest(target, inventory, recipes, definitionUnavailable ? null : definitions,
+            gathering, passive, shop, upgradeRoutes, untimed)
         { Model = model };
     }
 
@@ -175,18 +231,22 @@ internal static class ProductionPlanRequestReader
     private static IReadOnlyDictionary<string, string> ReadPassiveSources(Game game, IReadOnlySet<string> plannedMilling,
         bool requireCurrentAccess)
     {
-        var crops = game.Data.GetDataRegistryOutput<FarmingRecipe>()?.GetAllObjects()
+        var catalog = NativeResourceCatalog.For(game);
+        var farming = game.Data.GetDataRegistryOutput<FarmingRecipe>();
+        var milling = requireCurrentAccess ? null : game.Data.GetDataRegistryOutput<GrainMillRecipe>();
+        var ranching = game.Data.GetDataRegistryOutput<RanchingAnimal>();
+        var crops = catalog.Definitions(farming, farming?.Count ?? 0, () => farming!.GetAllObjects())
             .Where(recipe => IsEligible(recipe.Requirements, recipe.DisplayRequirements,
                 recipe.Category?.Requirements, recipe.Category?.DisplayRequirements))
-            .Select(recipe => recipe.Product.Item.Id) ?? [];
-        var millProducts = requireCurrentAccess ? [] : game.Data.GetDataRegistryOutput<GrainMillRecipe>()?.GetAllObjects()
+            .Select(recipe => recipe.Product.Item.Id);
+        var millProducts = requireCurrentAccess ? [] : catalog.Definitions(milling, milling?.Count ?? 0, () => milling!.GetAllObjects())
             .Where(recipe => IsEligible(recipe.Requirements, recipe.DisplayRequirements,
                 recipe.Category?.Requirements, recipe.Category?.DisplayRequirements))
-            .Select(recipe => recipe.Product.Item.Id).Where(item => !plannedMilling.Contains(item)) ?? [];
-        var animalProducts = game.Data.GetDataRegistryOutput<RanchingAnimal>()?.GetAllObjects()
+            .Select(recipe => recipe.Product.Item.Id).Where(item => !plannedMilling.Contains(item));
+        var animalProducts = catalog.Definitions(ranching, ranching?.Count ?? 0, () => ranching!.GetAllObjects())
             .Where(animal => IsEligible(animal.Requirements, animal.DisplayRequirements,
                 animal.Category?.Requirements, animal.Category?.DisplayRequirements))
-            .SelectMany(animal => animal.Products).Select(product => product.Item.Id) ?? [];
+            .SelectMany(animal => animal.Products).Select(product => product.Item.Id);
         return crops.Select(item => (Item: item, Source: "Farming"))
             .Concat(millProducts.Select(item => (Item: item, Source: "Farming grain mill")))
             .Concat(animalProducts.Select(item => (Item: item, Source: "Ranching")))
@@ -204,6 +264,7 @@ internal static class ProductionPlanRequestReader
         if (shop is null)
             yield break;
 
+        var catalog = NativeResourceCatalog.For(game);
         foreach (var purchase in shop.Purchases.Where(purchase => purchase.Provides.Items.Count > 0 &&
                      (itemFilter is null || purchase.Provides.Items.Any(item => itemFilter.Contains(item.Item.Id)))))
         {
@@ -218,19 +279,26 @@ internal static class ProductionPlanRequestReader
             if (shop.IsPurchased(purchase))
                 remaining = 0;
 
-            yield return new ShopPurchaseSnapshot(purchase.Id, purchase.DisplayName.Text, purchase.Subcategory?.DisplayName.Text,
+            var definition = catalog.Purchase(shop, purchase, () => new ShopPurchaseSnapshot(purchase.Id, "", null,
                 Array.AsReadOnly(purchase.Provides.Items.Select(ArtisanRecipeReader.ReadItem).ToArray()),
                 Array.AsReadOnly(purchase.Costs.Items.Select(ArtisanRecipeReader.ReadItem).ToArray()),
-                Array.AsReadOnly(purchase.Costs.Currencies.Select(ArtisanRecipeReader.ReadCurrency).ToArray()),
-                requirements?.AreMet != false, RemainingPurchases: remaining)
-            { Prerequisites = requirements?.UnmetConditions ?? [] };
+                Array.AsReadOnly(purchase.Costs.Currencies.Select(ArtisanRecipeReader.ReadCurrency).ToArray()), false));
+            yield return definition with
+            {
+                Name = purchase.DisplayName.Text,
+                Section = purchase.Subcategory?.DisplayName.Text,
+                IsUnlocked = requirements?.AreMet != false,
+                RemainingPurchases = remaining,
+                Prerequisites = requirements?.UnmetConditions ?? []
+            };
         }
     }
 
     private static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadMilling(
         Game game)
     {
-        var definitions = game.Data.GetDataRegistryOutput<GrainMillRecipe>()?.GetAllObjects() ?? [];
+        var registry = game.Data.GetDataRegistryOutput<GrainMillRecipe>();
+        var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
         foreach (var entity in game.Entities.GetAllObjects())
         foreach (var mill in entity.Components.Values.OfType<FarmingGrainMillComponent>())
         foreach (var recipe in definitions.Concat(mill.ActiveRecipes.Keys).DistinctBy(recipe => recipe.Id))
@@ -274,10 +342,13 @@ internal static class ProductionPlanRequestReader
             return new ProductionInventory(null);
 
         // Use the native quantity lookup on registered items instead of deriving stock from slot flags.
-        var items = game.Data.GetDataRegistryOutput<Item>()?.GetAllObjects().ToDictionary(item => item.Id,
-            item => (long)bank.Inventory.GetQuantity(item), StringComparer.Ordinal);
-        var currencies = game.Data.GetDataRegistryOutput<Currency>()?.GetAllObjects().ToDictionary(currency => currency.Id,
-            currency => bank.Wallet.GetQuantity(currency), StringComparer.Ordinal);
+        var itemRegistry = game.Data.GetDataRegistryOutput<Item>();
+        var currencyRegistry = game.Data.GetDataRegistryOutput<Currency>();
+        var catalog = NativeResourceCatalog.For(game);
+        var items = itemRegistry is null ? null : catalog.Definitions(itemRegistry, itemRegistry.Count, itemRegistry.GetAllObjects)
+            .ToDictionary(item => item.Id, item => (long)bank.Inventory.GetQuantity(item), StringComparer.Ordinal);
+        var currencies = currencyRegistry is null ? null : catalog.Definitions(currencyRegistry, currencyRegistry.Count, currencyRegistry.GetAllObjects)
+            .ToDictionary(currency => currency.Id, currency => bank.Wallet.GetQuantity(currency), StringComparer.Ordinal);
         return new ProductionInventory(null, currencyBalances: currencies, itemBalances: items);
     }
 

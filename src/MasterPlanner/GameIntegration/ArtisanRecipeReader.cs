@@ -40,18 +40,28 @@ internal static class ArtisanRecipeReader
             .Where(recipe => !excludeQuestRoutes || !HasQuestRequirements(recipe)).Select(ReadRecipe).ToArray());
     }
 
-    internal static ArtisanRecipeSnapshot ReadRecipe(ArtisanRecipe recipe)
+    internal static ArtisanRecipeSnapshot ReadRecipe(ArtisanRecipe recipe) =>
+        WithCurrentRequirements(recipe, ReadDefinition(recipe));
+
+    internal static ArtisanRecipeSnapshot ReadDefinition(ArtisanRecipe recipe)
     {
         var items = recipe.Ingredients.Items.Select(ReadItem).ToArray();
         var currencies = recipe.Ingredients.Currencies.Select(ReadCurrency).ToArray();
         var products = recipe.Products.Select(ReadProduct).ToArray();
 
         return new ArtisanRecipeSnapshot(
-            recipe.Id, recipe.DisplayName.Text, Array.AsReadOnly(items), Array.AsReadOnly(currencies),
-            Array.AsReadOnly(products), recipe.BaseInterval, recipe.Steps,
-            ReadRequirements(recipe, display: false), ReadRequirements(recipe, display: true))
+            recipe.Id, "", Array.AsReadOnly(items), Array.AsReadOnly(currencies),
+            Array.AsReadOnly(products), recipe.BaseInterval, recipe.Steps, null, null)
         { IsCookingRecipe = recipe is CookingRecipe };
     }
+
+    internal static ArtisanRecipeSnapshot WithCurrentRequirements(ArtisanRecipe recipe, ArtisanRecipeSnapshot definition) =>
+        definition with
+        {
+            DisplayName = recipe.DisplayName.Text,
+            Requirements = ReadRequirements(recipe, display: false),
+            DisplayRequirements = ReadRequirements(recipe, display: true)
+        };
 
     internal static RecipeItemIngredient ReadItem(ItemQuantity item) => new(item.Item.Id, item.Quantity);
 

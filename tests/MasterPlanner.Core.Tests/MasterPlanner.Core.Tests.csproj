@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/MasterPlanner.Core/DiscreteRewardStoppingTime.cs" Link="DiscreteRewardStoppingTime.cs" />
     <ProjectReference Include="..\..\src\MasterPlanner.Core\MasterPlanner.Core.csproj" />
     <Compile Include="..\..\src\MasterPlanner\PlanButtonLayout.cs" Link="PlanButtonLayout.cs" />
     <Compile Include="..\..\src\MasterPlanner\MasteryCompletion.cs" Link="MasteryCompletion.cs" />
