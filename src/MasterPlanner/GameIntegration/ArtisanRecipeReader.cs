@@ -118,6 +118,10 @@ internal static class ArtisanRecipeReader
         })
     {
         ConjunctiveMinimumLevel = conjunctive && condition is LevelCondition minimum ? minimum.Level : null,
+        FishingUnlockXp = conjunctive && condition is LevelCondition
+            { Component: ExperienceComponent { Entity.Id: "MelvorBase:Fishing" } experience } gate &&
+            gate.Level > experience.Level && gate.Level <= experience.LevelCap
+            ? experience.Table?.GetXpForLevel(gate.Level) : null,
         ConditionIdentity = ReadIdentity(condition)
     };
 

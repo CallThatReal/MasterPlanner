@@ -60,7 +60,7 @@ public static class SingleRecipeCalculator
         else if (conservative && success == 0m)
             gaps.Add(new(recipe.RecipeId, "Cooking can fail, so the output has no finite conservative craft count."));
         var crafts = sacrificialAnvil is { } anvil
-            ? RequiredSacrificialCrafts(itemId, stats, anvil, doubling, conservative, recipe.RecipeId, gaps)
+            ? RequiredSacrificialCrafts(itemId, stats, anvil, recipe.RecipeId, gaps)
             : unit switch
         {
             ProductionTargetUnit.CompletedCrafts => RoundCraftCount(quantity, 1, recipe.RecipeId, gaps),
@@ -95,6 +95,7 @@ public static class SingleRecipeCalculator
         return new ProductionEstimate(materials, null, duration, gaps.AsReadOnly())
         {
             CraftsRequired = crafts,
+            ExpectedCrafts = expectedAttempts,
             Brewing = brewing,
             Outputs = outputs is null ? null : Array.AsReadOnly(outputs)
         };
@@ -152,36 +153,18 @@ public static class SingleRecipeCalculator
         products?.Where(product => product.Quantity > 0 && product.RawChance > 0).Skip(1).Any() == true;
 
     private static long? RequiredSacrificialCrafts(string itemId, EffectiveArtisanRecipeStats stats,
-        SacrificialAnvilValue anvil, decimal? doubling, bool conservative, string recipeId, List<ProductionDataGap> gaps)
+        SacrificialAnvilValue anvil, string recipeId, List<ProductionDataGap> gaps)
     {
-        if (stats.Products?.Where(product => product.Quantity > 0 && product.RawChance > 0).ToArray() is not [var output] ||
-            output.ItemId != itemId || Probability(output.RawChance) is not { } chance || doubling is null ||
-            anvil is not { BaseSellValue: > 0, RemainingGp: >= 0, BonusChance: >= 0 and <= 1, BonusMultiplier: >= 1 })
+        // The native action emits the first effective product quantity as a synthetic item credit.
+        // The sale rolls affect wallet payouts independently.
+        if (stats.Products is not [{ Quantity: > 0 } output] || output.ItemId != itemId ||
+            anvil is not { BaseSellValue: > 0, RemainingGp: >= 0 })
         {
             gaps.Add(new(recipeId, "Sacrificial Anvil mastery value is unavailable for this recipe."));
             return null;
         }
-        if (conservative && chance != 1)
-        {
-            gaps.Add(new(recipeId, "Sacrificial Anvil has no guaranteed eligible output."));
-            return null;
-        }
-        try
-        {
-            var normal = (decimal)output.Quantity * anvil.BaseSellValue;
-            var bonusChance = conservative ? 0 : anvil.BonusChance;
-            // Round each awarded lot to whole GP before weighting ordinary and doubled outcomes.
-            decimal Credit(decimal value) => value + bonusChance * (decimal.Floor(value * anvil.BonusMultiplier) - value);
-            var credited = chance * ((1 - doubling.Value) * Credit(normal) + doubling.Value * Credit(2 * normal));
-            return RoundCraftCount(anvil.RemainingGp, credited, recipeId, gaps);
-        }
-        catch (OverflowException)
-        {
-            gaps.Add(new(recipeId, "Sacrificial Anvil mastery value exceeds the supported range."));
-            return null;
-        }
+        return RoundCraftCount(anvil.RemainingGp, (decimal)output.Quantity * anvil.BaseSellValue, recipeId, gaps);
     }
-
     internal static BrewingEstimate ReadBrewingEstimate(HerbloreBrewingSnapshot stats, string recipeId, long? ticks,
         List<ProductionDataGap> gaps)
     {
@@ -417,7 +400,10 @@ public static class SingleRecipeCalculator
             return null;
 
         // Compare before converting to decimal to keep unusually large raw values out of arithmetic.
-        var timedSteps = (stats.Steps.Value - skippedSteps.Value) * crafts.Value;
+        var stepsPerCraft = stats.SkipOnEachStep
+            ? DiscreteRewardStoppingTime.FixedLots(stats.Steps.Value, 1m, skippedSteps.Value)
+            : stats.Steps.Value - skippedSteps.Value;
+        var timedSteps = stepsPerCraft * crafts.Value;
         if (timedSteps == 0)
             return TimeSpan.Zero;
         if (interval > (double)(long.MaxValue / timedSteps / TimeSpan.TicksPerMillisecond))

@@ -22,7 +22,7 @@ public sealed record UpgradeRoute(UpgradeRouteKind Kind, string Id, string Name,
 public sealed record UpgradeRouteSelection(Func<string, IReadOnlyList<UpgradeRoute>> CombatSources,
     Func<string, string?> RetainedRoute);
 
-public sealed record SacrificialAnvilValue(decimal RemainingGp, long BaseSellValue, decimal BonusChance, decimal BonusMultiplier);
+public sealed record SacrificialAnvilValue(decimal RemainingGp, long BaseSellValue);
 
 public sealed record ProductionTarget
 {
@@ -93,6 +93,22 @@ public sealed class ProductionInventory
     /// <summary>A supplied wallet is complete. A missing wallet leaves balances unknown.</summary>
     public long? GetCurrencyQuantity(string currencyId) =>
         _currencyBalances is null ? null : _currencyBalances.GetValueOrDefault(currencyId);
+
+    internal bool MatchesCapturedBalances(Func<string, long?> readItem, Func<string, long?> readCurrency, bool useBankedItems)
+    {
+        // Native planner captures include both positive quantities and explicit zero balances
+        // for the dependency closure, including materials used only by losing candidates.
+        return (!useBankedItems || _itemBalances is null || _itemBalances.All(entry => readItem(entry.Key) == entry.Value)) &&
+            (_currencyBalances is null || _currencyBalances.All(entry => readCurrency(entry.Key) == entry.Value));
+    }
+}
+
+public sealed record SmithingRankingStock(ProductionInventory Inventory,
+    IReadOnlyList<(string Id, int Quantity, double? Preservation)> Equipped)
+{
+    public bool IsCurrent(IReadOnlyList<(string Id, int Quantity, double? Preservation)> equipped,
+        Func<string, long?> readItem, Func<string, long?> readCurrency, bool useBankedItems = true) =>
+        Equipped.SequenceEqual(equipped) && Inventory.MatchesCapturedBalances(readItem, readCurrency, useBankedItems);
 }
 
 public sealed class ProductionPlanRequest
@@ -133,6 +149,7 @@ public sealed class ProductionPlanRequest
     public bool NoPreservation { get; init; }
     /// <summary>The player's model. Internal acquisition checks can use null for the mean forecast.</summary>
     public CalculationModel? Model { get; init; }
+    public IReadOnlyList<FishingTrainingMethod> FishingUnlockTraining { get; init; } = [];
     internal bool UsesFullInputCosts => NoPreservation || Model is CalculationModel.NoPreservation or CalculationModel.NoPreservationOrDoubling;
     internal bool ExcludesDoubling => Model == CalculationModel.NoPreservationOrDoubling;
 

@@ -25,6 +25,9 @@ internal static class DiscreteRewardStoppingTime
         return (boosted, actions - boosted);
     }
 
+    internal static double ExpectedActionsBeforeDepletion(long quantity, double preservation) =>
+        preservation == 1 ? double.PositiveInfinity : quantity / (1 - preservation);
+
     internal static double FixedLots(double lots, double chance, double doubling)
     {
         var rewarded = doubling switch

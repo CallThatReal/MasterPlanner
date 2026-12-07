@@ -87,7 +87,19 @@ internal static class ProductionChainTests
         (nameof(BeastcraftingItemStatisticUsesExactRecipeAndEffectiveOutput), BeastcraftingItemStatisticUsesExactRecipeAndEffectiveOutput),
         (nameof(MasteryObjectiveHeaderUsesNativeActivityNames), MasteryObjectiveHeaderUsesNativeActivityNames),
         (nameof(ArtisanGoldValueRoundsProductsAndUsesDoubledOutput), ArtisanGoldValueRoundsProductsAndUsesDoubledOutput),
-        (nameof(SmithingGoldValueWeightsAnvilPayoutsWithoutCreditToInventory), SmithingGoldValueWeightsAnvilPayoutsWithoutCreditToInventory),
+        (nameof(SmithingLevelCreditsBarPreparationAndLocksFutureRecipes), SmithingLevelCreditsBarPreparationAndLocksFutureRecipes),
+        (nameof(SmithingLevelComparesDistantUnlockBeyondTheBeam), SmithingLevelComparesDistantUnlockBeyondTheBeam),
+        (nameof(SmithingLevelBankToggleChangesAllocatedStockAndPreparation), SmithingLevelBankToggleChangesAllocatedStockAndPreparation),
+        (nameof(SmithingLevelSharesCoalAcrossPreparedBarsAndStages), SmithingLevelSharesCoalAcrossPreparedBarsAndStages),
+        (nameof(SmithingRankingRejectsChangedCandidateStockOrEquippedDoses), SmithingRankingRejectsChangedCandidateStockOrEquippedDoses),
+        (nameof(SmithingRankingWithoutBankedItemsStillChecksWalletAndPotions), SmithingRankingWithoutBankedItemsStillChecksWalletAndPotions),
+        (nameof(SmithingEquippedPotionHasFiniteStepCoverage), SmithingEquippedPotionHasFiniteStepCoverage),
+        (nameof(SmithingStepTimingUsesEveryEligibleTick), SmithingStepTimingUsesEveryEligibleTick),
+        (nameof(SmithingGoldAnvilUsesSyntheticItemCreditWithoutInventory), SmithingGoldAnvilUsesSyntheticItemCreditWithoutInventory),
+        (nameof(SmithingGoldRepairKitConvertsNativeGpToFiveItemLots), SmithingGoldRepairKitConvertsNativeGpToFiveItemLots),
+        (nameof(SmithingCompletionPotionPreservesTheFinalSkipAndContinues), SmithingCompletionPotionPreservesTheFinalSkipAndContinues),
+        (nameof(SmithingPreparationSharesPotionDosesWithTheFinalRecipe), SmithingPreparationSharesPotionDosesWithTheFinalRecipe),
+        (nameof(SmithingGpPotionUsesPostSpendRewardAndKeepsAnvilCredit), SmithingGpPotionUsesPostSpendRewardAndKeepsAnvilCredit),
         (nameof(CopperArrowsResolvesTheFullChainAgainstInventory), CopperArrowsResolvesTheFullChainAgainstInventory),
         (nameof(StoneArrowsResolvesFletchingAndRanksGathering), StoneArrowsResolvesFletchingAndRanksGathering),
         (nameof(SharedIntermediatesReuseStockAndBatchSurplus), SharedIntermediatesReuseStockAndBatchSurplus),
@@ -160,6 +172,17 @@ internal static class ProductionChainTests
         (nameof(MiningSightingsLogsAreSharedAcrossDependenciesAndRollback), MiningSightingsLogsAreSharedAcrossDependenciesAndRollback),
         (nameof(MiningInsufficientLogsAllowAnotherGatheringRoute), MiningInsufficientLogsAllowAnotherGatheringRoute),
         (nameof(MiningDistinguishesMissingModifiersFromZero), MiningDistinguishesMissingModifiersFromZero),
+        (nameof(MiningGeodesUsePerHitStoppingTimeAndIgnoreExistingStock), MiningGeodesUsePerHitStoppingTimeAndIgnoreExistingStock),
+        (nameof(MiningGeodeRecommendationUsesCapturedHitRate), MiningGeodeRecommendationUsesCapturedHitRate),
+        (nameof(MiningRecommendationRejectsInsufficientLogsAndLockedRocks), MiningRecommendationRejectsInsufficientLogsAndLockedRocks),
+        (nameof(MiningRetainsProspectingAcrossFinalDoseAndSightingsRefill), MiningRetainsProspectingAcrossFinalDoseAndSightingsRefill),
+        (nameof(MiningTrainingProjectsUnlocksAndRetainsManualRock), MiningTrainingProjectsUnlocksAndRetainsManualRock),
+        (nameof(MiningBankedLogsFundSeparateRoutesAndStopAtExhaustion), MiningBankedLogsFundSeparateRoutesAndStopAtExhaustion),
+        (nameof(MiningLevelKeepsLateUnlockWhenSearchBudgetIsCrowded), MiningLevelKeepsLateUnlockWhenSearchBudgetIsCrowded),
+        (nameof(MiningGoldRanksFundedSightingsPrefixesAgainstOrdinaryRoute), MiningGoldRanksFundedSightingsPrefixesAgainstOrdinaryRoute),
+        (nameof(MiningRankingIdentifiesUntimedRocksOnly), MiningRankingIdentifiesUntimedRocksOnly),
+        (nameof(MiningTrainingUsesFinalDoseAndEffectiveShatterXp), MiningTrainingUsesFinalDoseAndEffectiveShatterXp),
+        (nameof(MiningConsumableBalancesAreSharedAcrossAcquisition), MiningConsumableBalancesAreSharedAcrossAcquisition),
         (nameof(GatheredSurplusAndBankStockAreSharedAcrossBranches), GatheredSurplusAndBankStockAreSharedAcrossBranches),
         (nameof(ExpectedGatheringExcessIsNotAvailableToSiblings), ExpectedGatheringExcessIsNotAvailableToSiblings),
         (nameof(FiremakingLedgerCarriesDependableBatchExcessAcrossUnlock), FiremakingLedgerCarriesDependableBatchExcessAcrossUnlock),
@@ -222,6 +245,9 @@ internal static class ProductionChainTests
         (nameof(FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner), FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner),
         (nameof(FishingAcquisitionRollsBackRejectedDependencyBait), FishingAcquisitionRollsBackRejectedDependencyBait),
         (nameof(FishingAcquisitionPreservesManualLockedAndUntimedAlternatives), FishingAcquisitionPreservesManualLockedAndUntimedAlternatives),
+        (nameof(LockedAcquisitionPrefersTunaRunToSunlitStretch), LockedAcquisitionPrefersTunaRunToSunlitStretch),
+        (nameof(LockedAcquisitionWeighsTrainingAgainstTheFullShortage), LockedAcquisitionWeighsTrainingAgainstTheFullShortage),
+        (nameof(LockedAcquisitionComparesProductionGatheringAndShops), LockedAcquisitionComparesProductionGatheringAndShops),
         (nameof(GuaranteedFishingUsesMinimumYieldAndMaximumInterval), GuaranteedFishingUsesMinimumYieldAndMaximumInterval),
         (nameof(FishingLeavesUnsupportedOutcomesAndMissingIntervalsUnavailable), FishingLeavesUnsupportedOutcomesAndMissingIntervalsUnavailable),
         (nameof(ShimmeringDepthsFishingUsesTheOrdinaryCatchTable), ShimmeringDepthsFishingUsesTheOrdinaryCatchTable),
@@ -1321,12 +1347,12 @@ internal static class ProductionChainTests
         var flatBonus = topaz with { EffectiveYield = 3, DoublableYield = 2, RawDoubling = 0.25,
             Cycle = new MiningCycle(1, 0, 0.10, 0.20) };
         var flat = CalculateWithGathering(uncut, 4, Inventory(), [flatBonus]);
-        Equal<decimal?>(4.3m, flat.Expected.Outputs!.Single().Quantity);
+        Equal<decimal?>(4.8m, flat.Expected.Outputs!.Single().Quantity);
         Equal<decimal?>(6, flat.Conservative.Outputs!.Single().Quantity);
 
         var guaranteedProcs = flatBonus with { RawDoubling = 1, Cycle = new MiningCycle(1, 0, 1, 1) };
         var stacked = CalculateWithGathering(uncut, 19, Inventory(), [guaranteedProcs]).Expected;
-        Equal<decimal?>(19, stacked.Outputs!.Single().Quantity); // (2 + 1) × 2 × 3, then the unverified flat bonus.
+        Equal<decimal?>(24, stacked.Outputs!.Single().Quantity); // (3 effective units + 1) × 2 × 3.
     }
 
     private static void MiningDistinguishesMissingModifiersFromZero()
@@ -1377,7 +1403,7 @@ internal static class ProductionChainTests
         [
             new("Geode", GatheringRewardCadence.OnHit, 1, 0.5, 28),
             new("Stone", GatheringRewardCadence.OnHit, 1, 0.5, 2),
-            new("Bar", GatheringRewardCadence.OnCompletion, 1, 0.5, 7) { EligibleForDoubling = false }
+            new("Bar", GatheringRewardCadence.OnCompletion, 1, 0.5, 7)
         ]);
         var cycle = new MiningCycle(0.5, 0.25, 1, 1) { Rewards = rewards };
         var rock = new GatheringActivitySnapshot("Rock", "Ore", true, 1_000, 1, 1, 1, cycle)
@@ -1386,12 +1412,12 @@ internal static class ProductionChainTests
         ProductionChainNode Plan(long gp, GatheringActivitySnapshot source) => ProductionChainCalculator.Calculate(
             new GatheringObjectiveTarget("Mining", "Rock", gp) { CountGoldValue = true }, source, inventory).Expected;
 
-        // 36 GP primary + (28 GP doubled Geode + 2 GP Stone) × 1.5 hits + 3.5 GP bar = 84.5 GP per break.
+        // Each hit independently rolls 56 GP of doubled Geodes and 4 GP of doubled Stone.
+        // A breaking hit adds 36 GP plus a separate 50% chance at a doubled 14 GP bar.
         var plan = Plan(84, rock);
-        Equal<long?>(1, plan.Gathering!.CyclesRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.5), plan.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(20_073_243), plan.TotalDuration);
         Equal<decimal?>(0, plan.InventoryUsed);
-        Equal<long?>(2, Plan(85, rock).Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(20_120_240), Plan(85, rock).TotalDuration);
 
         var essence = rock with { Cycle = cycle with { Rewards = rewards with { Limitation = "Bonus Essence is unverified." } } };
         Equal("Bonus Essence is unverified.", Plan(84, essence).DataGaps.Single().Reason);
@@ -1399,6 +1425,237 @@ internal static class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(1.5), CalculateWithGathering("Ore", 1, inventory, [essence]).Expected.TotalDuration);
     }
 
+    private static void MiningGeodesUsePerHitStoppingTimeAndIgnoreExistingStock()
+    {
+        var cycle = new MiningCycle(.05, 0, 0, 0)
+        {
+            RewardItemId = "Geode", SightingsLogs = new("Log", 1, .5),
+            Rewards = new(3, [new("Geode", GatheringRewardCadence.OnHit, 1, .25, 10)])
+        };
+        var rock = new GatheringActivitySnapshot("Rock", "Geode", true, 1000, 1, 1, 1, cycle)
+            { Identity = new("Mining", "Mining", "Rock") };
+        var estimate = ProductionChainCalculator.Calculate(new GatheringObjectiveTarget("Mining", "Rock", 3),
+            rock, Inventory(("Geode", 500), ("Log", 4)));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8), estimate.Expected.TotalDuration);
+        Equal<decimal?>(0, estimate.Expected.InventoryUsed);
+        Equal(new MiningLogEstimate(5, 1, 4), Child(estimate.Expected, "Log").MiningLogs);
+        Equal<TimeSpan?>(null, estimate.Conservative.TotalDuration);
+    }
+
+    private static void MiningGeodeRecommendationUsesCapturedHitRate()
+    {
+        var cycle = new MiningCycle(.1, 0, 0, 0) { RewardItemId = "Geode",
+            Rewards = new(0, [new("Geode", GatheringRewardCadence.OnHit, 1, .0036, 10)]) };
+        var observed = new GatheringActivitySnapshot("Mithril", "Geode", true, 1500, 1, 1, .12, cycle)
+            { Identity = new("Mining", "Mining", "Mithril") };
+        var copper = observed with { ActivityId = "Copper", Cycle = cycle with { Rewards = new(0, []) } };
+        Equal<decimal?>(.0036m, ProductionChainCalculator.MiningPerHitDropChance(observed));
+        Equal<decimal?>(null, ProductionChainCalculator.MiningPerHitDropChance(copper));
+        var winner = ProductionChainCalculator.RecommendMiningReward([copper, observed], 1160, Inventory(), gold: false);
+        Equal("Mithril", winner?.ActivityId);
+        Equal(true, ProductionChainCalculator.Calculate(new GatheringObjectiveTarget("Mining", "Mithril", 1160),
+            observed, Inventory()).Expected.TotalDuration is { Ticks: > 0 });
+    }
+    private static void MiningRecommendationRejectsInsufficientLogsAndLockedRocks()
+    {
+        var cycle = new MiningCycle(1, 0, 0, 0) { Rewards = new(10, []) };
+        var slow = new GatheringActivitySnapshot("Slow", "Ore", true, 1000, 1, 1, 0, cycle);
+        var fast = slow with
+        {
+            ActivityId = "Fast", RawHitInterval = 200,
+            Cycle = cycle with { SightingsLogs = new("Log", 1) }
+        };
+        var locked = fast with { ActivityId = "Locked", IsAvailable = false, RawHitInterval = 100 };
+        var unreconciled = fast with { ActivityId = "Unknown", Cycle = cycle with { Rewards = new(10, [], "Missing") } };
+        Equal("Fast", ProductionChainCalculator.RecommendMiningReward([slow, fast, locked, unreconciled], 10,
+            Inventory(("Log", 0)), gold: true)?.ActivityId);
+        Equal("Slow", ProductionChainCalculator.RecommendMiningReward([slow, fast, locked, unreconciled], 50,
+            Inventory(("Log", 0)), gold: true)?.ActivityId);
+        Equal("Fast", ProductionChainCalculator.RecommendMiningReward([slow, fast, locked, unreconciled], 50,
+            Inventory(("Log", 4)), gold: true)?.ActivityId);
+    }
+
+    private static void MiningRetainsProspectingAcrossFinalDoseAndSightingsRefill()
+    {
+        var cycle = new MiningCycle(.25, 0, 0, 0)
+        {
+            InitialProspecting = .5, SightingsLogs = new("Log", 1),
+            Consumable = new("Potion", 1, 1)
+            {
+                Preservation = 0,
+                Depleted = new(2000, 5, 1, 0, new MiningCycle(.25, 0, 0, 0))
+            }
+        };
+        var rock = new GatheringActivitySnapshot("Rock", "Ore", true, 1000, 1, 1, 0, cycle)
+            { Identity = new("Mining", "Mining", "Rock") };
+        // The first hit has a .25 chance to finish. Otherwise retained progress is .75 and forces the next hit.
+        var goldRock = rock with { Cycle = cycle with { Rewards = new(1, []), Consumable = null } };
+        var result = ProductionChainCalculator.Calculate(
+            new GatheringObjectiveTarget("Mining", "Rock", 1) { CountGoldValue = true }, goldRock,
+            Inventory(("Log", 1))).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.75), result.TotalDuration);
+
+        // A one-hit rock uses its final dose before the ordinary phase and budgets manual log refills.
+        rock = rock with { Cycle = cycle with { RawBreakChance = 1, Consumable = cycle.Consumable with
+            { Depleted = new(2000, 5, 1, 0, new MiningCycle(1, 0, 0, 0)) } } };
+        var forecast = ProductionChainCalculator.Calculate(new GatheringObjectiveTarget("Mining", "Rock", 3),
+            rock, Inventory(("Log", 2))).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), forecast.TotalDuration);
+        Equal(new MiningRewardPhases("Potion", TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4)), forecast.Gathering!.MiningPhases);
+        Equal(new MiningLogEstimate(3, 1, 2), Child(forecast, "Log").MiningLogs);
+
+        var mixed = ProductionChainCalculator.Calculate(new GatheringObjectiveTarget("Mining", "Rock", 1),
+            rock with { Cycle = cycle }, Inventory(("Log", 5))).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4.5), mixed.TotalDuration);
+    }
+
+    private static void MiningTrainingProjectsUnlocksAndRetainsManualRock()
+    {
+        foreach (var level in new[] { 10, 30, 60, 80, 92, 99 })
+            Equal(true, ProductionChainCalculator.IsMiningLevelObjective(level));
+        Equal(false, ProductionChainCalculator.IsMiningLevelObjective(50));
+        var cycle = new MiningCycle(1, 0, 0, 0);
+        ProgressionMethod<ProductionChainCalculator.MiningLevelStats>[] methods =
+        [
+            new("Copper", 0, new(4, new(2000, cycle))),
+            new("Iron", 8, new(10, new(1000, cycle))),
+            new("External", null, new(100, new(100, cycle)))
+        ];
+        var result = ProductionChainCalculator.ForecastMiningLevel(methods, Inventory(), 0, 28, 100)!;
+        Equal(TimeSpan.FromSeconds(6), result.Duration);
+        Equal(new TrainingStep<double>("Copper", 2, 0, 8), result.Steps[0]);
+        Equal(new TrainingStep<double>("Iron", 2, 8, 28), result.Steps[1]);
+        var manual = ProductionChainCalculator.ForecastMiningLevel(methods, Inventory(), 0, 28, 100, "Iron")!;
+        Equal(TimeSpan.FromSeconds(3), manual.Duration);
+        Equal("Iron", manual.Steps.Single().ActivityId);
+    }
+
+    private static void MiningBankedLogsFundSeparateRoutesAndStopAtExhaustion()
+    {
+        const string starfall = "MelvorBase:StarfallSightingsLog";
+        const string golden = "MelvorBase:GoldenStarfallSightingsLog";
+        const string meteorite = "MelvorBase:MeteoriteSightingsLog";
+        var inventory = Inventory((starfall, 1), (golden, 1), (meteorite, 1));
+        var normal = new MiningCycle(1, 0, 0, 0) { Rewards = new(3, []) };
+        var method = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>("Ordinary", 0, new(1, new(1000, normal)));
+        var methods = new[] { starfall, golden, meteorite }.Select(log =>
+            new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>(log, 0,
+                new(1, new(100, normal with { SightingsLogs = new(log, 0) })))).Append(method).ToArray();
+        var route = ProductionChainCalculator.ForecastMiningLevel(methods, inventory, 0, 4, 100)!;
+        Equal(TimeSpan.FromMilliseconds(1300), route.Duration);
+        Equal(3, route.Logs.Count);
+        foreach (var log in route.Logs.Values)
+        {
+            Equal(new MiningLogEstimate(1, 0, 1), log);
+            Equal(true, log.RequiresManualReplenishment);
+        }
+        Equal("Ordinary", route.Steps.Last().ActivityId);
+
+        var meteor = new GatheringActivitySnapshot("Meteorite", "Ore", true, 1000, 1, 1, 0,
+            normal with { SightingsLogs = new(meteorite, 0) }) { Identity = new("Mining", "Mining", "Meteorite") };
+        var target = new GatheringObjectiveTarget("Mining", "Meteorite", 2);
+        var ordinary = ProductionChainCalculator.Calculate(target, meteor, inventory).Expected;
+        Equal(new MiningLogEstimate(2, 0, 1), Child(ordinary, meteorite).MiningLogs);
+        var gold = ProductionChainCalculator.Calculate(target with { Remaining = 3, CountGoldValue = true }, meteor, inventory).Expected;
+        Equal(new MiningLogEstimate(1, 0, 1), Child(gold, meteorite).MiningLogs);
+        var geode = meteor with { Cycle = normal with { RewardItemId = "ScorchedGeode", SightingsLogs = new(meteorite, 0),
+            Rewards = new(0, [new("ScorchedGeode", GatheringRewardCadence.OnHit, 1, .25, 0)]) } };
+        Equal(new MiningLogEstimate(4, 0, 1),
+            Child(ProductionChainCalculator.Calculate(target with { Remaining = 1 }, geode, inventory).Expected, meteorite).MiningLogs);
+    }
+
+    private static void MiningLevelKeepsLateUnlockWhenSearchBudgetIsCrowded()
+    {
+        var rock = new MiningCycle(1, 0, 0, 0);
+        foreach (var effect in new MiningConsumableLimit?[] { null, new("P2-B", 1, 1)
+            { Preservation = 0, Depleted = new(1000, 1, 1, 0, rock) } })
+        {
+            var methods = new List<ProgressionMethod<ProductionChainCalculator.MiningLevelStats>>
+            {
+                new("Dawnsteel", 0, new(1, new(1000, rock with { Consumable = effect }))),
+                new("Dragonite", 80, new(1, new(500, rock)))
+            };
+            methods.AddRange(Enumerable.Range(0, 80).Select(index =>
+                new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>($"Alternative{index}", index % 7 * 10,
+                    new(1, new(1300, rock)))));
+            var route = ProductionChainCalculator.ForecastMiningLevel(methods, Inventory(), 0, 100, 100)!;
+            Equal(TimeSpan.FromSeconds(90), route.Duration);
+            Equal("Dawnsteel", route.Steps.First().ActivityId);
+            Equal(new TrainingStep<double>("Dragonite", 20, 80, 100), route.Steps.Last());
+        }
+    }
+
+    private static void MiningGoldRanksFundedSightingsPrefixesAgainstOrdinaryRoute()
+    {
+        var rock = new MiningCycle(1, 0, 0, 0) { Rewards = new(2, []) };
+        var ordinary = new GatheringActivitySnapshot("Dawnsteel", "Ore", true, 1000, 1, 1, 0, rock)
+            { Identity = new("Mining", "Mining", "Dawnsteel") };
+        GatheringActivitySnapshot Sightings(string id, string log, long equipped, decimal reward, double interval) =>
+            ordinary with { ActivityId = id, RawHitInterval = interval,
+                Cycle = rock with { SightingsLogs = new(log, equipped), Rewards = new(reward, []) } };
+        var star = Sightings("Starfall", "Star", 0, 5, 1000);
+        var golden = Sightings("Golden Starfall", "Gold", 1, 5, 1000);
+        var meteor = Sightings("Meteorite", "Meteor", 0, 7, 1000);
+        var poor = Sightings("Slow alternative using Starfall", "Star", 0, 1, 3000);
+        var candidates = new[] { ordinary, star, golden, meteor, poor };
+        var inventory = Inventory(("Star", 2), ("Gold", 1), ("Meteor", 1));
+        var route = ProductionChainCalculator.RankMiningReward(candidates, 31, inventory, gold: true).Mixed!;
+        Equal(TimeSpan.FromSeconds(7), route.Duration);
+        Equal("Dawnsteel", route.Steps.Last().ActivityId);
+        Equal(31m, route.Steps.Sum(step => step.EstimatedCredit));
+        Equal(new MiningLogEstimate(2, 1, 1), route.Logs["Gold"]);
+        Equal(new MiningLogEstimate(2, 0, 2), route.Logs["Star"]);
+        Equal(new MiningLogEstimate(1, 0, 1), route.Logs["Meteor"]);
+        Equal(true, route.Logs.Values.All(log => log.RequiresManualReplenishment));
+        var unchanged = ProductionChainCalculator.RankMiningReward([ordinary, poor], 31, inventory, gold: true);
+        Equal<ProductionChainCalculator.MiningGoldRoute?>(null, unchanged.Mixed);
+        Equal("Dawnsteel", unchanged.Winner?.ActivityId);
+    }
+    private static void MiningRankingIdentifiesUntimedRocksOnly()
+    {
+        var ordinary = new MiningCycle(1, 0, 0, 0) { Rewards = new(3, []) };
+        var effect = new MiningConsumableLimit("MiningPotionP2B", 1, 1)
+            { Preservation = 0, Depleted = new(2000, 1, 1, 0, ordinary) };
+        var supported = new GatheringActivitySnapshot("Supported", "Ore", true, 1000, 1, 1, 0, ordinary with { Consumable = effect });
+        var unknown = supported with { ActivityId = "Unknown", Cycle = ordinary with { Consumable = effect with { Depleted = null } } };
+        var shortStock = supported with { ActivityId = "Unfunded", Cycle = ordinary with { SightingsLogs = new("Log", 0) } };
+        var ranking = ProductionChainCalculator.RankMiningReward([supported, unknown, shortStock], 6,
+            Inventory(("Log", 0)), gold: true);
+        Equal("Supported", ranking.Winner?.ActivityId);
+        Equal("Unknown", ranking.Untimed.Single());
+    }
+    private static void MiningTrainingUsesFinalDoseAndEffectiveShatterXp()
+    {
+        var ordinary = new MiningCycle(1, 0, 0, 0);
+        var effect = new MiningConsumableLimit("Potion", 1, 1)
+        {
+            ConsumedOnBreak = true, Preservation = 0, Depleted = new(2000, 4, 1, 0, ordinary)
+        };
+        var boosted = ordinary with { RawShatterChance = 1, Consumable = effect };
+        var method = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>("Rock", 0, new(4, new(1000, boosted)));
+        var result = ProductionChainCalculator.ForecastMiningLevel([method], Inventory(), 0, 12, 100)!;
+        Equal(TimeSpan.FromSeconds(3), result.Duration);
+        Equal(new TrainingStep<double>("Rock", 2, 0, 12), result.Steps.Single());
+
+        var preserved = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>("Rock", 0,
+            new(4, new(1000, boosted with { Consumable = effect with { Preservation = .5 } })));
+        Equal(TimeSpan.FromSeconds(2),
+            ProductionChainCalculator.ForecastMiningLevel([preserved], Inventory(), 0, 12, 100)!.Duration);
+    }
+
+    private static void MiningConsumableBalancesAreSharedAcrossAcquisition()
+    {
+        var ordinary = new MiningCycle(1, 0, 0, 0);
+        var boosted = ordinary with
+        {
+            Consumable = new("Potion", 1, 1) { Preservation = 0, Depleted = new(2000, 4, 1, 0, ordinary) }
+        };
+        var ore = new GatheringActivitySnapshot("Ore", "Ore", true, 1000, 1, 1, 0, boosted);
+        var coal = ore with { ActivityId = "Coal", ItemId = "Coal" };
+        var kit = Recipe("Kit", "Kit", 1, [new("Ore", 1), new("Coal", 1)]);
+        var plan = CalculateWithGathering("Kit", 1, Inventory(), [ore, coal], kit).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), plan.PreparationDuration);
+    }
     private static void MiningSightingsLogsBudgetEveryHitAndRefreshBothBalances()
     {
         var cycle = new MiningCycle(0.5, 0.25, 0, 0) { SightingsLogs = new("Log", 1), Rewards = new(3, []) };
@@ -1421,7 +1678,7 @@ internal static class ProductionChainTests
         var oneHit = rock with { Cycle = cycle with { RawBreakChance = 1 } };
         var finalLog = ProductionChainCalculator.Calculate(target with { Remaining = 3, CountGoldValue = true },
             oneHit, Inventory()).Expected;
-        Equal<long?>(1, finalLog.Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), finalLog.TotalDuration);
         Equal(new MiningLogEstimate(1, 1, 0), Child(finalLog, "Log").MiningLogs);
 
         var inputs = ProductionChainCalculator.CaptureInputs(target, rock, inventory);
@@ -3016,6 +3273,73 @@ internal static class ProductionChainTests
         Equal(true, Plan(locked, quest).IsLocked);
     }
 
+    private static RecipeRequirement FishingGate(int level, double? xp = null) =>
+        new($"Fishing Level {level}", false, false, "MelvorBase:Fishing")
+        {
+            ConjunctiveMinimumLevel = level,
+            ConditionIdentity = new("LevelCondition", "MelvorBase:Fishing", "Experience", Value: level),
+            FishingUnlockXp = xp
+        };
+
+    private static void LockedAcquisitionPrefersTunaRunToSunlitStretch()
+    {
+        const string tuna = "RawTuna";
+        var sunlit = FishingSource("SunlitStretch", tuna, new(18_050, 22_800, .92, .22, .08, .20),
+            [new(tuna, 2, 1, 1), new("MantaRay", 7, 1, 1)]) with
+            { IsAvailable = false, Prerequisites = [FishingGate(82), FishingGate(96)] };
+        var tunaRun = FishingSource("TunaRun", tuna, new(11_400, 16_150, .82, .22, .18, .20)) with
+            { IsAvailable = false, Prerequisites = [FishingGate(82)] };
+        var result = CalculateWithGathering(tuna, 3_256, Inventory(), [sunlit, tunaRun]).Expected;
+        Equal("TunaRun", result.Gathering!.ActivityId);
+        Equal<long?>(3_142, result.Gathering.CyclesRequired);
+        Equal(true, result.IsLocked && result.UnlockDuration is null);
+        Equal(true, result.UnlockTimingExclusion?.Contains("unlock requirements") == true);
+
+        // Even at equal rates the source with the lower structured gate wins.
+        var equalOdds = tunaRun with { ActivityId = "A Farther", Prerequisites = [FishingGate(96)] };
+        Equal("TunaRun", CalculateWithGathering(tuna, 3_256, Inventory(), [equalOdds, tunaRun]).Expected.Gathering!.ActivityId);
+    }
+
+    private static void LockedAcquisitionWeighsTrainingAgainstTheFullShortage()
+    {
+        var near = FishingSource("A Nearby", "Fish", new(30_000, 30_000, 1, 0)) with
+            { IsAvailable = false, Prerequisites = [FishingGate(80, 110)] };
+        var far = FishingSource("Z Distant", "Fish", new(1_000, 1_000, 1, 0)) with
+            { IsAvailable = false, Prerequisites = [FishingGate(90, 200)] };
+        var longTraining = new FishingTrainingMethod("Currently eligible", 100, 300, 0, 1, 5_000);
+        ProductionChainNode Plan(int quantity, bool estimateUnlock) => ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(new("Fish", quantity), Inventory(), [], [], [near, far])
+            { FishingUnlockTraining = estimateUnlock ? [longTraining] : [] }).Expected;
+
+        var full = Plan(100, true);
+        Equal("Z Distant", full.Gathering!.ActivityId);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(500), full.UnlockDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(100), full.TotalDuration);
+        var few = Plan(2, true);
+        Equal("A Nearby", few.Gathering!.ActivityId);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(50), few.UnlockDuration);
+        Equal("Z Distant", Plan(100, false).Gathering!.ActivityId);
+    }
+
+    private static void LockedAcquisitionComparesProductionGatheringAndShops()
+    {
+        var gate = FishingGate(82);
+        var (meal, cook) = Recipe("Meal", "Meal", 1, [new("Fish", 10), new("Ore", 10)]);
+        var (recipe, wrapper) = Recipe("Fallback", "Fish", 1, [new("Ore", 1)], unlocked: false, interval: 10_000);
+        recipe = recipe with { Requirements = new(false, [gate]) };
+        var spot = FishingSource("Locked fishing spot", "Fish", new(1_000, 1_000, 1, 0)) with
+            { IsAvailable = false, Prerequisites = [gate] };
+        var shop = new ShopPurchaseSnapshot("Locked shop", "Fish shop", null, [new("Fish", 10)], [], [], false)
+            { Prerequisites = [gate] };
+        ProductionChainNode Plan(bool includeShop) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(
+            new("Meal", 1), Inventory(("Ore", 10)), [cook, wrapper], [meal, recipe], [spot],
+            shopPurchases: includeShop ? [shop] : [])).Expected;
+        var fishing = Plan(false);
+        Equal("Locked fishing spot", Child(fishing, "Fish").Gathering!.ActivityId);
+        Equal<decimal?>(10, Child(fishing, "Ore").InventoryUsed);
+        Equal("Locked shop", Child(Plan(true), "Fish").ShopPurchase!.PurchaseId);
+    }
+
     private static GatheringActivitySnapshot FishingSource(string id, string item, FishingRates rates,
         IReadOnlyList<FishingCatch>? catches = null, FishingBaitSupply? bait = null) =>
         new(id, item, true, null, null, null, null,
@@ -4578,7 +4902,153 @@ internal static class ProductionChainTests
         Equal(0L, ProductionTarget.FromItemValue("Product", 38, 38, 10, wrapper.EntityId, "Chosen")!.Quantity);
     }
 
-    private static void SmithingGoldValueWeightsAnvilPayoutsWithoutCreditToInventory()
+    private static void SmithingStepTimingUsesEveryEligibleTick()
+    {
+        var (definition, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var effective = wrapper.Stats! with { Steps = 5, RawInterval = 2000, RawStepSkipping = 1, SkipOnEachStep = true };
+        var request = new ProductionPlanRequest(new("Dagger", 1) { Unit = ProductionTargetUnit.CompletedCrafts },
+            Inventory(("Bar", 10)), [wrapper with { Stats = effective }], [definition]);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), ProductionChainCalculator.Calculate(request).Expected.ProductionDuration);
+    }
+
+    private static void SmithingEquippedPotionHasFiniteStepCoverage()
+    {
+        var (definition, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stats = wrapper.Stats! with { Steps = 5, RawInterval = 2000, RawStepSkipping = .1, SkipOnEachStep = true };
+        var method = new ProductionChainCalculator.LevelRecipe("Forge", "Dagger", 10, 0, stats, [])
+            { Smithing = true, OrdinaryXp = 10, SmithingSupply = new("Potion", 1, .08, .1) };
+        var request = new ProductionPlanRequest(new("Dagger", 1), Inventory(("Bar", 100)), [wrapper], [definition]);
+        var timed = ProductionChainCalculator.ForecastLevel(request, [method], 0, 100, 100, "Forge")!.Plan.ProductionDuration;
+        var always = ProductionChainCalculator.ForecastLevel(request, [method with { SmithingSupply = null }], 0, 100, 100, "Forge")!.Plan.ProductionDuration;
+        Equal(true, timed > always && timed < TimeSpan.FromSeconds(100));
+    }
+    private static void SmithingLevelCreditsBarPreparationAndLocksFutureRecipes()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var (bar, smelting) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)]);
+        var (dagger, forging) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var external = new ProductionPlanRequest(new("Dagger", 1), Inventory(("Ore", 10)),
+            [smelting with { EntityId = skill }, forging with { EntityId = skill }],
+            [bar with { SkillId = skill }, dagger with { SkillId = skill }], []) { Model = CalculationModel.NoPreservation };
+        var smelt = new ProductionChainCalculator.LevelRecipe("Smelt", "Bar", 2, 0, smelting.Stats!, [])
+            { Smithing = true, OrdinaryXp = 2 };
+        var forge = new ProductionChainCalculator.LevelRecipe("Forge", "Dagger", 3, 0, forging.Stats!, [])
+            { Smithing = true, OrdinaryXp = 3 };
+        var result = ProductionChainCalculator.ForecastLevel(external, [smelt, forge], 0, 12, 100, "Forge")!;
+        Equal(true, result.Steps.Sum(step => step.Actions) < 4);
+        Equal(true, result.Steps.Last().EndXp >= 12);
+        Equal(true, result.Plan.PreparationDuration is { Ticks: > 0 });
+        Equal(true, result.BankedXp >= 12);
+
+        var gated = ProductionChainCalculator.ForecastLevel(external, [smelt, forge with { UnlockXp = 20 }], 0, 12, 100)!;
+        Equal(true, gated.Steps.All(step => step.RecipeId == "Smelt"));
+    }
+    private static void SmithingLevelComparesDistantUnlockBeyondTheBeam()
+    {
+        var (definition, wrapper) = Recipe("Forge", "Product", 1, [new("Ore", 1)]);
+        var stats = wrapper.Stats!;
+        var first = new ProductionChainCalculator.LevelRecipe("Forge", "Product", 1, 0, stats, []) { Smithing = true, OrdinaryXp = 1 };
+        var later = Enumerable.Range(1, 20).Select(level => first with { Id = $"Forge{level}", UnlockXp = level * 10 }).ToArray();
+        later[^1] = later[^1] with { Xp = 20, OrdinaryXp = 20 };
+        var request = new ProductionPlanRequest(new("Product", 1), Inventory(("Ore", 1000)), [wrapper], [definition]);
+        var forecast = ProductionChainCalculator.ForecastLevel(request, [first, .. later], 0, 300, 300)!;
+        Equal("Forge20", forecast.Steps[^1].RecipeId);
+        Equal<long?>(205, forecast.Plan.CraftsRequired);
+    }
+
+    private static void SmithingLevelBankToggleChangesAllocatedStockAndPreparation()
+    {
+        var (definition, wrapper) = Recipe("Forge", "Product", 1, [new("Ore", 1)]);
+        var method = new ProductionChainCalculator.LevelRecipe("Forge", "Product", 1, 0, wrapper.Stats!, [])
+            { Smithing = true, OrdinaryXp = 1 };
+        var ore = new GatheringActivitySnapshot("Vein", "Ore", true, 1000, 1, 0, 1, new MiningCycle(1, 0, 0, 0));
+        var request = new ProductionPlanRequest(new("Product", 1), Inventory(("Ore", 5)), [wrapper], [definition], [ore]);
+        var bank = ProductionChainCalculator.ForecastLevel(request, [method], 0, 10, 10)!;
+        var noBank = ProductionChainCalculator.ForecastLevel(request, [method], 0, 10, 10, useBankedMaterials: false)!;
+        Equal(Child(bank.Plan, "Ore").RequiredQuantity, Child(noBank.Plan, "Ore").RequiredQuantity);
+        Equal<decimal?>(5, Child(bank.Plan, "Ore").InventoryUsed);
+        Equal<decimal?>(0, Child(noBank.Plan, "Ore").InventoryUsed);
+        Equal(true, bank.Plan.PreparationDuration < noBank.Plan.PreparationDuration);
+    }
+
+    private static void SmithingLevelSharesCoalAcrossPreparedBarsAndStages()
+    {
+        var barIds = new[] { "Runite Bar", "Ironsteel Bar", "Dawnsteel Bar" };
+        var coalCosts = new[] { 642, 2_929, 444_968 };
+        var bars = barIds.Select((id, index) => Recipe($"Smelt {id}", id, 1, [new("Coal", coalCosts[index])])).ToArray();
+        var methods = barIds.Select((id, index) =>
+        {
+            var forge = Recipe($"Work {id}", $"Product {index}", 1, [new(id, 1)]);
+            double[] awards = [10, 40, 100];
+            double[] unlocks = [0, 10, 50];
+            double[] intervals = [1_000_000, 400_000, 1_000];
+            return new ProductionChainCalculator.LevelRecipe(forge.Item1.RecipeId, $"Product {index}",
+                awards[index], unlocks[index], forge.Item2.Stats! with { RawInterval = intervals[index] }, [])
+                { Smithing = true, OrdinaryXp = awards[index] };
+        }).ToArray();
+        var coal = new GatheringActivitySnapshot("Coal Vein", "Coal", true, 1, 1, 0, 0, new MiningCycle(1, 0, 0, 0));
+        var request = new ProductionPlanRequest(new("Product 2", 1),
+            Inventory(("Coal", 6_438), (barIds[0], 0), (barIds[1], 0), (barIds[2], 0)),
+            bars.Select(bar => bar.Item2).ToArray(), bars.Select(bar => bar.Item1).ToArray(), [coal]);
+        var bank = ProductionChainCalculator.ForecastLevel(request, methods, 0, 150, 150)!;
+        var noBank = ProductionChainCalculator.ForecastLevel(request, methods, 0, 150, 150, useBankedMaterials: false)!;
+        Equal(true, bank.Steps.Select(step => step.RecipeId).SequenceEqual(methods.Select(method => method.Id)));
+        Equal(true, noBank.Steps.Select(step => step.RecipeId).SequenceEqual(bank.Steps.Select(step => step.RecipeId)));
+        var allocations = barIds.Select(id => Child(Child(bank.Plan, id), "Coal")).ToArray();
+        Equal(true, allocations.Select(node => node.AvailableStock).SequenceEqual(new decimal?[] { 6_438, 5_796, 2_867 }));
+        Equal(true, allocations.Select(node => node.InventoryUsed).SequenceEqual(new decimal?[] { 642, 2_929, 2_867 }));
+        Equal<decimal?>(442_101, allocations.Sum(node => node.ShortageQuantity));
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(6_438), noBank.Plan.PreparationDuration - bank.Plan.PreparationDuration);
+        foreach (var id in barIds)
+            Equal<decimal?>(0, Child(Child(noBank.Plan, id), "Coal").InventoryUsed);
+        Equal<long?>(6_438, request.Inventory.GetItemQuantity("Coal"));
+        Equal(true, allocations.Select(node => node.RequiredQuantity).SequenceEqual(new decimal?[] { 642, 2_929, 444_968 }));
+        Equal(true, allocations.Select(node => node.ShortageQuantity).SequenceEqual(new decimal?[] { 0, 0, 442_101 }));
+    }
+
+    private static void SmithingRankingRejectsChangedCandidateStockOrEquippedDoses()
+    {
+        var items = new Dictionary<string, long> { ["Coal"] = 6_438, ["AlternativeBar"] = 0 };
+        var wallet = new Dictionary<string, long> { ["GP"] = 100 };
+        var captured = new SmithingRankingStock(new ProductionInventory(null, wallet, items), [("Potion", 8, .08)]);
+        var currentEquipment = captured.Equipped;
+        bool IsCurrent() => captured.IsCurrent(currentEquipment,
+            id => items.TryGetValue(id, out var quantity) ? quantity : null,
+            id => wallet.TryGetValue(id, out var quantity) ? quantity : null);
+
+        Equal(true, IsCurrent());
+        items["Unrelated"] = 15;
+        Equal(true, IsCurrent());
+        items["AlternativeBar"] = 1;
+        Equal(false, IsCurrent());
+        items["AlternativeBar"] = 0;
+        items["Coal"]--;
+        Equal(false, IsCurrent());
+        items["Coal"]++;
+        wallet["GP"]--;
+        Equal(false, IsCurrent());
+        wallet["GP"]++;
+        currentEquipment = [("Potion", 7, .08)];
+        Equal(false, IsCurrent());
+        currentEquipment = [("OtherPotion", 8, .08)];
+        Equal(false, IsCurrent());
+        currentEquipment = [];
+        Equal(false, IsCurrent());
+    }
+
+    private static void SmithingRankingWithoutBankedItemsStillChecksWalletAndPotions()
+    {
+        var inventory = new ProductionInventory(null, new Dictionary<string, long> { ["GP"] = 100 },
+            new Dictionary<string, long> { ["Coal"] = 6_438 });
+        var captured = new SmithingRankingStock(inventory, [("Potion", 8, .08)]);
+        Equal(true, captured.IsCurrent(captured.Equipped, _ => 0, _ => 100, useBankedItems: false));
+        Equal(false, captured.IsCurrent(captured.Equipped, _ => 0, _ => 99, useBankedItems: false));
+        Equal(false, captured.IsCurrent(captured.Equipped, _ => 0, _ => null, useBankedItems: false));
+        Equal(false, captured.IsCurrent([("Potion", 7, .08)], _ => 0, _ => 100, useBankedItems: false));
+        Equal(false, captured.IsCurrent([("Potion", 8, .10)], _ => 0, _ => 100, useBankedItems: false));
+    }
+
+    private static void SmithingGoldAnvilUsesSyntheticItemCreditWithoutInventory()
     {
         var (definition, wrapper) = Recipe("Forge", "Product", 6, [new("Input", 3)], doubling: 0.5);
         var target = ProductionTarget.FromItemValue("Product", 0, 46, 1, wrapper.EntityId, definition.RecipeId)!;
@@ -4588,17 +5058,85 @@ internal static class ProductionChainTests
 
         var plain = Plan(target);
         Equal<long?>(6, plain.Expected.CraftsRequired);
-        var anvil = target with { SacrificialAnvil = new(46, 1, 0.49999m, 1.1m) };
+        var anvil = target with { SacrificialAnvil = new(46, 1) };
         var sacrificed = Plan(anvil);
-        Equal<long?>(5, sacrificed.Expected.CraftsRequired);
+        Equal<long?>(8, sacrificed.Expected.CraftsRequired);
         Equal<long?>(8, sacrificed.Conservative.CraftsRequired);
-        Equal<decimal?>(15, Child(sacrificed.Expected, "Input").RequiredQuantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), sacrificed.Expected.TotalDuration);
+        Equal<decimal?>(24, Child(sacrificed.Expected, "Input").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8), sacrificed.Expected.TotalDuration);
         Equal(0, sacrificed.Expected.Outputs!.Count);
         Equal(true, plain.Expected.Outputs!.Count > 0);
-        // Rounding payouts to 6 and 13 before weighting leaves four crafts below 37 GP.
-        Equal<long?>(5, Plan(anvil with { SacrificialAnvil = anvil.SacrificialAnvil! with { RemainingGp = 37 } })
+        // Seven six-unit synthetic credits are needed irrespective of wallet payout.
+        Equal<long?>(7, Plan(anvil with { SacrificialAnvil = anvil.SacrificialAnvil! with { RemainingGp = 37 } })
             .Expected.CraftsRequired);
+    }
+
+    private static void SmithingGoldRepairKitConvertsNativeGpToFiveItemLots()
+    {
+        var (definition, wrapper) = Recipe("RepairKit", "Kit", 5, [new("Spike", 30), new("String", 30)], doubling: .14);
+        var target = ProductionTarget.FromItemValue("Kit", 2_044_500, 84_000_000, 535, wrapper.EntityId, definition.RecipeId)!;
+        Equal(153_188L, target.Quantity);
+        var request = new ProductionPlanRequest(target, Inventory(("Spike", 1_000_000), ("String", 1_000_000)), [wrapper], [definition]);
+        Equal<long?>(26_876, ProductionChainCalculator.Calculate(request).Expected.CraftsRequired);
+        var anvil = new ProductionPlanRequest(target with { SacrificialAnvil = new(81_955_500, 535) },
+            request.Inventory, [wrapper], [definition]);
+        Equal<long?>(30_638, ProductionChainCalculator.Calculate(anvil).Expected.CraftsRequired);
+    }
+
+    private static void SmithingCompletionPotionPreservesTheFinalSkipAndContinues()
+    {
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var target = new ProductionTarget("Dagger", 1) { SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        TimeSpan? Forecast(double preservation)
+        {
+            var stats = wrapper.Stats! with
+            {
+                Steps = 5, RawStepSkipping = 1, SkipOnEachStep = true,
+                SmithingSupply = new("Potion", 1, preservation, 1)
+            };
+            return ProductionChainCalculator.Calculate(new(target, Inventory(("Bar", 1)), [wrapper with { Stats = stats }], [recipe]))
+                .Expected.ProductionDuration;
+        }
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), Forecast(0));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3.5), Forecast(.5));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), Forecast(1));
+    }
+
+    private static void SmithingPreparationSharesPotionDosesWithTheFinalRecipe()
+    {
+        var (smelt, smelting) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)]);
+        var (forge, forging) = Recipe("Forge", "Dagger", 1, [new("Bar", 2)]);
+        var supply = new ProductionChainCalculator.SmithingStepSupply("Potion", 1, 0, 1);
+        smelting = smelting with { Stats = smelting.Stats! with { SmithingSupply = supply } };
+        forging = forging with { Stats = forging.Stats! with { Steps = 3, RawStepSkipping = 1, SkipOnEachStep = true, SmithingSupply = supply } };
+        var target = new ProductionTarget("Dagger", 1) { SourceRecipeId = forge.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        ProductionChainNode Forecast(int bars) => ProductionChainCalculator.Calculate(
+            new(target, Inventory(("Ore", 2), ("Bar", bars)), [smelting, forging], [smelt, forge])).Expected;
+        var prepareBars = Forecast(0);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), prepareBars.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), prepareBars.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Forecast(2).ProductionDuration);
+    }
+
+    private static void SmithingGpPotionUsesPostSpendRewardAndKeepsAnvilCredit()
+    {
+        var (recipe, wrapper) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)], doubling: 1);
+        var target = ProductionTarget.FromItemValue("Bar", 0, 100, 50, wrapper.EntityId, recipe.RecipeId)!;
+        ProductionChainNode Forecast(long doses, double preservation, bool anvil = false)
+        {
+            var stats = wrapper.Stats! with
+            {
+                RawPreservation = .1, SmithingSupply = new("Potion", doses, preservation, 0, 1, .1)
+            };
+            var objective = anvil ? target with { SacrificialAnvil = new(100, 50) } : target;
+            return ProductionChainCalculator.Calculate(new ProductionPlanRequest(objective, Inventory(("Ore", 2)),
+                [wrapper with { Stats = stats }], [recipe]) { Model = CalculationModel.Expected }).Expected;
+        }
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Forecast(1, 0).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.5), Forecast(1, .5).ProductionDuration);
+        Equal<long?>(1, Forecast(2, 0).CraftsRequired);
+        Equal<decimal?>(2, Child(Forecast(1, 0), "Ore").RequiredQuantity);
+        Equal<long?>(2, Forecast(2, 0, anvil: true).CraftsRequired);
     }
 
     private static void MasteryObjectiveHeaderUsesNativeActivityNames()

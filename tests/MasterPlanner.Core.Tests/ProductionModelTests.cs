@@ -30,7 +30,7 @@ internal static class ProductionModelTests
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
-        (nameof(FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating), FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating),
+        (nameof(FiremakingLevelPresentationCapsBankedFill), FiremakingLevelPresentationCapsBankedFill),
         (nameof(LevelPlannerPreferencesAndSharedRouteRowsRetainChoices), LevelPlannerPreferencesAndSharedRouteRowsRetainChoices),
         (nameof(ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans), ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans),
         (nameof(ProductionTimingTooltipWrapPreservesWordingAndParagraphs), ProductionTimingTooltipWrapPreservesWordingAndParagraphs),
@@ -191,7 +191,7 @@ internal static class ProductionModelTests
         Equal(true, ProductionPlanLabels.CookingLevelTimingTooltip.Contains("successful cooks", StringComparison.Ordinal));
     }
 
-    private static void FiremakingLevelPresentationCapsFillAndConsolidatesWithoutReallocating()
+    private static void FiremakingLevelPresentationCapsBankedFill()
     {
         Equal("Owned / Est. required", ProductionPlanLabels.OwnedMaterialHeading);
         Equal("Banked materials excluded from this plan.", ProductionPlanLabels.BankedMaterialsExcluded);
@@ -202,32 +202,6 @@ internal static class ProductionModelTests
         Equal(0d, ProductionPlanLabels.BankedProgressFraction(40, 60, null));
         Equal(0.5d, ProductionPlanLabels.BankedProgressFraction(40, 60, 50));
         Equal(1d, ProductionPlanLabels.BankedProgressFraction(40, 60, 68));
-        var first = new ProductionChainNode(ProductionMaterialKind.Item, "Log", 4, 4, 0, 0, 0,
-            null, null, [], null, null, null, [], []) { AvailableStock = 10 };
-        var second = first with { RequiredQuantity = 8, InventoryUsed = 6, ShortageQuantity = 2, AvailableStock = 6,
-            Gathering = new("Tree", 2) };
-        var third = second with { RequiredQuantity = 2, InventoryUsed = 0, AvailableStock = 0, Gathering = new("Tree", 2) };
-        var merged = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, third]).Single();
-        Equal<decimal?>(14, merged.RequiredQuantity);
-        Equal<decimal?>(10, merged.AvailableStock);
-        Equal<decimal?>(4, merged.ShortageQuantity);
-        Equal<long?>(4, merged.Gathering!.CyclesRequired);
-        var mixed = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, third with { Gathering = new("Other tree", 2) }]).Single();
-        Equal(true, mixed.Ingredients!.Select(node => node.Gathering!.ActivityId).SequenceEqual(["Tree", "Other tree"]));
-        var planks = new ProductionChainNode(ProductionMaterialKind.Item, "Plank", 4, 0, 0, 4, 0,
-            "Saw", 2, [], null, null, null, [second], []);
-        var planksLater = planks with { RequiredQuantity = 2, ShortageQuantity = 2, CraftsRequired = 1, Ingredients = [third] };
-        var other = planksLater with { RecipeId = "Hand Saw" };
-        var combinedPlanks = ProductionPlanLabels.ConsolidateLevelMaterials([planks, planksLater, other]).Single();
-        Equal<decimal?>(8, combinedPlanks.RequiredQuantity);
-        Equal(true, combinedPlanks.Ingredients!.Select(node => node.RecipeId).SequenceEqual(["Saw", "Hand Saw"]));
-        Equal<long?>(3, combinedPlanks.Ingredients![0].CraftsRequired);
-        Equal<decimal?>(10, combinedPlanks.Ingredients[0].Ingredients!.Single().RequiredQuantity);
-        Equal<long?>(2, planks.CraftsRequired);
-        Equal<decimal?>(8, planks.Ingredients!.Single().RequiredQuantity);
-        var demand = ProductionPlanLabels.CombinedLevelMaterialDemand([first, planks, planksLater, other]);
-        Equal<decimal?>(16, demand[(ProductionMaterialKind.Item, "Log")]);
-        Equal<decimal?>(6, ProductionPlanLabels.OwnedMaterialShortage(10, demand[(ProductionMaterialKind.Item, "Log")]));
     }
 
     private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()
@@ -237,19 +211,11 @@ internal static class ProductionModelTests
             "Conservative: Targets 99% completion confidence.\n" +
             "No Preservation: Assumes no ingredients are preserved.\n" +
             "No Preservation or Doubling: Targets 99% material confidence without either bonus.";
-        const string preparation = "Preparation time is unavailable. Production excludes untimed acquisition.";
-        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, false));
-        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, null, true));
-        Equal(preparation, ProductionPlanLabels.RequiredMaterialsTooltip(false, preparation, false));
-        Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false));
+        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, false));
+        Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, true));
+        Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, false));
         Equal(models + "\n\nGathering estimates use average yields.",
-            ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true));
-        Equal(models + "\n\n" + preparation + "\n\nGathering estimates use average yields.",
-            ProductionPlanLabels.RequiredMaterialsTooltip(true, preparation, true));
-        const string fallback = "The selected confidence target is not verified for all production materials.";
-        Equal(models + "\n\n" + fallback, ProductionPlanLabels.RequiredMaterialsTooltip(true, null, false, true));
-        Equal(models + "\n\nGathering estimates use average yields.\n\n" + fallback,
-            ProductionPlanLabels.RequiredMaterialsTooltip(true, null, true, true));
+            ProductionPlanLabels.RequiredMaterialsTooltip(true, true));
 
         var recipeFallback = new ProductionChainNode(ProductionMaterialKind.Item, "Recipe", 1, 0, 0, 1, 0,
             "Recipe", 1, [], null, null, null, [], []) { HasConfidenceFallback = true };
@@ -258,9 +224,6 @@ internal static class ProductionModelTests
         Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { Gathering = new("Spot", null) }));
         Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { HasConfidenceFallback = false }));
         Equal(true, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback with { Ingredients = [averageGathering] }));
-        Equal(false, ProductionPlanLabels.UsesProductionBudgetFallback(averageGathering));
-        Equal(true, ProductionPlanLabels.UsesProductionBudgetFallback(recipeFallback with
-            { Ingredients = [recipeFallback with { HasProductionConfidenceFallback = true }] }));
     }
 
     private static void ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans()
@@ -283,6 +246,18 @@ internal static class ProductionModelTests
         Equal<TimeSpan?>(production, shopOnly.Total);
         Equal("Times exclude untimed acquisition, including manual shop transactions.", shopOnly.TotalTooltip);
 
+        const string potion = "Smithing timing uses equipped potion doses, then continues without the potion.";
+        var locked = recipe with
+        {
+            IsLocked = true, UnlockDuration = TimeSpan.FromSeconds(42),
+            UnlockTimingExclusion = "Preparation timing excludes time to meet unlock requirements.",
+            SmithingPotionTiming = potion
+        };
+        var full = ProductionPlanLabels.SummarizeTimings(locked with { Ingredients = [locked] });
+        Equal("Total", full.TotalHeading);
+        Equal<TimeSpan?>(production, full.Total);
+        Equal("Times exclude time to meet unlock requirements.\n\n" + potion, full.TotalTooltip);
+
         var pending = recipe with { PreparationDuration = null, TotalDuration = null };
         var known = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [recipe] });
         Equal("Known total", known.TotalHeading);
@@ -296,6 +271,12 @@ internal static class ProductionModelTests
         Equal("Known total", combined.TotalHeading);
         Equal("Known times exclude untimed acquisition, including passive Farming and Ranching and manual shop transactions and " +
             "obtaining and equipping additional sightings logs and obtaining and equipping additional lockpicks.", combined.TotalTooltip);
+
+        var knownLocked = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [shop, locked] });
+        Equal("Known total", knownLocked.TotalHeading);
+        Equal<TimeSpan?>(production + production, knownLocked.Total);
+        Equal("Known times exclude untimed acquisition, including manual shop transactions and time to meet unlock requirements.\n\n" +
+            potion, knownLocked.TotalTooltip);
 
         var unavailable = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [passive] });
         Equal<TimeSpan?>(null, unavailable.Preparation);
@@ -452,8 +433,8 @@ internal static class ProductionModelTests
         Equal<string?>(bonuses, ProductionPlanLabels.UpgradePreparationTooltip(false, null, bonuses));
         Equal<string?>($"This plan assumes you meet the listed requirements.\n\n{exclusion}\n\n{bonuses}",
             ProductionPlanLabels.UpgradePreparationTooltip(true, exclusion, bonuses));
-        Equal("Stock / Required", ProductionPlanLabels.MaterialQuantityHeading(estimated: false));
-        Equal("Stock / Est. required", ProductionPlanLabels.MaterialQuantityHeading(estimated: true));
+        Equal("Available / Required", ProductionPlanLabels.MaterialQuantityHeading(estimated: false));
+        Equal("Available / Est. required", ProductionPlanLabels.MaterialQuantityHeading(estimated: true));
     }
 
     private static void EquipmentUpgradeDropOddsPairPercentageWithEquivalentOdds()

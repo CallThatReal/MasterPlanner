@@ -126,6 +126,7 @@ internal static class ProductionConfidenceBudget
         return expected with
         {
             Materials = materials, Outputs = outputs, CraftsRequired = budgetAttempts, Brewing = brewing,
+            ExpectedCrafts = budgetAttempts,
             ProductionDuration = duration, DataGaps = gaps
         };
 

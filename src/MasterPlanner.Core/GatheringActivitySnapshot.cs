@@ -1,6 +1,7 @@
 // Copyright (C) 2026 MasterPlanner contributors.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System;
 using System.Collections.Generic;
 using MasterPlanner.Core;
 
@@ -30,10 +31,27 @@ public sealed record MiningCycle(double? RawBreakChance, double? RawMinimumProsp
 {
     public MiningRewards? Rewards { get; init; }
     public MiningSightingsLogs? SightingsLogs { get; init; }
+    public double? InitialProspecting { get; init; }
+    public string? RewardItemId { get; init; }
+    public MiningConsumableLimit? Consumable { get; init; }
 }
 
 public sealed record MiningRewards(decimal PrimarySellValueGp, IReadOnlyList<GatheringReward> Entries, string? Limitation = null);
-public sealed record MiningSightingsLogs(string ItemId, long Equipped);
+public sealed record MiningSightingsLogs(string ItemId, long Equipped, double? Preservation = 0);
+public sealed record MiningConsumableLimit(string ItemId, long Equipped, long GuaranteedHits)
+{
+    public bool ConsumedOnBreak { get; init; }
+    public int MaximumSpendPerHit { get; init; } = 1;
+    public double? Preservation { get; init; }
+    public MiningDepletedStats? Depleted { get; init; }
+
+    internal double CoveredActions(bool noPreservation)
+    {
+        var preservation = noPreservation ? 0 : Preservation ?? 0;
+        return DiscreteRewardStoppingTime.ExpectedActionsBeforeDepletion(Equipped, preservation);
+    }
+}
+public sealed record MiningDepletedStats(double Interval, double BreakXp, int Quantity, double Doubling, MiningCycle Cycle);
 
 public sealed record HuntingCycle(
     double? RawSurveyInterval,
@@ -144,11 +162,18 @@ public sealed record GatheringActivitySnapshot(
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     public HuntingTrapAcquisition? TrapAcquisition { get; init; }
     public string? TimingLimitation { get; init; }
+    public FishingTrainingMethod? FishingTraining { get; init; }
 }
+
+public sealed record FishingTrainingMethod(string ActivityId, double CurrentXp, double CapXp, double UnlockXp,
+    double XpPerCast, double MillisecondsPerCast);
+
+public sealed record MiningRewardPhases(string ItemId, TimeSpan Equipped, TimeSpan AfterDepletion);
 
 public sealed record GatheringActivityEstimate(string ActivityId, long? CyclesRequired)
 {
     public GatheringSourceIdentity? Identity { get; init; }
+    public MiningRewardPhases? MiningPhases { get; init; }
     public bool UsesHuntingBait { get; init; }
     public bool IsApproximate { get; init; }
     public double? AgilityPaidEntries { get; init; }

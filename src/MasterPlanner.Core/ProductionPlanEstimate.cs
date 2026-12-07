@@ -32,6 +32,7 @@ public sealed record ProductionEstimate(
     IReadOnlyList<ProductionDataGap> DataGaps)
 {
     public long? CraftsRequired { get; init; }
+    internal decimal? ExpectedCrafts { get; init; }
     public BrewingEstimate? Brewing { get; init; }
     public IReadOnlyList<ProductionOutputEstimate>? Outputs { get; init; }
 }

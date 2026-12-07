@@ -24,6 +24,7 @@ public sealed record RecipeRequirement(string Description, bool IsOr, bool IsMet
 
     // Set only for a native minimum level outside an OR clause.
     public int? ConjunctiveMinimumLevel { get; init; }
+    public double? FishingUnlockXp { get; init; }
     public RecipeConditionIdentity? ConditionIdentity { get; init; }
 
     // A group's first row can have a native IsOr flag even though it has no preceding alternative.
