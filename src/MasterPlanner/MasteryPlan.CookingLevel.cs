@@ -33,8 +33,9 @@ internal sealed partial class MasteryPlan
         request.CookingThresholds = Enumerable.Range(experience.Level, request.LevelCap - experience.Level + 1)
             .Select(level => new ProductionChainCalculator.CookingLevelThreshold(level, experience.Table.GetXpForLevel(level))).ToArray();
         var equipped = ReadEquipment();
-        request.CurrentCookingSupplies = () => ReadEquipment().Select(row => (row.Item.Id, row.Quantity))
-            .SequenceEqual(equipped.Select(row => (row.Item.Id, row.Quantity)));
+        var supplySnapshot = new LevelSupplySnapshot(SupplyBalances(equipped));
+        request.Supplies = supplySnapshot;
+        request.CaptureProfileIsCurrent = () => supplySnapshot.MatchesProfile(SupplyBalances(ReadEquipment()));
         foreach (var recipe in request.Objective.Recipes!.OfType<CookingRecipe>())
         {
             var groups = ArtisanRecipeReader.RequirementGroups(recipe, false)
@@ -112,5 +113,9 @@ internal sealed partial class MasteryPlan
             skill.Toolbelt.Config.ToolbeltSlots.Select(definition => skill.Toolbelt.TryGetActiveSlot(definition, out var slot) ? slot : null)
                 .Where(slot => slot?.Quantity > 0 && slot.Equipped?.Toolbelt.ConsumesOn is { Count: > 0 })
                 .Select(slot => (slot!.Equipped!.Item, slot.Quantity, slot.Equipped.Toolbelt.ConsumesOn!.ToArray())).ToArray();
+
+        static (string Id, int Quantity, double? Preservation)[] SupplyBalances(
+            IEnumerable<(GamesByMalcs.Melvor2.Data.Items.Item Item, int Quantity, GamesByMalcs.Melvor2.Triggers.Trigger[] Triggers)> equipment) =>
+            equipment.Select(row => (row.Item.Id, row.Quantity, (double?)null)).ToArray();
     }
 }

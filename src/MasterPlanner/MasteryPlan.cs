@@ -63,7 +63,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     private sealed record Objective(string Title, string? ItemId = null, string? ItemGainedRecipeId = null,
         ICategorizedRecipe<RecipeCategory>[]? Recipes = null, bool ShowRecipeChoice = false,
         GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null,
-        int? FiremakingLevel = null, int? CookingLevel = null, bool CookingGold = false, int? SmithingLevel = null, bool SmithingGold = false, bool SmithingCompletion = false);
+        int? FiremakingLevel = null, int? CookingLevel = null, bool CookingGold = false, int? SmithingLevel = null, bool SmithingGold = false, bool SmithingCompletion = false, int? StepArtisanLevel = null, bool StepArtisanRanking = false);
     private sealed record EquipmentObjective(Item Item, EquipmentMastery.Acquisition Route)
     {
         internal bool ShopOnly => Route == EquipmentMastery.Acquisition.Shop;
@@ -348,7 +348,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                     if (equipment || FindCookingRecipes(task).Any() || FindArtisanGoalRecipes(task).Any() || FindHerbloreRecipes(task).Any() ||
                         FindFiremakingRecipes(task).Any() || FindValueRecipes(task).Any() || IsGatheringGoal(task) ||
                         ReadThievingObjective(task) is not null || ReadAgilityObjective(task) is not null ||
-                        ReadWoodcuttingLevelObjective(task) is not null || ReadFiremakingLevelObjective(task) is not null || ReadCookingLevelObjective(task) is not null || ReadSmithingLevelObjective(task) is not null ||
+                        ReadWoodcuttingLevelObjective(task) is not null || ReadFiremakingLevelObjective(task) is not null || ReadCookingLevelObjective(task) is not null || ReadSmithingLevelObjective(task) is not null || ReadStepArtisanLevelObjective(task) is not null ||
                         ReadFishingLevelObjective(task) is not null || ReadMiningLevelObjective(task) is not null || ReadMiningGeodeObjective(task) is not null ||
                         ReadWoodcuttingStickObjective(task) is not null ||
                         FindArtisanItemObjective(task) is not null)
@@ -705,7 +705,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             }
 
             if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ?? ReadFiremakingLevelObjective(task) ??
-                 ReadFishingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
+                 ReadFishingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadStepArtisanLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
                  ReadWoodcuttingStickObjective(task) ??
                  ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
                 return;
@@ -1134,7 +1134,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     }
 
     private static bool OffersRecommendedRecipe(Objective objective) =>
-        objective.CookingLevel.HasValue || objective.CookingGold || objective.SmithingLevel.HasValue || objective.SmithingGold || objective.SmithingCompletion ||
+        objective.CookingLevel.HasValue || objective.CookingGold || objective.SmithingLevel.HasValue || objective.SmithingGold || objective.SmithingCompletion || objective.StepArtisanLevel.HasValue || objective.StepArtisanRanking ||
         objective.ShowRecipeChoice && objective.Recipes is [FiremakingRecipe, ..];
 
     private bool UsesRecommendedRecipe(string id, Objective objective) => OffersRecommendedRecipe(objective) &&
@@ -1144,7 +1144,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     {
         var compareCompleteRoutes = UsesRecommendedRecipe(id, objective);
         if (task.IsComplete || !objective.ShowRecipeChoice || objective.Recipes is not { Length: > 0 } recipes ||
-            (recipes.Length < 2 && !objective.CookingGold && !objective.SmithingGold) ||
+            (recipes.Length < 2 && !objective.CookingGold && !objective.SmithingGold && !objective.StepArtisanRanking) ||
             _recipeSelection.Restore(id, recipes.Select(recipe => recipe.Id).ToArray(), -1) >= 0 ||
             (!compareCompleteRoutes && task.Task.Goal is not (CookRecipeGoal or CreateRecipeGoal or CreateRecipeGoalCategoryGoal or CompleteStepGoal or GainItemGoal)) ||
             ReadTarget(task, objective, recipes[_selectedRecipe]) is not { Quantity: > 0 } target ||
@@ -1165,16 +1165,14 @@ internal sealed partial class MasteryPlan(ModContext context)
     private static IEnumerable<ProductionPlanRequest?> CaptureRecipeRanking(RecipeRankingRequest request,
         ICategorizedRecipe<RecipeCategory>[] recipes)
     {
-        if (request.Fallback.Target.SourceSkillId == "MelvorBase:Smithing" &&
-            FindSmithing(request.Game) is { } skill)
-            request.SmithingEquipped = EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill);
+        request.SmithingEquipped = ReadRankedArtisanSupplies(request.Game, request.Fallback.Target.SourceSkillId);
 
         for (var index = 0; index < recipes.Length; index++)
         {
             var recipe = recipes[index];
             if (!IsLocked(recipe) && ReadTarget(request.Task, request.Objective, recipe) is { Quantity: > 0 } target)
                 foreach (var variant in SmithingGpVariants(request.Task, recipe, target, request.AnvilOverride))
-                    request.Candidates.Add(new(index, variant));
+                    request.Candidates.Add(RankArtisanCandidate(request.Game, recipe, index, variant));
             yield return null;
         }
         if (!request.CompareCompleteRoutes && request.Candidates.Count < 2)
@@ -1224,7 +1222,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                         request.Objective.Recipes!.Select((recipe, index) => (recipe, index))
                             .Where(option => !IsLocked(option.recipe)).Select(option => option.index)
                             .SequenceEqual(request.Candidates.Select(candidate => candidate.Index).Distinct())) &&
-                        (request.SmithingStock is null || SmithingStockIsCurrent(request.Game, request.SmithingStock));
+                        (request.SmithingStock is null || ArtisanStockIsCurrent(request.Game, request.SmithingStock, true, request.Fallback.Target.SourceSkillId));
                     StopRecipeRanking();
                     if (current && evaluation?.Unchanged == true)
                         _window?.ShowContent();
@@ -1238,8 +1236,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                             _lastRecommendedRecipeInputs = evaluation!.Inputs;
                         SetArtisanOptions(view, request.Objective);
                         RenderRecipeResult(view, request.Game, request.Task, request.Objective.Recipes![_selectedRecipe],
-                            result.Candidate.Target, result.Estimate, request.CompareCompleteRoutes
-                                ? result.IsRecommended ? "Recommended recipe" : "Fallback recipe" : null);
+                            result.Candidate.Target, result.Estimate, showFallback: request.CompareCompleteRoutes && !result.IsRecommended);
                         window.ShowContent();
                     }
                     else
@@ -1250,8 +1247,8 @@ internal sealed partial class MasteryPlan(ModContext context)
                 return;
             if (!IsCurrentRecipeRanking(pending) ||
                 (pending.Capture is not null && pending.SmithingEquipped is { } captured &&
-                    (FindSmithing(pending.Game) is not { } skill ||
-                        !captured.SequenceEqual(EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill)))))
+                    (ReadRankedArtisanSupplies(pending.Game, pending.Fallback.Target.SourceSkillId) is not { } equippedNow ||
+                        !captured.SequenceEqual(equippedNow))))
             {
                 StopRecipeRanking();
                 RefreshPlan(GameAccess.CurrentGame);
@@ -1286,6 +1283,9 @@ internal sealed partial class MasteryPlan(ModContext context)
             {
                 var inputs = automatic ? ProductionChainCalculator.CaptureInputs(snapshot,
                     candidates.Length > 0 ? candidates.Select(candidate => candidate.Target).ToArray() : [fallback.Target], token) : null;
+                if (inputs is not null)
+                    inputs = inputs.Concat(candidates.Select(candidate =>
+                        (object?)(candidate.EffectiveCompletionXp, candidate.ExpectedGpPerCraft))).ToArray();
                 if (inputs is not null && previous?.SequenceEqual(inputs) == true)
                     return new RecipeRankingResult(null, inputs, Unchanged: true);
                 return new RecipeRankingResult(ProductionChainCalculator.RankRecipes(snapshot, candidates, token,
@@ -1633,7 +1633,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             _nextCheck = Time.GetTicksMsec() + CheckInterval;
             window.SetRefreshVisible(true);
             window.SetRefreshEnabled(true);
-            if (selection.Objective.FiremakingLevel is not null || selection.Objective.CookingLevel is not null || selection.Objective.SmithingLevel is not null)
+            if (selection.Objective.FiremakingLevel is not null || selection.Objective.CookingLevel is not null || selection.Objective.SmithingLevel is not null || selection.Objective.StepArtisanLevel is not null)
             {
                 RefreshFiremakingLevel(game, selection.Task, selection.Objective);
                 return;
@@ -1779,7 +1779,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             var bestEstimate = ranked?.Estimate ?? ProductionChainCalculator.Calculate(request).Expected;
             _lastInputs = null;
             RenderRecipeResult(view, game, selection.Task, selectedRecipe, bestTarget, bestEstimate,
-                UsesRecommendedRecipe(selection.Id, selection.Objective) ? "Fallback recipe" : null);
+                showFallback: UsesRecommendedRecipe(selection.Id, selection.Objective));
             _lastInputs = inputs;
             window.ShowContent();
         }
@@ -1804,7 +1804,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     }
 
     private static void RenderRecipeResult(ProductionPlanView view, Game game, ActiveMasteryGuildTask task,
-        ICategorizedRecipe<RecipeCategory>? recipe, ProductionTarget target, ProductionChainNode estimate, string? routeLabel = null)
+        ICategorizedRecipe<RecipeCategory>? recipe, ProductionTarget target, ProductionChainNode estimate, bool showFallback = false)
     {
         var anvil = SmithingAnvilCredit(task, recipe);
         view.SetSacrificialAnvil(anvil is not null, eligible: anvil is not null, selected: target.SacrificialAnvil is not null);
@@ -1812,16 +1812,16 @@ internal sealed partial class MasteryPlan(ModContext context)
             task.ActiveGoal is { } progress ? Math.Max(0, progress.MaxProgress - progress.CurrentProgress) : (double?)null;
         var note = task.ActiveGoal switch
         {
-            ActiveCreateRecipeGoalCategoryGoal when target.Unit == ProductionTargetUnit.CompletedCrafts =>
-                "This estimate counts each craft once. Whether doubled equipment counts twice is unconfirmed.",
             _ when task.Task.Goal is GainItemValueGoal => remainingSmithingGp is null
                 ? "Uses base sell value and includes doubled items." : null,
-            _ when routeLabel is not null && recipe is not null => $"{routeLabel} · {recipe.DisplayName.Text}",
+            _ when showFallback && recipe is not null => $"Fallback recipe · {recipe.DisplayName.Text}",
             _ => null
         };
         view.Render(game, target, estimate, recipe is HerbloreRecipe, note,
             recipe is not null ? ProductionPlanView.GetRecipeIcon(recipe) : null, isBurn: task.Task.Goal is BurnRecipeGoal,
-            remainingSmithingGp: remainingSmithingGp);
+            remainingSmithingGp: remainingSmithingGp,
+            exactCompletions: task.Task.Goal is CreateRecipeGoal { UseOutputQuantity: false } &&
+                target.Unit == ProductionTargetUnit.CompletedCrafts);
     }
 
     private static bool IsGatheringGoal(ActiveMasteryGuildTask task) => task.ActiveGoal is not null &&
@@ -2361,8 +2361,10 @@ internal sealed partial class MasteryPlan(ModContext context)
         {
             var cookingGold = task.Task.Goal is GainItemValueGoal { Component: CookingActionComponent };
             var smithingGold = task.Task.Goal is GainItemValueGoal { Component.Entity: SmithingEntity };
+            var craftingGold = task.Task.Goal is GainItemValueGoal { Component.Entity: CraftingEntity or FletchingEntity or RunecraftingEntity };
             return new Objective("Create products worth GP", Recipes: valueRecipes,
-                ShowRecipeChoice: cookingGold || smithingGold || valueRecipes.Length > 1, CookingGold: cookingGold, SmithingGold: smithingGold);
+                ShowRecipeChoice: cookingGold || smithingGold || craftingGold || valueRecipes.Length > 1,
+                CookingGold: cookingGold, SmithingGold: smithingGold, StepArtisanRanking: craftingGold);
         }
 
         var recipes = FindCookingRecipes(task).ToArray();
@@ -2395,12 +2397,13 @@ internal sealed partial class MasteryPlan(ModContext context)
                     createGoal.Component.Entity.DisplayName.Text);
             return new Objective(ProductionPlanLabels.CreateTitle(name, createGoal.UseOutputQuantity), Recipes: artisanRecipes,
                 ShowRecipeChoice: createGoal.Recipe is null && artisanRecipes.Length > 1,
-                SmithingCompletion: createGoal.Component.Entity is SmithingEntity && artisanRecipes.Length > 1);
+                SmithingCompletion: createGoal.Component.Entity is SmithingEntity && artisanRecipes.Length > 1,
+                StepArtisanRanking: createGoal.Component.Entity is (CraftingEntity or RunecraftingEntity) && artisanRecipes.Length > 1);
         }
         if (artisanRecipes.Length > 0 && task.Task.Goal is CreateRecipeGoalCategoryGoal taggedGoal)
         {
             return new Objective($"Create {taggedGoal.GoalCategory.DisplayName.Text}", Recipes: artisanRecipes,
-                ShowRecipeChoice: artisanRecipes.Length > 1);
+                ShowRecipeChoice: artisanRecipes.Length > 1, StepArtisanRanking: artisanRecipes.Length > 1);
         }
 
         var brewingRecipes = FindHerbloreRecipes(task).ToArray();
@@ -2428,10 +2431,15 @@ internal sealed partial class MasteryPlan(ModContext context)
                     ItemId: targetItem.Id, Recipes: firemakingRecipes, ShowRecipeChoice: firemakingRecipes.Length > 1);
         }
 
-        return FindArtisanItemObjective(task) is { } match
-            ? new Objective($"Gain {match.Item.DisplayName.GetPluralText(2)} from {match.Skill.DisplayName.Text}",
-                ItemId: match.Item.Id, ItemGainedRecipeId: match.RecipeId)
-            : null;
+        if (FindArtisanItemObjective(task) is not { } match)
+            return null;
+        var action = match.Skill switch { FletchingEntity fletching => fletching.Action, RunecraftingEntity rune => rune.Action, _ => null };
+        var outputRecipes = action is not null && match.RecipeId is null
+            ? FindEligibleRecipes(action.Config.Recipes, default, match.Item.Id).ToArray() : [];
+        return new Objective($"Gain {match.Item.DisplayName.GetPluralText(2)} from {match.Skill.DisplayName.Text}",
+            ItemId: match.Item.Id, ItemGainedRecipeId: match.RecipeId,
+            Recipes: outputRecipes.Length > 1 ? outputRecipes : null,
+            ShowRecipeChoice: outputRecipes.Length > 1, StepArtisanRanking: outputRecipes.Length > 1);
     }
 
     private static string ProductTitle(ArtisanRecipe recipe) =>
@@ -2587,7 +2595,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             return [];
 
         var recipes = FindEligibleRecipes(source.Config.Recipes, route.Eligibility, route.ItemId);
-        // The native goal has no quantity-mode flag. Only the Runes tag has verified quantity credit.
+        // Keep equipment tags scoped to actual equipment recipes. All tags credit native product quantity.
         return goal is CreateRecipeGoalCategoryGoal && route.Eligibility.GoalCategoryId != RuneGoalCategoryId
             ? recipes.Where(recipe => recipe.Products.First().Item.Capabilities.TryGet<EquipmentCapability>(out _))
             : recipes;
@@ -2702,8 +2710,8 @@ internal sealed partial class MasteryPlan(ModContext context)
                 ActiveCreateRecipeGoal creation => (creation.Component?.Entity?.Id,
                     creation.Goal.UseOutputQuantity ? ProductionTargetUnit.Items : ProductionTargetUnit.CompletedCrafts),
                 ActiveCreateRecipeGoalCategoryGoal tagged => (tagged.Component?.Entity?.Id,
-                    tagged.Goal.GoalCategory.Id == RuneGoalCategoryId ? ProductionTargetUnit.SingleProductItems :
-                        ProductionTargetUnit.CompletedCrafts),
+                    selectedRecipe is ArtisanRecipe { Products.Count: > 1 } ? ProductionTargetUnit.AggregateProductItems :
+                        ProductionTargetUnit.SingleProductItems),
                 ActiveBrewPotionCategoryGoal brew => (brew.Component?.Entity?.Id, ProductionTargetUnit.Items),
                 ActiveBrewPotionGroupGoal brew => (brew.Component?.Entity?.Id, ProductionTargetUnit.Items),
                 _ => (null, ProductionTargetUnit.Items)

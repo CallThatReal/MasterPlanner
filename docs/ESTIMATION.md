@@ -1,11 +1,12 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.4, which supports 1,558 of 3,253 assigned mastery objectives (47.89%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.5, which supports 1,576 of 3,253 assigned mastery objectives (48.45%).
 
 ## Contents
 
 - [General assumptions](#general-assumptions)
 - [Production calculations](#production-calculations)
+- [Fletching, Crafting and Runecrafting](#fletching-crafting-and-runecrafting)
 - [Cooking](#cooking)
 - [Smithing](#smithing)
 - [Firemaking](#firemaking)
@@ -18,7 +19,7 @@ Master Planner uses current character progress, inventory and effective game sta
 
 ## General assumptions
 
-Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. Production material budgeting uses the selected calculation model described below. Standalone gathering and other skill-specific estimates retain their own calculation methods; their conservative scenarios do not imply the production confidence targets.
+Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. Production material budgeting uses the selected calculation model described below. Where supported, the budget jointly models the stopping point for doubled output and whole-set preservation. Confidence targets and the requirement to fund the final craft are unchanged. Large or unsupported cases use bounded fallbacks. Expected preparation XP affects the timing forecast separately from confidence-based material requirements. Standalone gathering and other skill-specific estimates retain their own calculation methods; their conservative scenarios do not imply the production confidence targets.
 
 Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, manual shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
 
@@ -51,11 +52,17 @@ For supported fixed-quantity rewards, expected production time accounts for how 
 
 Each recipe uses its own effective stats. The planner budgets supported output and consumption variance, rounds preparation to complete batches, and allocates stock through one shared inventory ledger. It credits only surplus dependable under the budget, rather than treating average future preserved ingredients or doubled products as certain stock. Risk is allocated across distinct production batches to protect the whole supported plan; individual batch confidence is not automatically whole-plan confidence. Fixed shop and upgrade costs do not receive preservation discounts.
 
-Automatic material recommendations compare eligible Fishing spots and supported production, gathering and shop routes for the remaining shortage. Each comparison uses the same available stock, GP and finite supplies. A route can combine affordable purchases with other sources. Preparation for shop item costs can count toward the estimate. Time spent making manual shop purchases is excluded. When no accessible timed route qualifies, a known accessible untimed source can take precedence over a locked route. When only locked routes qualify, the planner compares acquisition for the full remaining shortage, using supported Fishing unlock estimates in the comparison where available. Native prerequisites stay visible and unknown unlock or acquisition time is excluded from known durations.
+Automatic material recommendations compare eligible Fishing spots and supported production, gathering and shop routes for the remaining shortage. Each comparison uses the same available stock, GP and finite supplies. A route can combine bank-funded production through multiple recipe steps with acquisition of the residual shortage. Eligible shop purchases can compete on known time even when current GP is short. The plan shows required GP and the shortfall. Time to earn the missing GP is excluded. Preparation for shop item costs can count toward the estimate. Time spent making manual shop purchases is excluded. When no accessible timed route qualifies, a known accessible untimed source can take precedence over a locked route. When only locked routes qualify, the planner compares acquisition for the full remaining shortage, using supported Fishing unlock estimates in the comparison where available. Native prerequisites stay visible and unknown unlock or acquisition time is excluded from known durations.
 
 Preparation time reflects the selected material budget. Expected production time for the objective continues to use current effective bonuses. The combined duration can change with the selected budget and does not express a completion-time percentile.
 
 The Required Materials tooltip explains the calculation models and indicates when gathering uses average yields. Where a material budget falls back, its estimate may fall short of the selected confidence target. Timing exclusions appear beside Total, Known total or the timing card the plan displays. Material symbols distinguish sufficient, short and unknown quantities. Preparation branches expand to show nested requirements and source choices. Firemaking, Cooking and Smithing level plans show actual owned quantities when banked materials are excluded, while the forecast leaves that stock unallocated.
+
+## Fletching, Crafting and Runecrafting
+
+Level plans cover 10, 30, 60, 80, 92 and 99. They project matching recipe unlocks, estimate expected preparation XP and can show progress from banked supplies. Other skill statistics use current values. Route search is bounded and can reuse training output in later stages. Supported equipped potions are forecast through depletion. Fletching and Crafting can use supported step-triggered effects, while Runecrafting models eligible completion-triggered effects. Unsupported combinations and some depletion interactions remain limited.
+
+Tagged Runecrafting equipment credits eligible item quantity including doubling. Ordinary recipe-completion objectives credit one completion. Rune Pack estimates use native recipe definitions, with independent live pack credit unverified.
 
 ## Cooking
 

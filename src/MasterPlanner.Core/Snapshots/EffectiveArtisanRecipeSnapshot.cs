@@ -29,6 +29,10 @@ public sealed record EffectiveArtisanRecipeStats(
 {
     public bool SkipOnEachStep { get; init; }
     public ProductionChainCalculator.SmithingStepSupply? SmithingSupply { get; init; }
+    public RuneOutputSupply? RuneSupply { get; init; }
+    public string? ConsumableTimingLimitation { get; init; }
     public CookingOutcomeSnapshot? Cooking { get; init; }
     public HerbloreBrewingSnapshot? Herblore { get; init; }
 }
+
+public sealed record RuneOutputSupply(string Id, long Quantity, double Preservation, RecipeProduct OrdinaryProduct, int BoostedQuantity);

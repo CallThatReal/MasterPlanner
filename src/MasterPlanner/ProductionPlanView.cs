@@ -83,10 +83,10 @@ internal sealed class ProductionPlanView
         HorizontalAlignment = HorizontalAlignment.Center,
         AutowrapMode = TextServer.AutowrapMode.WordSmart
     };
-    private const string SurvivalDisclaimer = "Food and survival are not estimated.";
+    private const string SurvivalDisclaimer = ProductionPlanLabels.SurvivalDisclaimer;
     private const string ThievingDamageWarning = "Failed attempts can deal damage.";
     private const string AgilityDamageWarning = "Failed obstacles can deal damage.";
-    private const string ThievingDamageGap = ThievingDamageWarning + " " + SurvivalDisclaimer;
+    private const string ThievingDamageGap = ProductionPlanLabels.ThievingDamageGap;
     private readonly VBoxContainer _staticLootSource = new() { Visible = false };
     private readonly Label _huntingRanking = new() { Text = "Finding best method...", Visible = false };
     internal sealed record DependencySource(EquipmentLootReader.Source Source, bool Unlocked, long? Stock,
@@ -412,9 +412,6 @@ internal sealed class ProductionPlanView
         }
         AddRequirements(acquisitionRequirements, chest ? "Dungeon access requirements" : "Acquisition requirements");
         AddRequirements(openingRequirements, "Chest opening requirements");
-        if (thieving?.Cycle.FailureCanDamage == true)
-            RegisterDamageWarning(ThievingDamageWarning);
-
         void AddRequirements(RecipeRequirementGroup? requirements, string title)
         {
             if (requirements is not { AreMet: false })
@@ -432,7 +429,7 @@ internal sealed class ProductionPlanView
     }
 
     private Control CreateDependencySources(Game game, DependencySources sources, string path,
-        IReadOnlyList<RecipeRequirement>? chestPrerequisites = null, bool thievingDamage = false)
+        IReadOnlyList<RecipeRequirement>? chestPrerequisites = null)
     {
         var panel = new VBoxContainer();
         panel.AddThemeConstantOverride("separation", 8);
@@ -474,8 +471,6 @@ internal sealed class ProductionPlanView
         void Show(DependencySource route)
         {
             ClearChildren(details);
-            _damageSections.Remove(details);
-            UpdateDamageFooter();
             var source = route.Source;
             var row = RowWithIcon(source.Artwork, MaterialIconSize);
             var labels = RowLabels(row);
@@ -500,8 +495,6 @@ internal sealed class ProductionPlanView
                     details.AddChild(BranchDivider(0.38f));
                     AddPrerequisiteRows(game, details, chestPrerequisites, "Acquisition requirements");
                 }
-                if (thievingDamage || route.ThievingOdds?.Cycle.FailureCanDamage == true)
-                    RegisterDamageWarning(ThievingDamageWarning, details);
                 return;
             }
             var chest = source.Unit == EquipmentLoot.Unit.ChestOpening;
@@ -808,7 +801,8 @@ internal sealed class ProductionPlanView
         (string Name, string Unit)? gathering = null, ThievingCycle? thieving = null, bool failureFreeHunting = false,
         bool baitRequiredHunting = false, bool omitTimings = false, RecipeRequirementGroup? equipRequirements = null,
         bool equipmentPlan = false, IReadOnlyDictionary<string, DependencySources>? dependencySources = null, Item? chestKey = null,
-        LevelProgress? levelProgress = null, MiningRewardPresentation? miningReward = null, double? remainingSmithingGp = null)
+        LevelProgress? levelProgress = null, MiningRewardPresentation? miningReward = null, double? remainingSmithingGp = null,
+        bool exactCompletions = false)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -852,8 +846,9 @@ internal sealed class ProductionPlanView
                 : "")
             : isBurn ? ProductionPlanLabels.RemainingBurns(target.Quantity)
             : remainingSmithingGp is { } gp ? $"Remaining {gp:N0} GP  ·  {actions}"
+            : exactCompletions ? $"Remaining {target.Quantity:N0}{unit}"
             : $"Remaining {target.Quantity:N0}{unit}  ·  {actions}", 13);
-        if (!upgrade)
+        if (!upgrade && !exactCompletions)
             targetAmounts.TooltipText += "\nLuck can change how many attempts you need.";
         targetLabels.AddChild(targetAmounts);
         AddRoutePrerequisites(targetLabels, expected, separateEquipRequirements: equipmentPlan);
@@ -867,7 +862,7 @@ internal sealed class ProductionPlanView
         {
             AddRareItemLocation(thieving?.Location);
             AddThievingLootOdds(thieving);
-            AddThievingDamageWarning();
+            AddDedicatedThievingDamageWarning();
             return;
         }
         if (thieving is not null)
@@ -939,27 +934,26 @@ internal sealed class ProductionPlanView
                     ? $"Drop chance per hit · {DropOdds(chance)}" : "Effective drop odds are unavailable."));
         }
         if (levelProgress?.Route is { Count: > 0 } route)
-            AddLevelRoute(route, levelProgress.Skill switch { "Cooking" => "cook", "Smithing" => "craft", _ => "action" },
-                levelProgress.Skill switch { "Cooking" => "cooks", "Smithing" => "crafts", _ => "actions" });
+            AddLevelRoute(route, levelProgress.Skill switch { "Cooking" => "cook", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" => "craft", _ => "action" },
+                levelProgress.Skill switch { "Cooking" => "cooks", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" => "crafts", _ => "actions" });
         if (!timedUpgrade && lockedNote)
             _breakdown.AddChild(WrappedText(ProductionPlanLabels.LockedPlanAssumption));
         if (progressNote is not null)
             _breakdown.AddChild(WrappedText(progressNote));
         const string agilityDamage = AgilityDamageWarning + " " + SurvivalDisclaimer;
-        var visibleGaps = expected.DataGaps.Where(gap => gap.Reason != ThievingDamageGap &&
+        var visibleGaps = ProductionPlanLabels.WithoutThievingDamage(expected.DataGaps).Where(gap =>
             (!agility || gap.Reason != agilityDamage) &&
             (thieving is null || gap.Reason != koExclusion)).ToArray();
-        AddThievingDamageWarning();
+        AddDedicatedThievingDamageWarning();
         if (agility && expected.DataGaps.Any(gap => gap.Reason == agilityDamage))
             RegisterDamageWarning(AgilityDamageWarning);
         if (visibleGaps.Length > 0)
             _breakdown.AddChild(WrappedText(string.Join("\n", visibleGaps.Select(gap => gap.Reason))));
 
-        void AddThievingDamageWarning()
+        void AddDedicatedThievingDamageWarning()
         {
-            if (thieving?.FailureCanDamage != true && !expected.DataGaps.Any(gap => gap.Reason == ThievingDamageGap))
-                return;
-            RegisterDamageWarning(ThievingDamageWarning);
+            if (thieving is not null && (thieving.FailureCanDamage || expected.DataGaps.Any(gap => gap.Reason == ThievingDamageGap)))
+                RegisterDamageWarning(ThievingDamageWarning);
         }
 
         if (gathering is not null && expected.Ingredients is not { Count: > 0 })
@@ -991,7 +985,7 @@ internal sealed class ProductionPlanView
         for (var index = 0; index < materials.Count; index++)
         {
             if (index != 0)
-                _breakdown.AddChild(new HSeparator());
+                _breakdown.AddChild(MaterialBranchDivider(_breakdown));
 
             // Each top-level material gets the same branch container, including passive leaves.
             var branch = new VBoxContainer();
@@ -1019,7 +1013,7 @@ internal sealed class ProductionPlanView
             var labels = RowLabels(row);
             var nameLabel = NameLabel(name);
             var gaps = node.PassiveAcquisitionSource is not null && node.RecipeId is null
-                ? [] : node.DataGaps.Where(gap => gap.Reason != ThievingDamageGap).ToArray();
+                ? [] : ProductionPlanLabels.WithoutThievingDamage(node.DataGaps).ToArray();
             if (gaps.Length > 0)
                 nameLabel.TooltipText = name + "\n" + string.Join("\n", gaps.Select(gap => gap.Reason));
             labels.AddChild(nameLabel);
@@ -1036,9 +1030,6 @@ internal sealed class ProductionPlanView
                 availableSources.Routes.Count > 0)
                 sources = availableSources;
             var chestSource = chestKey is not null && sources?.Routes[0].Source.Unit == EquipmentLoot.Unit.Thieving;
-            var thievingDamage = node.DataGaps.Any(gap => gap.Reason == ThievingDamageGap);
-            if (thievingDamage && !chestSource)
-                RegisterDamageWarning(ThievingDamageWarning, labels);
             var activity = sources is null && node.Gathering?.Identity is { } identity ? ProductionPlanLabels.Gathering(identity, name) : null;
             if ((activity ?? node.UntimedAcquisitionSource ?? node.PassiveAcquisitionSource) is { } source)
                 note = note is null ? source : $"{note}  ·  {source}";
@@ -1196,8 +1187,7 @@ internal sealed class ProductionPlanView
                 var prerequisites = chestSource && chestKey is not null
                     ? ProductionPlanLabels.ChestAccessRequirements(node.Prerequisites, chestKey.Id, chestKey.DisplayName.GetPluralText(1))
                     : null;
-                acquisition.AddChild(CreateDependencySources(game, sources, node.DependencyPath ?? path, prerequisites,
-                    chestSource && thievingDamage));
+                acquisition.AddChild(CreateDependencySources(game, sources, node.DependencyPath ?? path, prerequisites));
                 details!.AddChild(acquisition);
             }
 
@@ -1266,9 +1256,9 @@ internal sealed class ProductionPlanView
         }
     }
 
-    private void RegisterDamageWarning(string message, VBoxContainer? section = null)
+    private void RegisterDamageWarning(string message)
     {
-        _damageSections[section ?? _breakdown] = message;
+        _damageSections[_breakdown] = message;
         UpdateDamageFooter();
     }
 
@@ -1356,7 +1346,7 @@ internal sealed class ProductionPlanView
         const string infoIcon = "res://Assets/Icons/info.png";
         if (parchment)
             AddonWindow.ApplyParchmentHeading(title);
-        if (tooltip is null)
+        if (string.IsNullOrWhiteSpace(tooltip))
             return title;
         if (constrainTooltip)
         {
@@ -1578,6 +1568,64 @@ internal sealed class ProductionPlanView
         CustomMinimumSize = new Vector2(0, 1),
         MouseFilter = Control.MouseFilterEnum.Ignore
     };
+
+    private static Control MaterialBranchDivider(Control themeOwner)
+    {
+        const string themeType = nameof(HSeparator);
+        var native = themeOwner.GetThemeStylebox("separator", themeType) as StyleBoxLine;
+        var thickness = Math.Max(1, native?.Thickness ?? 1);
+        var color = native?.Color ?? ConnectorColor;
+        var divider = new Control
+        {
+            CustomMinimumSize = new Vector2(0, Math.Max(thickness, themeOwner.GetThemeConstant("separation", themeType))),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        Rect2 bounds = default;
+        SceneTree? tree = null;
+        divider.TreeEntered += () =>
+        {
+            tree = divider.GetTree();
+            tree.ProcessFrame += RefreshStroke;
+        };
+        divider.TreeExiting += () =>
+        {
+            if (tree is not null)
+                tree.ProcessFrame -= RefreshStroke;
+            tree = null;
+        };
+        divider.Resized += RefreshStroke;
+        divider.Draw += () =>
+        {
+            bounds = StrokeBounds();
+            if (bounds.HasArea())
+                divider.DrawRect(bounds, color);
+        };
+        return divider;
+
+        void RefreshStroke()
+        {
+            if (!divider.IsVisibleInTree())
+                return;
+            var next = StrokeBounds();
+            if (bounds == next)
+                return;
+            bounds = next;
+            divider.QueueRedraw();
+        }
+
+        Rect2 StrokeBounds()
+        {
+            // Align in the viewport receiving the clip, including canvas stretch. Window
+            // placement, scrolling and container relayout can change this without resizing the divider.
+            var viewport = divider.GetViewportTransform() * divider.GetGlobalTransform();
+            var scale = viewport.Y.Y;
+            if (!(scale > 0) || !float.IsFinite(scale))
+                return default;
+            var (top, height) = ProductionPlanLabels.MaterialDividerStroke(divider.Size.Y / 2, viewport.Origin.Y, scale, thickness);
+            return new Rect2(0, top, divider.Size.X, height);
+        }
+    }
 
     private Label NameLabel(string value) => TruncatedText(value, 14, bold: true);
 

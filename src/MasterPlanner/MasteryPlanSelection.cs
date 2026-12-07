@@ -33,6 +33,37 @@ internal sealed class MasteryRecipeSelection
     }
 }
 
+internal sealed class LevelSupplySnapshot(IReadOnlyList<(string Id, int Quantity, double? Preservation)> supplies)
+{
+    internal bool MatchesProfile(IReadOnlyList<(string Id, int Quantity, double? Preservation)> current) =>
+        supplies.Count == current.Count && supplies.Zip(current).All(row =>
+            row.First.Id == row.Second.Id && row.First.Preservation == row.Second.Preservation);
+
+    internal void AddCacheInputs(List<object?> inputs)
+    {
+        inputs.Add(supplies.Count);
+        foreach (var supply in supplies)
+            inputs.Add(supply);
+    }
+
+    internal EffectiveArtisanRecipeStats WithCapturedQuantities(EffectiveArtisanRecipeStats stats)
+    {
+        if (stats.SmithingSupply is { } step && Quantity(step.Id) is { } steps)
+            stats = stats with { SmithingSupply = step with { Quantity = steps } };
+        if (stats.RuneSupply is { } rune && Quantity(rune.Id) is { } runes)
+            stats = stats with { RuneSupply = rune with { Quantity = runes } };
+        return stats;
+    }
+
+    private int? Quantity(string id)
+    {
+        foreach (var supply in supplies)
+            if (supply.Id == id)
+                return supply.Quantity;
+        return null;
+    }
+}
+
 internal sealed class EquipmentMastery
 {
     internal enum State { Complete, Equipped, Banked, Missing, Unknown }

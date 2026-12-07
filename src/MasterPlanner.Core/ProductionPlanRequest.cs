@@ -10,7 +10,7 @@ using MasterPlanner.Core;
 
 namespace MasterPlanner.Core;
 
-public enum ProductionTargetUnit { Items, CompletedCrafts, CreditedSteps, SingleProductItems }
+public enum ProductionTargetUnit { Items, CompletedCrafts, CreditedSteps, SingleProductItems, AggregateProductItems }
 public enum CalculationModel { Expected, Conservative, NoPreservation, NoPreservationOrDoubling }
 public enum UpgradeRouteKind { Recipe, Gathering, Shop, Upgrade, Passive, Combat }
 
