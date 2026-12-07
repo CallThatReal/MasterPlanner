@@ -13,7 +13,7 @@ internal static class ProductionPlanLabels
     internal static int OptionIndex(int index, int count) => index >= 0 && index < count ? index : -1;
     internal static string OptionTooltip<T>(IReadOnlyList<T> options, int index, Func<T, string> label, string placeholder) =>
         OptionIndex(index, options.Count) < 0 ? placeholder : label(options[index]);
-    internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Stock / Est. required" : "Stock / Required";
+    internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Available / Est. required" : "Available / Required";
     internal const string OwnedMaterialHeading = "Owned / Est. required";
     internal const string BankedMaterialsExcluded = "Banked materials excluded from this plan.";
     internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks. Production time includes failed attempts.";
@@ -71,130 +71,9 @@ internal static class ProductionPlanLabels
         return rows;
     }
 
-    internal static IReadOnlyList<ProductionChainNode> ConsolidateLevelMaterials(IReadOnlyList<ProductionChainNode> materials)
-    {
-        var result = new List<ProductionChainNode>();
-        foreach (var group in materials.GroupBy(node => (node.Kind, node.Id)))
-        {
-            var rows = group.ToArray();
-            if (rows.Length == 1)
-            {
-                result.Add(WithChildren(rows[0]));
-                continue;
-            }
-            var used = Sum(rows.Select(node => node.InventoryUsed));
-            var surplus = rows.Sum(node => node.ProjectedSurplusUsed);
-            var last = rows[^1];
-            var remaining = last.AvailableStock - last.InventoryUsed - last.ProjectedSurplusUsed;
-            var available = remaining is { } left ? used + surplus + Math.Max(0, left) : null;
-            var acquired = rows.Where(node => node.ShortageQuantity != 0).ToArray();
-            var branches = new List<List<ProductionChainNode>>();
-            foreach (var node in acquired)
-            {
-                var match = branches.FirstOrDefault(branch => SameMethod(branch[0], node));
-                if (match is null)
-                    branches.Add([node]);
-                else
-                    match.Add(node);
-            }
-            var basis = branches.Count switch
-            {
-                0 => WithChildren(rows[0]),
-                1 => MergeBranch(branches[0]),
-                _ => new(group.Key.Kind, group.Key.Id, null, null, 0, null, null, null, null, null, null, null, null,
-                    branches.Select(branch => MergeBranch(branch) with
-                    { RequiredQuantity = Sum(branch.Select(node => node.ShortageQuantity)) }).ToArray(), [])
-            };
-
-            result.Add(basis with
-            {
-                RequiredQuantity = Sum(rows.Select(node => node.RequiredQuantity)),
-                InventoryUsed = used,
-                ProjectedSurplusUsed = surplus,
-                ShortageQuantity = Sum(rows.Select(node => node.ShortageQuantity)),
-                UnresolvedQuantity = Sum(rows.Select(node => node.UnresolvedQuantity)),
-                AvailableStock = available,
-                DataGaps = rows.SelectMany(node => node.DataGaps).Distinct().ToArray()
-            });
-        }
-        return result;
-
-        static ProductionChainNode WithChildren(ProductionChainNode node) => node.Ingredients is { Count: > 0 } children
-            ? node with { Ingredients = ConsolidateLevelMaterials(children) } : node;
-
-        static bool SameMethod(ProductionChainNode a, ProductionChainNode b) =>
-            a.IsLocked == b.IsLocked && a.IsAcquisitionBlocked == b.IsAcquisitionBlocked && a.UsesBaseStats == b.UsesBaseStats &&
-            a.HasConfidenceFallback == b.HasConfidenceFallback &&
-            a.HasProductionConfidenceFallback == b.HasProductionConfidenceFallback &&
-            a.Prerequisites.SequenceEqual(b.Prerequisites) && a.DataGaps.SequenceEqual(b.DataGaps) &&
-            a.ShopPurchase is null && b.ShopPurchase is null && a.Brewing is null && b.Brewing is null &&
-            a.MiningLogs is null && b.MiningLogs is null && a.Lockpicks is null && b.Lockpicks is null &&
-            a.SelectedRoute is null && b.SelectedRoute is null && a.UpgradeBatches is null && b.UpgradeBatches is null &&
-            a.PassiveAcquisitionSource == b.PassiveAcquisitionSource && a.UntimedAcquisitionSource == b.UntimedAcquisitionSource &&
-            (a.Gathering is { } gathering && b.Gathering is { } other &&
-                (gathering with { CyclesRequired = null }) == (other with { CyclesRequired = null }) &&
-                a.Ingredients is { Count: 0 } && b.Ingredients is { Count: 0 } ||
-             a.Gathering is null && b.Gathering is null && a.RecipeId is not null && a.RecipeId == b.RecipeId &&
-                a.Ingredients is not null && b.Ingredients is not null &&
-                a.Ingredients.Select(Key).ToHashSet().SetEquals(b.Ingredients.Select(Key)));
-
-        static (ProductionMaterialKind, string) Key(ProductionChainNode node) => (node.Kind, node.Id);
-
-        static ProductionChainNode MergeBranch(List<ProductionChainNode> branch)
-        {
-            var first = branch[0];
-            return branch.Count == 1 ? WithChildren(first) : first with
-            {
-                CraftsRequired = SumLong(branch.Select(node => node.CraftsRequired)),
-                Gathering = first.Gathering is { } gathering ? gathering with
-                { CyclesRequired = SumLong(branch.Select(node => node.Gathering!.CyclesRequired)) } : null,
-                Ingredients = ConsolidateLevelMaterials(branch.SelectMany(node => node.Ingredients!).ToArray())
-            };
-        }
-    }
-
-    internal static Dictionary<(ProductionMaterialKind, string), decimal?> CombinedLevelMaterialDemand(
-        IReadOnlyList<ProductionChainNode> materials)
-    {
-        var result = new Dictionary<(ProductionMaterialKind, string), decimal?>();
-        Visit(materials);
-        return result;
-        void Visit(IReadOnlyList<ProductionChainNode> nodes)
-        {
-            foreach (var node in nodes)
-            {
-                var key = (node.Kind, node.Id);
-                result[key] = result.GetValueOrDefault(key, 0) + node.RequiredQuantity;
-                if (node.Ingredients is { Count: > 0 } children)
-                    Visit(children);
-            }
-        }
-    }
-
-    private static decimal? Sum(IEnumerable<decimal?> values)
-    {
-        decimal? total = 0;
-        foreach (var value in values)
-            total += value;
-        return total;
-    }
-
-    private static long? SumLong(IEnumerable<long?> values)
-    {
-        long? total = 0;
-        foreach (var value in values)
-            total += value;
-        return total;
-    }
-
-    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, string? unavailablePreparation, bool usesAverageGatheringYields,
-        bool productionBudgetFallback = false) =>
-        TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null, unavailablePreparation,
-            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null,
-            showCalculationModel && productionBudgetFallback ? "The selected confidence target is not verified for all production materials." : null);
-
-    internal static bool UsesProductionBudgetFallback(ProductionChainNode node) =>
-        node.HasProductionConfidenceFallback || node.Ingredients?.Any(UsesProductionBudgetFallback) == true;
+    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, bool usesAverageGatheringYields) =>
+        TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null,
+            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null);
 
     internal static bool UsesAverageGatheringYields(ProductionChainNode node) =>
         node.HasConfidenceFallback && node.Gathering?.CyclesRequired > 0 ||
@@ -244,6 +123,9 @@ internal static class ProductionPlanLabels
         var hasMiningSupplies = false;
         var hasLockpickSupplies = false;
         var hasUntimedSource = false;
+        var excludesUnlocks = root.UnlockTimingExclusion is not null;
+        var smithingNotes = new List<string>();
+        AddSmithingNote(root);
         decimal? ticks = null;
         foreach (var ingredient in root.Ingredients ?? [])
             Visit(ingredient);
@@ -257,22 +139,30 @@ internal static class ProductionPlanLabels
             excludedSources.Add("obtaining and equipping additional sightings logs");
         if (hasLockpickSupplies)
             excludedSources.Add("obtaining and equipping additional lockpicks");
-        var excluded = excludedSources.Count == 0 ? "untimed acquisition" :
-            $"untimed acquisition, including {string.Join(" and ", excludedSources)}";
+        var exclusions = new List<string>();
+        if (excludedSources.Count > 0 || root.PreparationDuration is null || root.ShopPurchase is not null)
+            exclusions.Add(excludedSources.Count == 0 ? "untimed acquisition" :
+                $"untimed acquisition, including {string.Join(" and ", excludedSources)}");
+        if (excludesUnlocks)
+            exclusions.Add("time to meet unlock requirements");
+        var excluded = string.Join(" and ", exclusions);
+        var smithing = smithingNotes.Count == 0 ? null : string.Join("\n\n", smithingNotes);
 
         if (root.PreparationDuration is { } preparation && root.ShopPurchase is null)
             return new TimingSummary(preparation, root.TotalDuration, Partial: false,
-                excludedSources.Count > 0 ? $"Times exclude {excluded}." : null);
+                TooltipParagraphs(exclusions.Count > 0 ? $"Times exclude {excluded}." : null, smithing));
 
         if (ticks is null && hasUntimedSource && root.ProductionDuration is { } knownProduction)
-            return new TimingSummary(null, knownProduction, Partial: true, $"Known times exclude {excluded}.");
+            return new TimingSummary(null, knownProduction, Partial: true,
+                TooltipParagraphs($"Known times exclude {excluded}.", smithing));
         if (ticks is not { } knownTicks || knownTicks > long.MaxValue)
-            return new TimingSummary(null, null, Partial: false, $"Preparation time is unavailable. Production excludes {excluded}.");
+            return new TimingSummary(null, null, Partial: false,
+                TooltipParagraphs($"Preparation time is unavailable. Production excludes {excluded}.", smithing));
 
         var knownTotal = knownTicks + root.ProductionDuration?.Ticks;
         return new TimingSummary(TimeSpan.FromTicks((long)knownTicks),
             knownTotal is { } total && total <= long.MaxValue ? TimeSpan.FromTicks((long)total) : null,
-            Partial: true, $"Known times exclude {excluded}.");
+            Partial: true, TooltipParagraphs($"Known times exclude {excluded}.", smithing));
 
         void Visit(ProductionChainNode node)
         {
@@ -281,11 +171,19 @@ internal static class ProductionPlanLabels
             hasMiningSupplies |= node.MiningLogs?.RequiresManualReplenishment == true;
             hasLockpickSupplies |= node.Lockpicks?.RequiresManualReplenishment == true;
             hasUntimedSource |= node.UntimedAcquisitionSource is not null;
+            excludesUnlocks |= node.UnlockTimingExclusion is not null;
+            AddSmithingNote(node);
             // Stock-only rows have zero duration but do not establish a known preparation step.
             if ((node.RecipeId is not null || node.Gathering is not null) && node.ProductionDuration is { } duration)
                 ticks = ticks.GetValueOrDefault() + duration.Ticks;
             foreach (var child in node.Ingredients ?? [])
                 Visit(child);
+        }
+
+        void AddSmithingNote(ProductionChainNode node)
+        {
+            if (node.SmithingPotionTiming is { } note && !smithingNotes.Contains(note))
+                smithingNotes.Add(note);
         }
     }
 

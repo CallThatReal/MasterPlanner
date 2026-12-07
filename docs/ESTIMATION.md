@@ -1,12 +1,13 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.3, which supports 1,540 of 3,253 assigned mastery objectives (47.34%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.4, which supports 1,558 of 3,253 assigned mastery objectives (47.89%).
 
 ## Contents
 
 - [General assumptions](#general-assumptions)
 - [Production calculations](#production-calculations)
 - [Cooking](#cooking)
+- [Smithing](#smithing)
 - [Firemaking](#firemaking)
 - [Woodcutting](#woodcutting)
 - [Mining](#mining)
@@ -50,11 +51,11 @@ For supported fixed-quantity rewards, expected production time accounts for how 
 
 Each recipe uses its own effective stats. The planner budgets supported output and consumption variance, rounds preparation to complete batches, and allocates stock through one shared inventory ledger. It credits only surplus dependable under the budget, rather than treating average future preserved ingredients or doubled products as certain stock. Risk is allocated across distinct production batches to protect the whole supported plan; individual batch confidence is not automatically whole-plan confidence. Fixed shop and upgrade costs do not receive preservation discounts.
 
-Automatic material recommendations compare eligible Fishing spots and supported production, gathering and shop routes for the remaining shortage. Each comparison uses the same available stock, GP and finite supplies. A route can combine affordable purchases with other sources. Preparation for shop item costs can count toward the estimate. Time spent making manual shop purchases is excluded. When an accessible timed route cannot be found, a known accessible untimed source can take precedence over a locked route. Its time remains unknown.
+Automatic material recommendations compare eligible Fishing spots and supported production, gathering and shop routes for the remaining shortage. Each comparison uses the same available stock, GP and finite supplies. A route can combine affordable purchases with other sources. Preparation for shop item costs can count toward the estimate. Time spent making manual shop purchases is excluded. When no accessible timed route qualifies, a known accessible untimed source can take precedence over a locked route. When only locked routes qualify, the planner compares acquisition for the full remaining shortage, using supported Fishing unlock estimates in the comparison where available. Native prerequisites stay visible and unknown unlock or acquisition time is excluded from known durations.
 
 Preparation time reflects the selected material budget. Expected production time for the objective continues to use current effective bonuses. The combined duration can change with the selected budget and does not express a completion-time percentile.
 
-The Required Materials tooltip separately indicates when gathering uses average yields and when a production material budget cannot verify the selected confidence target. Timing exclusions appear beside Total or Known total. If the plan has no total, the applicable timing note remains under Required Materials. Material symbols distinguish sufficient, short and unknown quantities. Firemaking and Cooking level plans show actual owned quantities against combined estimated requirements, even when banked materials are excluded. Other plans retain their applicable allocated-stock display. Matching preparation branches and nested requirements are consolidated for display without changing the underlying allocations or budgets.
+The Required Materials tooltip explains the calculation models and indicates when gathering uses average yields. Where a material budget falls back, its estimate may fall short of the selected confidence target. Timing exclusions appear beside Total, Known total or the timing card the plan displays. Material symbols distinguish sufficient, short and unknown quantities. Preparation branches expand to show nested requirements and source choices. Firemaking, Cooking and Smithing level plans show actual owned quantities when banked materials are excluded, while the forecast leaves that stock unallocated.
 
 ## Cooking
 
@@ -67,6 +68,14 @@ Recursive Cooking preparation can contribute projected XP before training steps.
 Supported equipped Rabbit Oven Mitts and Cooking Potion P1-A are modeled with one dose per eligible attempt using an expected-credit approximation. The last modeled dose applies to its full attempt. Slot preservation can extend actual coverage. The ingredient budget uses the unassisted success floor. Recommended Route retains an unassisted candidate and identifies it when chosen. Automatic procurement and optimization of consumables, and unverified depletion mechanics such as Dragonrune Skillet usage, are not included. A preparation run crossing a level boundary and equipment depletion within a projected level route have not been independently verified live.
 
 The bank-only forecast estimates progress possible from current banked materials, including supported craftable intermediates. Excluding banked materials excludes them from the target calculation, while the actual owned quantities remain visible. The expandable route displays level ranges and successful cooks; the estimated time includes failed attempts. Consecutive identical activities and matching material branches are combined for display without altering calculations.
+
+## Smithing
+
+Level plans cover 10, 30, 60, 80, 92 and 99. They use native XP and thresholds, project Smithing recipe unlocks and estimate XP from preparing qualifying bars. Recipe-completion and gold-value plans compare estimated preparation and production time using shared stock. Level plans can also forecast progress from banked materials. The search is bounded, and unmet requirements outside Smithing still apply.
+
+After Iridan Major 1, eligible gold-value and level plans can compare ordinary Smithing and Sacrificial Anvil. You can override the recommendation. Preparation still makes the bars and other products required by later recipes. Anvil mastery credit uses the credited item quantity and base sell value. Wallet bonuses can change the payout independently.
+
+Estimated Smithing time accounts for eligible step skips. Supported equipped potions can affect timing until the supply runs out, after which the plan uses ordinary rates. Level plans model one equipped P1-A or P2-A. GP and recipe-completion plans share supported doses across preparation and production. Toolbelt preservation can extend dose coverage. The final dose can affect the step-skip roll and can expire before the finishing craft's preservation and reward rolls. Material budgets use post-depletion rates where temporary bonuses affect ingredient consumption or output. Larger or mixed-supply estimates are approximate, and unsupported combinations may limit the forecast.
 
 ## Firemaking
 
@@ -126,25 +135,29 @@ GP and Stick estimates remain approximate: expected yields and bounded stopping-
 
 ## Mining
 
-The planner uses effective Mining stats from the live activity wrapper. The same break model drives rock-break mastery, primary product acquisition and GP-value mastery.
+The planner uses effective Mining stats from the live activity wrapper. The same break model supports rock-break mastery, primary product acquisition, GP-value mastery and level progression.
 
 ### Time per break
 
 For each fresh rock, the model starts the break bar at effective minimum prospecting `s`. Each hit has an early break chance `p`. A failed roll advances the bar by `p`. The forced-break threshold is 0.9999.
 
-For `p > 0`, the hit cap is `N = max(1, ceil((0.9999 − s) / p))`. Expected hits are `[1 − (1 − p)^N] / p`. Starting at or above the threshold, or having a guaranteed early break, takes one hit. Zero break chance below the threshold leaves the duration unavailable. Estimates start from a fresh rock and use the effective interval.
+For `p > 0`, the hit cap is `N = max(1, ceil((0.9999 − s) / p))`. Expected hits are `[1 − (1 − p)^N] / p`. Starting at or above the threshold, or having a guaranteed early break, takes one hit. Zero break chance below the threshold leaves the duration unavailable. Estimates use the effective hit interval and current prospecting when available. Subsequent rocks start at the effective minimum.
 
 ### Product per break
 
-Let `Q` be the effective on-break quantity, `B` its base portion before flat bonuses, and `d`, `h` and `e` the effective doubling, Shatter and extra-product chances. The expected yield is `(Q − B) + (B + e) × (1 + d) × (1 + 2h)`. The model treats the rolls as independent. The model adds the +1 before doubling and Shatter. Flat bonuses stay outside both multipliers pending verification. The primary reward is awarded once per break.
+Let `Q` be the full effective on-break quantity, and `d`, `h` and `e` the effective doubling, Shatter and additional-ore chances. The expected yield is `(Q + e) × (1 + d) × (1 + 2h)`. The model treats these rolls as independent and applies additional ore before doubling and Shatter. The primary reward is awarded once per break.
 
 ### GP objectives and sightings logs
 
-GP estimates apply native base sell prices to primary yield, effective hit rewards on every hit including the breaking hit, and one bonus bar per successful bar roll. Bonus bar mastery credit is assumed. Bonus Stone awards one item and can double. Ordinary Geode doubling is included. Scorched Geodes and other incidental rewards use undoubled values pending verification. Incidental rewards receive no assumed Shatter benefit. An active bonus Essence chance makes the GP estimate unavailable until the item selection and quantity are verified. Dedicated incidental-reward objectives remain deferred.
+GP estimates apply native base sell prices to eligible rewards, including per-hit rewards on the breaking hit. Declared hit rewards, individual Stone and Essence rewards and bonus bars use separate rolls and applicable doubling. Bonus bar mastery credit remains an assumption. Incidental rewards receive no assumed Shatter benefit, and incomplete effective reward data can make a route unavailable. Smaller GP targets can finish on a non-breaking hit. Larger or mixed-supply estimates are approximate.
 
-The planner rounds to whole breaks. A hit reward can finish a GP objective earlier. The conservative scenario excludes beneficial random output rolls and uses the guaranteed hit cap. A missing or invalid chance leaves the expected yield unavailable, while a confirmed zero contributes zero.
+The six Mining Geode plans use eligible effective odds per hit and native remaining objective progress. Existing banked Geodes do not reduce the target. Other dedicated incidental-reward objectives remain deferred.
 
-Sightings routes budget one log per hit, successful or otherwise. The last equipped log still grants the full hit rewards. Estimates use equipped logs first, then separately reserve bank stock across dependencies. Mining stops when equipped logs run out. The forecast assumes the player manually equips more and resumes with the same prospecting progress. If stock is short, the time is conditional on supplying the missing logs and excludes obtaining or equipping them. The expected log requirement rounds up expected hits. Actual use varies with break rolls. General temporary modifier depletion and game tick quantization are outside this model.
+Sightings routes budget one log per hit, successful or otherwise. The last equipped log still grants the full hit rewards. Estimates use equipped logs first, then separately reserve bank stock across dependencies. Mining stops when equipped logs run out. The forecast assumes the player manually equips more and resumes with the same prospecting progress. If stock is short, the time is conditional on supplying the missing logs and excludes obtaining or equipping them. The stock requirement is estimated, and actual use varies. Funded routes can use sightings logs and then finish on a different rock. Supported equipped potions use estimated post-depletion rates, while some overlapping effects remain unavailable.
+
+### Skill-level objectives
+
+Mining level plans cover 10, 30, 60, 80, 92 and 99. They use XP from rock breaks, account for Shatter XP and compare routes through matching Mining unlocks while keeping external prerequisites in force. Manual rock choices remain available.
 
 ## Fishing
 

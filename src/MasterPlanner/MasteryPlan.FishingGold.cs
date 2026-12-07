@@ -55,7 +55,7 @@ internal sealed partial class MasteryPlan
         }
         else
         {
-            view.ShowFishingGoldUnavailable();
+            view.ShowGatheringRewardUnavailable();
             _window?.SetDetails(selected is null ? "No eligible fishing spot has a verified time estimate." :
                 "Effective fishing spot statistics are unavailable.");
         }

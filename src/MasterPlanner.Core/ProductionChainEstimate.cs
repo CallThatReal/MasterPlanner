@@ -43,6 +43,9 @@ public sealed record ProductionChainNode(
     public string? PassiveAcquisitionSource { get; init; }
     public string? UntimedAcquisitionSource { get; init; }
     public bool IsLocked { get; init; }
+    public TimeSpan? UnlockDuration { get; init; }
+    public string? UnlockTimingExclusion { get; init; }
+    public string? SmithingPotionTiming { get; init; }
     public bool IsAcquisitionBlocked { get; init; }
     public bool UsesBaseStats { get; init; }
     public bool HasConfidenceFallback { get; init; }

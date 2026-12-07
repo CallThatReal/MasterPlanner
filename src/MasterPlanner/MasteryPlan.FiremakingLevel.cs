@@ -10,6 +10,7 @@ using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
 using GamesByMalcs.Melvor2.Entities.Firemaking;
 using GamesByMalcs.Melvor2.Entities.Cooking;
+using GamesByMalcs.Melvor2.Entities.Smithing;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
 using MelvorModLoader;
@@ -26,12 +27,16 @@ internal sealed partial class MasteryPlan
         public List<ProductionChainCalculator.CookingLevelRecipe> CookingMethods { get; } = [];
         public ProductionChainCalculator.CookingLevelThreshold[] CookingThresholds { get; set; } = [];
         public bool MissingCookingMethods { get; set; }
+        public bool SmithingAnvilAvailable { get; set; }
+        public bool? SmithingAnvilOverride { get; init; }
+        public List<ProductionChainCalculator.LevelRecipe> SmithingAnvilMethods { get; } = [];
+        public SmithingRankingStock? SmithingStock { get; set; }
         public Func<bool>? CurrentCookingSupplies { get; set; }
         public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
         public ProductionPlanRequest? Snapshot { get; set; }
     }
 
-    private sealed record FiremakingLevelResult(ProductionChainCalculator.LevelForecast? Forecast, object?[] Inputs, bool Unchanged);
+    private sealed record FiremakingLevelResult(ProductionChainCalculator.LevelForecast? Forecast, object?[] Inputs, bool Unchanged, bool UsesAnvil = false);
     private FiremakingLevelRequest? _firemakingLevelRequest;
     private OpeningRankingWork<FiremakingLevelRequest, FiremakingLevelResult>? _firemakingLevelWork;
     private object?[]? _lastLevelInputs;
@@ -50,7 +55,7 @@ internal sealed partial class MasteryPlan
     private void RefreshFiremakingLevel(Game game, ActiveMasteryGuildTask task, Objective objective)
     {
         if (_firemakingLevelRequest is not null || _productionView is not { } view ||
-            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity } level)
+            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity or SmithingEntity } level)
             return;
         SetArtisanOptions(view, objective);
         view.ShowBankedMaterialsOption(_recipeSelection.UseBankedMaterials);
@@ -67,9 +72,14 @@ internal sealed partial class MasteryPlan
         var request = new FiremakingLevelRequest(game, task, objective, experience, experience.Xp,
             table.GetXpForLevel(level.Level), table.GetXpForLevel(experience.LevelCap), experience.LevelCap,
             view.Model, _selection is { } selection && !UsesRecommendedRecipe(selection.Id, objective)
-                ? objective.Recipes![_selectedRecipe].Id : null, view.UseBankedMaterials);
-        request.Capture = level.Component.Entity is CookingEntity cooking ? CaptureCookingLevel(request, cooking).GetEnumerator() :
-            CaptureFiremakingLevel(request, (FiremakingEntity)level.Component.Entity).GetEnumerator();
+                ? objective.Recipes![_selectedRecipe].Id : null, view.UseBankedMaterials) { SmithingAnvilOverride = _sacrificialAnvilOverride };
+        request.Capture = (level.Component.Entity switch
+        {
+            CookingEntity cooking => CaptureCookingLevel(request, cooking),
+            SmithingEntity smithing => CaptureSmithingLevel(request, smithing),
+            FiremakingEntity firemaking => CaptureFiremakingLevel(request, firemaking),
+            _ => throw new InvalidOperationException("Unknown artisan level objective.")
+        }).GetEnumerator();
         _firemakingLevelRequest = request;
         view.SetFindingBestMethod(_lastLevelInputs is null);
         _window?.ShowContent();
@@ -137,12 +147,18 @@ internal sealed partial class MasteryPlan
             {
                 if (!work.Task.IsCompleted)
                     return;
+                if (request.SmithingStock is { } stock && !SmithingStockIsCurrent(request.Game, stock, request.UseBankedMaterials))
+                {
+                    StopFiremakingLevel();
+                    _nextCheck = 0;
+                    return;
+                }
                 var result = work.Task.GetAwaiter().GetResult();
                 StopFiremakingLevel();
                 if (result is { Unchanged: false })
                 {
                     _lastLevelInputs = result.Inputs;
-                    RenderFiremakingLevel(request, result.Forecast);
+                    RenderFiremakingLevel(request, result.Forecast, result.UsesAnvil);
                 }
                 else if (result?.Unchanged == true)
                     _productionView?.RefreshOwnedMaterials();
@@ -184,6 +200,11 @@ internal sealed partial class MasteryPlan
                 foreach (var method in methods)
                 {
                     inputs.Add((method.Id, method.Xp, method.UnlockXp, method.Stats.RawInterval, method.Stats.RawPreservation));
+                    if (method.Smithing)
+                    {
+                        inputs.Add((method.Stats.Steps, method.Stats.RawStepSkipping, method.Stats.RawDoubling));
+                        inputs.AddRange(method.Stats.Products ?? []);
+                    }
                     inputs.AddRange(method.Stats.ItemCosts!);
                     inputs.AddRange(method.Stats.CurrencyCosts!);
                     inputs.AddRange(method.Prerequisites);
@@ -196,12 +217,30 @@ internal sealed partial class MasteryPlan
                 inputs.AddRange(ProductionChainCalculator.CaptureInputs(snapshot,
                     methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)
                         .Distinct(StringComparer.Ordinal).Select(item => new ProductionTarget(item, 1)).ToArray(), token));
+                var smithing = request.Objective.SmithingLevel.HasValue;
+                if (smithing)
+                {
+                    inputs.Add((request.SmithingAnvilAvailable, request.SmithingAnvilOverride, request.MissingCookingMethods));
+                    inputs.AddRange(request.SmithingAnvilMethods.Select(method => (method.Id, method.Xp, method.Sacrificed, method.SmithingSupply)));
+                }
                 var unchanged = previous?.SequenceEqual(inputs) == true;
                 var forecast = unchanged ? null : isCooking ? ProductionChainCalculator.ForecastCookingLevel(snapshot, cooking, thresholds,
                     request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials) :
                     ProductionChainCalculator.ForecastLevel(snapshot, methods,
                     request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials);
-                return new FiremakingLevelResult(forecast, inputs.ToArray(), unchanged);
+                var usesAnvil = false;
+                if (smithing && !unchanged && request.SmithingAnvilAvailable && request.SmithingAnvilOverride != false)
+                {
+                    var alternative = ProductionChainCalculator.ForecastLevel(snapshot, request.SmithingAnvilMethods,
+                        request.Current, request.Target, request.Cap, request.FixedRecipe, token, request.UseBankedMaterials);
+                    if (request.SmithingAnvilOverride == true || alternative?.Plan.TotalDuration is { } time &&
+                        (forecast?.Plan.TotalDuration is null || time < forecast.Plan.TotalDuration))
+                    {
+                        forecast = alternative;
+                        usesAnvil = true;
+                    }
+                }
+                return new FiremakingLevelResult(forecast, inputs.ToArray(), unchanged, usesAnvil);
             });
         }
         catch (Exception ex)
@@ -230,7 +269,7 @@ internal sealed partial class MasteryPlan
         _productionView?.SetFindingBestMethod(false);
     }
 
-    private void RenderFiremakingLevel(FiremakingLevelRequest request, ProductionChainCalculator.LevelForecast? forecast)
+    private void RenderFiremakingLevel(FiremakingLevelRequest request, ProductionChainCalculator.LevelForecast? forecast, bool usesAnvil = false)
     {
         if (_productionView is not { } view || forecast is null)
         {
@@ -248,7 +287,7 @@ internal sealed partial class MasteryPlan
                 table.GetXpForLevel(attained), table.GetXpForLevel(attained + 1));
         }
         var recipe = request.Objective.Recipes!.FirstOrDefault(option => option.Id == forecast.Plan.RecipeId);
-        var targetLevel = (request.Objective.CookingLevel ?? request.Objective.FiremakingLevel)!.Value;
+        var targetLevel = (request.Objective.SmithingLevel ?? request.Objective.CookingLevel ?? request.Objective.FiremakingLevel)!.Value;
         var cooking = request.Objective.CookingLevel.HasValue;
         var rows = request.FixedRecipe is null ? ProductionPlanLabels.LevelRouteRows(forecast.Steps.Select(step =>
             (step.RecipeId, request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
@@ -262,9 +301,16 @@ internal sealed partial class MasteryPlan
                 request.CookingMethods.Any(method => method.Supplies.Count > 0) ? "Equipment timing assumes one dose per eligible attempt." : null,
                 request.MissingCookingMethods ? "Some recipes could not be estimated with the current equipment or statistics." : null }
                 .OfType<string>()).Trim();
+        var smithing = request.Objective.SmithingLevel.HasValue;
+        if (smithing)
+            fixedNote = string.Join("\n", new[] { fixedNote,
+                request.Methods.Any(method => method.SmithingSupply is not null) ? "Equipped potion timing accounts for estimated use and depletion." : null,
+                request.MissingCookingMethods ? "Some Smithing recipes could not be estimated with the current stats or consumables." : null
+            }.OfType<string>());
+        view.SetSacrificialAnvil(smithing && request.SmithingAnvilAvailable, eligible: request.SmithingAnvilAvailable, selected: usesAnvil);
         view.Render(request.Game, new(forecast.Plan.Id, 1), forecast.Plan, false, string.IsNullOrEmpty(fixedNote) ? null : fixedNote,
             recipe is null ? null : ProductionPlanView.GetRecipeIcon(recipe), false,
-            levelProgress: new(cooking ? "Cooking" : "Firemaking", level, targetLevel, fraction,
+            levelProgress: new(smithing ? "Smithing" : cooking ? "Cooking" : "Firemaking", level, targetLevel, fraction,
                 ProductionPlanLabels.BankedProgressFraction(request.Current, request.Target, forecast.BankedXp), rows));
         SetArtisanOptions(view, request.Objective);
         _window?.ShowContent();

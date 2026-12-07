@@ -164,6 +164,7 @@ internal static class ProductionPlanRequestReader
             }
         }
         var passive = ReadPassiveSources(game, millingProducts, requireCurrentPassiveAccess);
+        var fishingTraining = gathering.Select(row => row.FishingTraining).OfType<FishingTrainingMethod>().ToArray();
         if (dependencies is not null)
         {
             definitions.RemoveAll(row => !dependencies.Recipes.Contains(row.RecipeId));
@@ -174,7 +175,7 @@ internal static class ProductionPlanRequestReader
         }
         yield return new ProductionPlanRequest(target, inventory, recipes, definitionUnavailable ? null : definitions,
             gathering, passive, shop, upgradeRoutes, untimed)
-        { Model = model };
+        { Model = model, FishingUnlockTraining = fishingTraining };
     }
 
     private static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadHerblore(

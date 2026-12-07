@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components;
+using GamesByMalcs.Melvor2.Components.Actions;
+using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Conditions;
@@ -24,7 +26,7 @@ using MasterPlanner.GameIntegration;
 
 namespace MasterPlanner;
 
-internal static class GatheringSourceReader
+internal static partial class GatheringSourceReader
 {
     public static IEnumerable<GatheringActivitySnapshot> Read(Game game, bool includeNativeHuntingBait = true)
     {
@@ -166,71 +168,142 @@ internal static class GatheringSourceReader
         {
             if (IsQuestMiningRecipe(recipe))
                 continue;
-            var category = rock?.Category ?? recipe.Category;
-            var source = Source(component, "Mining", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
-                ArtisanRecipeReader.ReadRequirements(recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements),
-                hasWrapper: rock is not null, hidden: rock?.IsHidden == true);
-            var stats = rock?.Stats;
-            var quantity = stats?.ProductQuantity?.Value;
-            var onHit = stats?.OnHitItemChances?.Values.Select(node => node.Value).ToArray();
-            var stoneChance = stats?.StoneItemChance?.Total?.Value;
-            var essenceChance = stats?.EssenceItemChance?.Total?.Value;
-            var barChance = stats?.BarItemChance?.Total?.Value;
-            var stoneItems = recipe.StoneItem is { } stone ? [stone] : component?.StoneItems ?? [];
-            var essenceItems = recipe.EssenceItem is { } essence ? [essence] : component?.EssenceItems ?? [];
-            var rows = new List<GatheringReward>();
-            foreach (var reward in onHit ?? [])
-                rows.Add(new(reward.Item.Id, GatheringRewardCadence.OnHit, reward.Quantity, reward.Chance, GoldValue(reward.Item))
-                    { EligibleForDoubling = reward.Item.Id == "MelvorBase:Geode" });
-            if (stoneChance is > 0 && stoneItems.Count == 1)
-                rows.Add(new(stoneItems[0].Id, GatheringRewardCadence.OnHit, 1, stoneChance.Value, GoldValue(stoneItems[0])));
-            if (barChance is > 0 && recipe.BarItem is { } bar)
-                rows.Add(new(bar.Id, GatheringRewardCadence.OnCompletion, 1, barChance.Value, GoldValue(bar))
-                    { EligibleForDoubling = false });
-
-            var limitation = essenceChance is > 0 ? "Bonus Essence is active. Its item selection and quantity are unverified, so the GP estimate is unavailable."
-                : onHit is null || essenceChance is not (>= 0 and <= 1) || stoneChance is not (>= 0 and <= 1) ||
-                    recipe.BarItem is not null && barChance is not (>= 0 and <= 1)
-                    ? "Effective Mining bonus reward chances are unavailable."
-                : stoneChance > 0 && stoneItems.Count != 1 ? "The bonus Stone item is unavailable." : null;
-            var logItem = component is null ? null : new[] { recipe.Requirements, recipe.DisplayRequirements }
-                .OfType<ConditionGroup>().SelectMany(group => group.Conditions).OfType<ToolbeltItemEquippedCondition>()
-                .Select(condition => condition.Item).FirstOrDefault(item =>
-                    item.Capabilities.TryGet<ToolbeltCapability>(out var capability) && capability.CanEquipQuantity &&
-                    capability.ConsumesOn?.OfType<MineRockTrigger>().Any(trigger => ReferenceEquals(trigger.Component, component) &&
-                        trigger.Recipe?.Id == recipe.Id && trigger.WasBroken is null && trigger.WasEarly is null &&
-                        trigger.Chance is null or 1 && trigger.Conditions?.Conditions.Count is null or 0) == true);
-            var logs = logItem is not null && component?.Entity is MiningEntity mining
-                ? new MiningSightingsLogs(logItem.Id, mining.Toolbelt.GetEquippedQuantity(logItem)) : null;
-
-            yield return stats is null ? source : source with
-            {
-                RawHitInterval = stats.Interval?.Value,
-                EffectiveYield = quantity,
-                DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
-                RawDoubling = stats.DoublingChance?.Total?.Value,
-                Cycle = new MiningCycle(stats.RockBreakChance?.Value, stats.MinimumProspecting?.Value,
-                    stats.ShatterChance?.Total?.Value, stats.AdditionalProductQuantityChance?.Total?.Value)
+            var source = ReadMiningActivity(component, recipe, rock);
+            yield return source;
+            var incidental = source.Cycle is MiningCycle { Rewards.Entries: { } rewards }
+                ? rewards.Where(reward => reward.Chance > 0).Select(reward => reward.ItemId)
+                : recipe.RandomProductsPerHit.Where(reward => reward.Chance > 0).Select(reward => reward.Item.Id);
+            foreach (var itemId in incidental.Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
+                yield return Incidental(source, itemId, "Effective Mining bonus reward timing is unavailable.") with
                 {
-                    Rewards = new(GoldValue(recipe.Product.Item), rows.AsReadOnly(), limitation),
-                    SightingsLogs = logs
-                }
-            };
-
-            var incidental = (onHit ?? recipe.RandomProductsPerHit.AsEnumerable())
-                .Where(product => product.Chance > 0).Select(product => product.Item);
-            if (barChance > 0 && recipe.BarItem is { } bonusBar)
-                incidental = incidental.Append(bonusBar);
-            if (stoneChance > 0)
-                incidental = incidental.Concat(stoneItems);
-            if (essenceChance > 0)
-                incidental = incidental.Concat(essenceItems);
-            foreach (var itemId in incidental.Select(item => item.Id)
-                         .Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
-                yield return Incidental(source, itemId, "Mining bonus reward timing is unavailable.");
+                    Cycle = source.Cycle is MiningCycle cycle ? cycle with { RewardItemId = itemId } : null
+                };
         }
     }
 
+    internal static ConditionGroup?[] MiningRequirements(MiningRecipe recipe, MiningRock? rock)
+    {
+        var category = rock?.Category ?? recipe.Category;
+        return [recipe.Requirements, recipe.DisplayRequirements, category?.Requirements, category?.DisplayRequirements];
+    }
+
+    internal static GatheringActivitySnapshot ReadMiningActivity(MiningActionComponent? component, MiningRecipe recipe, MiningRock? rock,
+        bool retainProgress = false)
+    {
+        var groups = MiningRequirements(recipe, rock);
+        var logGate = component is null ? null : MiningLogGate(component, recipe, groups);
+        var requirements = ArtisanRecipeReader.ReadRequirements(groups);
+        if (logGate is not null && MiningGroupsMet(groups, logGate) && requirements is not null)
+            requirements = requirements with { AreMet = true, UnmetConditions = [] };
+        var source = Source(component, "Mining", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
+            requirements, hasWrapper: rock is not null, hidden: rock?.IsHidden == true);
+        if (rock?.Stats is not { } stats || component is null)
+            return source;
+        var quantity = stats.ProductQuantity?.Value;
+        var rows = new List<GatheringReward>();
+        var onHit = stats.OnHitItemChances?.Values;
+        foreach (var node in onHit ?? [])
+        {
+            var reward = node.Value;
+            rows.Add(new(reward.Item.Id, GatheringRewardCadence.OnHit, reward.Quantity, reward.Chance, GoldValue(reward.Item)));
+        }
+        var stoneChance = stats.StoneItemChance?.Total?.Value;
+        var essenceChance = stats.EssenceItemChance?.Total?.Value;
+        var barChance = stats.BarItemChance?.Total?.Value;
+        AddPool(component.StoneItems, stoneChance);
+        AddPool(component.EssenceItems, essenceChance);
+        if (barChance is > 0 && recipe.BarItem is { } bar)
+            rows.Add(new(bar.Id, GatheringRewardCadence.OnCompletion, 1, barChance.Value, GoldValue(bar)));
+        var limitation = onHit is null || essenceChance is not (>= 0 and <= 1) || stoneChance is not (>= 0 and <= 1) ||
+            recipe.BarItem is not null && barChance is not (>= 0 and <= 1)
+            ? "Effective Mining bonus reward chances are unavailable." : null;
+
+        var logItem = logGate?.Item;
+        MiningSightingsLogs? logs = null;
+        MiningConsumableLimit? consumable = null;
+        var relevantConsumables = 0;
+        if (component.Entity is MiningEntity skill)
+        {
+            foreach (var definition in skill.Toolbelt.Config.ToolbeltSlots)
+            {
+                if (!skill.Toolbelt.TryGetActiveSlot(definition, out var slot) || slot.Equipped is not { } equipment)
+                    continue;
+                if (equipment.Item == logItem)
+                {
+                    logs = new(logItem!.Id, Math.Max(0, slot.Quantity),
+                        (slot as ActiveToolbeltSlot)?.Stats?.PreservationChance?.Total?.Value);
+                    continue;
+                }
+                if (slot.Quantity <= 0 || equipment.Toolbelt.ConsumesOn is not { Count: > 0 } triggers ||
+                    equipment.Toolbelt.Bonuses is null)
+                    continue;
+                var applicable = triggers.Where(trigger => trigger.Chance != 0 && (trigger switch
+                {
+                    MineRockTrigger mine => ReferenceEquals(mine.Component, component) &&
+                        (mine.Recipe is null || mine.Recipe == recipe) && (mine.Category is null || mine.Category == rock.Category) &&
+                        (mine.Subcategory is null || mine.Subcategory == rock.Subcategory),
+                    GainItemTrigger gain => ReferenceEquals(gain.Component, component),
+                    _ => true
+                })).ToArray();
+                if (applicable.Length == 0)
+                    continue;
+                var preservation = (slot as ActiveToolbeltSlot)?.Stats?.PreservationChance?.Total?.Value;
+                if (preservation == 1)
+                    continue;
+                // Every matching Mine Rock trigger can spend at most one dose per hit.
+                relevantConsumables++;
+                var covered = applicable.All(trigger => trigger is MineRockTrigger)
+                    ? 1 + (slot.Quantity - 1L) / applicable.Length : 0;
+                if (consumable is null || covered < consumable.GuaranteedHits)
+                {
+                    consumable = new(equipment.Item.Id, slot.Quantity, covered)
+                    {
+                        MaximumSpendPerHit = covered > 0 ? applicable.Length : 0
+                    };
+                    if (applicable is [MineRockTrigger { Chance: null or 1, WasEarly: null, WasBroken: not false } trigger] &&
+                        trigger.Conditions?.Conditions.Count is null or 0 && preservation is >= 0 and <= 1 &&
+                        skill.Toolbelt.GetActiveSetBonusesForItem(equipment.Item).Count == 0)
+                    {
+                        consumable = consumable with
+                        {
+                            Preservation = preservation,
+                            ConsumedOnBreak = trigger.WasBroken == true,
+                            Depleted = ReadMiningPotionTail(component, recipe, stats, equipment.Item, quantity, rows, limitation)
+                        };
+                    }
+                }
+            }
+            if (logItem is not null && logs is null)
+            {
+                // Preservation uses the equipped item context. Give bank-only logs no preservation credit.
+                logs = new(logItem.Id, 0);
+            }
+        }
+
+        return source with
+        {
+            RawHitInterval = stats.Interval?.Value,
+            EffectiveYield = quantity,
+            DoublableYield = quantity,
+            RawDoubling = stats.DoublingChance?.Total?.Value,
+            Cycle = new MiningCycle(stats.RockBreakChance?.Value, stats.MinimumProspecting?.Value,
+                stats.ShatterChance?.Total?.Value, stats.AdditionalProductQuantityChance?.Total?.Value)
+            {
+                Rewards = new(GoldValue(recipe.Product.Item), rows.AsReadOnly(), limitation),
+                SightingsLogs = logs,
+                InitialProspecting = retainProgress ? rock.Progress : null,
+                Consumable = relevantConsumables > 1 && consumable is not null ? consumable with { Depleted = null } : consumable
+            }
+        };
+
+        void AddPool(IEnumerable<Item> items, double? chance)
+        {
+            if (chance is not > 0)
+                return;
+            foreach (var item in items)
+                rows.Add(new(item.Id, GatheringRewardCadence.OnHit, 1, chance.Value, GoldValue(item)));
+        }
+    }
     internal static bool IsQuestMiningRecipe(MiningRecipe recipe) =>
         new[] { recipe.Requirements, recipe.DisplayRequirements, recipe.Category?.Requirements, recipe.Category?.DisplayRequirements }
             .OfType<ConditionGroup>().Any(group => group.Conditions.Any(condition =>
@@ -289,7 +362,11 @@ internal static class GatheringSourceReader
                 Bait = baitSupply,
                 JunkSellValueGp = recipe.JunkItem is { } junkItem ? GoldValue(junkItem) : null
             };
-            yield return source with { IsObjectiveOnly = true, Cycle = stats is null ? null : cycle };
+            var training = !objectivesOnly && baitSupply is null && component?.Entity is FishingEntity skill &&
+                stats?.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var xp &&
+                FishingBaitRates.CastInterval(interval?.Item1, interval?.Item2) is > 0 and var milliseconds
+                ? ReadTraining(skill.Experience, xp, milliseconds) : null;
+            yield return source with { IsObjectiveOnly = true, Cycle = stats is null ? null : cycle, FishingTraining = training };
             if (objectivesOnly)
                 continue;
             foreach (var itemId in fishIds)
@@ -301,6 +378,25 @@ internal static class GatheringSourceReader
                 };
             foreach (var itemId in incidental.Except(fishIds, StringComparer.Ordinal))
                 yield return Incidental(source, itemId, "Fishing yield for junk or special products is unavailable.");
+
+            FishingTrainingMethod? ReadTraining(ExperienceComponent experience, double xp, double milliseconds)
+            {
+                if (experience.Table is not { } table)
+                    return null;
+                var unlock = 0d;
+                foreach (var group in new[] { recipe.Requirements, recipe.DisplayRequirements, location?.Requirements, location?.DisplayRequirements }
+                    .OfType<ConditionGroup>().Where(group => !group.AreMet))
+                {
+                    var threshold = Progression.UnlockXp(group.Conditions.Select(condition => new ProgressionGate(
+                        condition.IsOr, condition.IsMet, condition is LevelCondition gate &&
+                        ReferenceEquals(gate.Component, experience) && gate.Level > experience.Level && gate.Level <= experience.LevelCap
+                            ? table.GetXpForLevel(gate.Level) : null)).ToArray());
+                    if (threshold is null)
+                        return null;
+                    unlock = Math.Max(unlock, threshold.Value);
+                }
+                return new(recipe.Id, experience.Xp, table.GetXpForLevel(experience.LevelCap), unlock, xp, milliseconds);
+            }
         }
     }
 

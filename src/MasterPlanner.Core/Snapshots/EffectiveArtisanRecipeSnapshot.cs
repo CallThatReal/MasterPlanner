@@ -27,6 +27,8 @@ public sealed record EffectiveArtisanRecipeStats(
     double? RawPreservation,
     double? RawStepSkipping)
 {
+    public bool SkipOnEachStep { get; init; }
+    public ProductionChainCalculator.SmithingStepSupply? SmithingSupply { get; init; }
     public CookingOutcomeSnapshot? Cooking { get; init; }
     public HerbloreBrewingSnapshot? Herblore { get; init; }
 }

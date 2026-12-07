@@ -16,6 +16,9 @@ internal static class GatheringCalculator
         public long BaitRequired { get; init; }
         public long OvergrowthSpent { get; init; }
         public long? MiningHitsRequired { get; init; }
+        internal double? MiningExpectedHits { get; init; }
+        internal long MiningDosesUsed { get; init; }
+        internal MiningRewardPhases? MiningPhases { get; init; }
         public bool IsApproximate { get; init; }
         internal decimal? DependableOutput { get; init; }
         internal DiscreteRewardStoppingTime.Bounds? FishingMilliseconds { get; init; }
@@ -38,7 +41,7 @@ internal static class GatheringCalculator
                 : new Estimate(null, null, null, [new(activity.ActivityId, "Effective Woodcutting damage timing is unavailable.")]);
         }
         if (activity.Cycle is MiningCycle mining)
-            return CalculateMining(activity, mining, shortage, conservative, countActions, countGoldValue);
+            return CalculateMining(activity, mining, shortage, conservative, countActions, countGoldValue, noPreservation, cancellationToken);
         if (activity.Cycle is FishingCycle fishing)
             return CalculateFishing(activity, fishing, shortage, conservative, reservedBait, countActions, countGoldValue, cancellationToken, fishingWorkLimit);
         if (activity.Cycle is HuntingCycle hunt)
@@ -838,88 +841,243 @@ internal static class GatheringCalculator
         return activity.EffectiveYield.Value + activity.DoublableYield.Value * (decimal)activity.RawDoubling!.Value;
     }
 
+    internal static Estimate ForecastMiningGoldPrefix(GatheringActivitySnapshot activity, double hits,
+        System.Threading.CancellationToken token) =>
+        CalculateMining(activity, (MiningCycle)activity.Cycle!, 1, false, true, true, false, token, hits);
     private static Estimate CalculateMining(GatheringActivitySnapshot activity, MiningCycle rock, decimal target,
-        bool conservative, bool countActions, bool goldValue)
+        bool conservative, bool countActions, bool goldValue, bool noPreservation, System.Threading.CancellationToken token, double? fundedHits = null)
     {
         Estimate Unavailable(string reason) => new(null, null, null, [new(activity.ActivityId, reason)]);
+        var incidentalItem = rock.RewardItemId;
         var hits = HitsPerRock(rock, conservative);
-        var usesPrimaryReward = !countActions || goldValue;
+        var firstHits = rock.InitialProspecting is { } startingProgress ? HitsPerRock(rock, conservative, startingProgress) : hits;
+        var usesPrimaryReward = incidentalItem is null && (!countActions || goldValue);
+        if (!conservative && (usesPrimaryReward || incidentalItem is not null) && !IsProbability(activity.RawDoubling))
+            return Unavailable("Effective Mining doubling chance is unavailable or invalid.");
         if (usesPrimaryReward && !conservative)
         {
             if (activity.ExpectedYieldLimitation is { } limitation)
                 return Unavailable(limitation);
-            if (!IsProbability(activity.RawDoubling))
-                return Unavailable("Effective Mining doubling chance is unavailable or invalid.");
             if (!IsProbability(rock.RawShatterChance))
                 return Unavailable("Effective Mining Shatter chance is unavailable or invalid.");
             if (!IsProbability(rock.RawExtraProductChance))
                 return Unavailable("Effective Mining extra-product chance is unavailable or invalid.");
         }
-        decimal? yield = usesPrimaryReward ? PrimaryYield() : 1m;
-        if (goldValue)
+        var doubling = !conservative && IsProbability(activity.RawDoubling) ? (decimal)activity.RawDoubling!.Value : 0;
+        var primary = usesPrimaryReward && activity.EffectiveYield is > 0
+            ? (activity.EffectiveYield.Value + (conservative ? 0 : (decimal)(rock.RawExtraProductChance ?? 0))) *
+                (1m + doubling) * (1m + (conservative ? 0 : 2m * (decimal)(rock.RawShatterChance ?? 0)))
+            : 0m;
+        var rows = rock.Rewards?.Entries;
+        var targetRows = incidentalItem is not null ? rows?.Where(row => row.ItemId == incidentalItem && row.Chance != 0).ToArray() : null;
+        if (targetRows is [{ Cadence: GatheringRewardCadence.OnHit, Quantity: > 0 } single] &&
+            IsProbability(single.Chance) && (!conservative || single.Chance == 1) && target <= long.MaxValue)
         {
-            if (rock.Rewards is not { } rewards)
-                return Unavailable("Effective Mining rewards are unavailable.");
-            if (rewards.Limitation is { } limitation)
-                return Unavailable(limitation);
-            if (hits is not (>= 1 and <= long.MaxValue) && rewards.Entries.Any(row =>
-                    row.Cadence == GatheringRewardCadence.OnHit && row.BaseSellValueGp > 0 &&
-                    (conservative ? row.Chance == 1 : row.Chance > 0)))
-                return Unavailable("Effective Mining hit counts are unavailable for per-hit rewards.");
-            yield *= rewards.PrimarySellValueGp;
-            foreach (var row in rewards.Entries)
+            if (single.Chance <= 0)
+                return Unavailable("This rock has no effective chance to drop the requested item.");
+            var payout = single.EligibleForDoubling ? doubling : 0;
+            var lots = (double)decimal.Ceiling(target / single.Quantity);
+            var neededHits = DiscreteRewardStoppingTime.FixedLots(lots, single.Chance, (double)payout);
+            if (rock.Consumable is { Depleted: { } depleted, ConsumedOnBreak: false } effect &&
+                effect.CoveredActions(conservative || noPreservation) is > 0 and < (double)long.MaxValue)
+            {
+                var coverage = (long)Math.Floor(effect.CoveredActions(conservative || noPreservation));
+                var ordinary = depleted.Cycle.Rewards?.Entries.Where(row => row.ItemId == incidentalItem && row.Chance > 0).ToArray();
+                if (ordinary is [{ Cadence: GatheringRewardCadence.OnHit, Quantity: > 0 } tail] &&
+                    IsProbability(tail.Chance) && coverage > 0 && activity.RawHitInterval is > 0 and var headInterval)
+                {
+                    var timed = DiscreteRewardStoppingTime.Estimate((long)decimal.Ceiling(target),
+                        Payouts(tail, conservative ? 0 : depleted.Doubling), Payouts(single, (double)payout), coverage,
+                        token: token);
+                    if (timed is { } result)
+                    {
+                        var projectedHits = result.Boosted.Midpoint + result.Ordinary.Midpoint;
+                        var milliseconds = result.Boosted.Midpoint * headInterval + result.Ordinary.Midpoint * depleted.Interval;
+                        return MiningEstimate(null, target, projectedHits, approximate: true, milliseconds,
+                            boostedActions: result.Boosted.Midpoint);
+                    }
+                }
+                // A rare drop with no ordinary source cannot be forecast to complete reliably.
+                if (neededHits > effect.GuaranteedHits)
+                    return Unavailable("The Mining reward cannot be timed after the equipped effect expires.");
+            }
+            return MiningEstimate(null, target, neededHits, approximate: single.Chance < 1 || payout is > 0 and < 1);
+        }
+        if ((goldValue || incidentalItem is not null) && rock.Rewards is not { } rewards)
+            return Unavailable("Effective Mining rewards are unavailable.");
+        if (goldValue && rock.Rewards?.Limitation is { } rewardLimitation)
+            return Unavailable(rewardLimitation);
+        if (incidentalItem is not null && targetRows is not { Length: > 0 })
+            return Unavailable("The effective Mining reward is unavailable.");
+
+        var perBreak = incidentalItem is not null ? 0 : goldValue ? primary * rock.Rewards!.PrimarySellValueGp :
+            usesPrimaryReward ? primary : 1m;
+        var perHit = 0m;
+        if (goldValue || incidentalItem is not null)
+        {
+            foreach (var row in targetRows ?? rows ?? [])
             {
                 if (row.Quantity < 0 || !IsProbability(row.Chance))
                     return Unavailable("Effective Mining bonus quantities or chances are unavailable.");
-                if (row.Chance == 0 || row.BaseSellValueGp == 0 || conservative && row.Chance < 1)
-                    continue;
-                var opportunities = row.Cadence == GatheringRewardCadence.OnHit ? (decimal)hits!.Value : 1m;
-                var doubling = conservative ? 0 : (decimal)(activity.RawDoubling ?? 0);
-                yield += opportunities * ExpectedReward(row, row.Quantity, row.Quantity, doubling, conservative) * row.BaseSellValueGp;
+                var weight = goldValue ? row.BaseSellValueGp : 1m;
+                var expected = ExpectedReward(row, row.Quantity, row.Quantity, doubling, conservative) * weight;
+                if (row.Cadence == GatheringRewardCadence.OnHit)
+                    perHit += expected;
+                else
+                    perBreak += expected;
             }
         }
-
-        if (yield is not > 0)
-            return Unavailable(activity.ExpectedYieldLimitation ?? "Effective Mining output or modifier chances are unavailable.");
-        if (GetCycleCount(target, yield.Value) is not { } breaks)
-            return Unavailable("The Mining target exceeds the supported range.");
-
-        var duration = GetDuration(activity.RawHitInterval, hits, breaks);
-        long? requiredHits = null;
-        if (rock.SightingsLogs is not null && hits is >= 1 and < (double)long.MaxValue)
+        if (hits is not (>= 1 and < (double)long.MaxValue) || firstHits is not (>= 1 and < (double)long.MaxValue))
         {
-            var hitsPerBreak = (decimal)hits.Value;
-            if (hitsPerBreak <= (decimal)long.MaxValue / breaks)
-                requiredHits = (long)decimal.Ceiling(hitsPerBreak * breaks);
+            if (perHit == 0 && perBreak > 0 && GetCycleCount(target, perBreak) is { } untimed && rock.SightingsLogs is null)
+                return new Estimate(untimed, untimed * perBreak, null, [new(activity.ActivityId, "Effective Mining duration is unavailable.")]);
+            return Unavailable("Effective Mining hit counts are unavailable.");
         }
-        if (rock.SightingsLogs is not null && requiredHits is null)
-            return Unavailable("The required Mining sightings logs could not be estimated.");
-        return new Estimate(breaks, breaks * yield.Value, duration,
-            duration is null ? [new(activity.ActivityId, "Effective Mining duration is unavailable.")] : [])
+        if (fundedHits is { } funded)
         {
-            MiningHitsRequired = requiredHits
-        };
+            var hitPhase = new MiningConsumableLimit("", 1, 1);
+            var phase = MiningTimeline.Depletion(rock, hitPhase, false, false, funded);
+            if (phase is not { } opening || activity.RawHitInterval is not (> 0 and < double.PositiveInfinity))
+                return Unavailable("The funded Mining phase could not be estimated.");
 
-        decimal? PrimaryYield()
+            var active = opening;
+            var tailHits = 0d;
+            Estimate? tail = null;
+            if (rock.Consumable is { } effect)
+            {
+                var coverage = effect.ConsumedOnBreak ? opening.Breaks : opening.Hits;
+                if (effect.Depleted is null)
+                {
+                    if (funded > effect.GuaranteedHits)
+                        return Unavailable("Post-depletion Mining stats are unavailable for the funded phase.");
+                }
+                else if (coverage > effect.CoveredActions(false))
+                {
+                    if (MiningTimeline.Depletion(rock, effect, false, false) is not { } initialDosePhase)
+                        return Unavailable("The Mining potion phase could not be estimated.");
+                    active = initialDosePhase;
+                    var ordinary = effect.Depleted;
+                    var ordinaryRock = ordinary.Cycle with { InitialProspecting = initialDosePhase.Prospecting };
+                    var ordinaryActivity = activity with { RawHitInterval = ordinary.Interval, EffectiveYield = ordinary.Quantity,
+                        RawDoubling = ordinary.Doubling, Cycle = ordinaryRock };
+                    tailHits = funded - initialDosePhase.Hits;
+                    tail = CalculateMining(ordinaryActivity, ordinaryRock, target, false, true, true, false, token, tailHits);
+                    if (tail.Duration is null)
+                        return tail;
+                }
+            }
+            var credit = (decimal)active.Hits * perHit + (decimal)active.Breaks * perBreak + (tail?.Output ?? 0);
+            return MiningEstimate(null, credit, active.Hits + tailHits, approximate: true,
+                active.Hits * activity.RawHitInterval.Value + (tail?.Duration?.TotalMilliseconds ?? 0),
+                rock.Consumable?.ConsumedOnBreak == true ? active.Breaks : active.Hits,
+                tail is null ? null : active.Hits * activity.RawHitInterval.Value);
+        }
+        if (goldValue && !conservative && rock.Consumable is null && activity.EffectiveYield is > 0 and var primaryQuantity &&
+            MiningGoldStoppingTime.Hits(target, primaryQuantity, (double)doubling, rock, token) is { } exactHits)
+            return MiningEstimate(null, target, exactHits, approximate: false);
+        var yield = perBreak + perHit * (decimal)hits.Value;
+        var firstYield = perBreak + perHit * (decimal)firstHits.Value;
+        if (yield <= 0 || target <= 0)
+            return Unavailable(activity.ExpectedYieldLimitation ?? "Effective Mining output or modifier chances are unavailable.");
+        var additional = target <= firstYield ? 0 : GetCycleCount(target - firstYield, yield);
+        if (additional is null or long.MaxValue)
+            return Unavailable("The Mining target exceeds the supported range.");
+        var breaks = additional.Value + 1;
+        var totalHits = firstHits.Value + additional.Value * hits.Value;
+        if (rock.Consumable is { Depleted: { } ordinaryStats } finite && totalHits > finite.GuaranteedHits &&
+            activity.RawHitInterval is > 0 and var activeInterval &&
+            MiningTimeline.Depletion(rock, finite, conservative, noPreservation) is { } boosted)
         {
-            if (activity.EffectiveYield is not > 0)
-                return null;
-            if (conservative)
-                return activity.EffectiveYield.Value;
-            var quantity = activity.EffectiveYield.Value;
-            var extra = (decimal)rock.RawExtraProductChance!.Value;
-            var multiplier = (1m + (decimal)activity.RawDoubling!.Value) * (1m + 2m * (decimal)rock.RawShatterChance!.Value);
-            if (multiplier == 1)
-                return quantity + extra;
-            if (activity.DoublableYield is not >= 0 || activity.DoublableYield > quantity)
-                return null;
+            if (boosted.Hits >= totalHits)
+                return MiningEstimate(breaks, firstYield + additional.Value * yield, totalHits, true, totalHits * activeInterval);
+            var progress = boosted.Breaks * (double)perBreak + boosted.Hits * (double)perHit;
+            if (progress >= (double)target)
+                return MiningEstimate(breaks, target, boosted.Hits, true, boosted.Hits * activeInterval);
+            var depleted = ordinaryStats.Cycle with
+            {
+                InitialProspecting = boosted.Prospecting, RewardItemId = incidentalItem
+            };
+            var unassisted = activity with
+            {
+                RawHitInterval = ordinaryStats.Interval, RawDoubling = ordinaryStats.Doubling,
+                EffectiveYield = ordinaryStats.Quantity, DoublableYield = ordinaryStats.Quantity, Cycle = depleted
+            };
+            var remaining = target - (decimal)progress;
+            var tail = CalculateMining(unassisted, depleted, remaining, conservative, countActions, goldValue, noPreservation, token);
+            if (tail.MiningExpectedHits is { } tailHits && tail.Duration is not null)
+            {
+                var totalBreaks = Math.Ceiling(boosted.Breaks) + (tail.Cycles ?? 0);
+                return MiningEstimate(totalBreaks < (double)long.MaxValue ? (long)totalBreaks : null,
+                    (decimal)progress + (tail.Output ?? remaining), boosted.Hits + tailHits, true,
+                    boosted.Hits * activeInterval + tailHits * ordinaryStats.Interval,
+                    finite.ConsumedOnBreak ? boosted.Breaks : boosted.Hits, boosted.Hits * activeInterval);
+            }
+            return tail with { Cycles = null, Output = null };
+        }
+        return MiningEstimate(breaks, firstYield + additional.Value * yield, totalHits,
+            approximate: goldValue || incidentalItem is not null);
 
-            // Keep unverified flat bonuses outside the multipliers. The extra-product roll is applied before both.
-            var baseQuantity = activity.DoublableYield.Value;
-            return quantity - baseQuantity + (baseQuantity + extra) * multiplier;
+        IReadOnlyList<DiscreteRewardStoppingTime.Payout> Payouts(GatheringReward row, double doubleChance)
+        {
+            if (conservative && row.Chance < 1)
+                return [];
+            var bonus = row.EligibleForDoubling ? doubleChance : 0;
+            return [new(row.Quantity, row.Chance * (1 - bonus)), new(2L * row.Quantity, row.Chance * bonus)];
+        }
+
+        Estimate MiningEstimate(long? breaks, decimal output, double totalHits, bool approximate, double? phasedMilliseconds = null,
+            double? boostedActions = null, double? equippedMilliseconds = null)
+        {
+            if (totalHits is not (> 0 and < (double)long.MaxValue))
+                return Unavailable("The Mining target exceeds the supported range.");
+            if (phasedMilliseconds is null && rock.Consumable is { } consumable)
+            {
+                double? coverageNeeded = totalHits;
+                if (consumable.Depleted is null)
+                {
+                    if (incidentalItem is not null && targetRows?.Any(row => row.Chance < 1) == true)
+                        coverageNeeded = null;
+                    else if (breaks.HasValue)
+                    {
+                        decimal? guaranteedPerBreak = goldValue && rock.Rewards is { } known
+                            ? activity.EffectiveYield * known.PrimarySellValueGp : usesPrimaryReward ? activity.EffectiveYield : 1;
+                        var requiredBreaks = guaranteedPerBreak is > 0 ? GetCycleCount(target, guaranteedPerBreak.Value) : null;
+                        coverageNeeded = requiredBreaks is > 0 ? HitsPerRock(rock, true, rock.InitialProspecting) +
+                            (requiredBreaks.Value - 1) * HitsPerRock(rock, true) : null;
+                    }
+                }
+                if (coverageNeeded is null || coverageNeeded > consumable.GuaranteedHits)
+                    return Unavailable("Equipped Mining bonuses can expire before completion. Post-depletion stats are unavailable.");
+            }
+            var ticks = (phasedMilliseconds ?? activity.RawHitInterval * totalHits) * TimeSpan.TicksPerMillisecond;
+            TimeSpan? time = ticks is > 0 and < (double)long.MaxValue ? TimeSpan.FromTicks((long)Math.Ceiling(ticks.Value)) : null;
+            long? required = null;
+            if (rock.SightingsLogs is { } logs)
+            {
+                if (!IsProbability(logs.Preservation) && !conservative && !noPreservation)
+                    return Unavailable("Effective Mining sightings log preservation is unavailable.");
+                var spend = conservative || noPreservation ? 1 : 1 - logs.Preservation!.Value;
+                // The final equipped unit still covers its hit. Reserve one unit to start it.
+                required = (long)Math.Ceiling((Math.Ceiling(totalHits) - 1) * spend) + 1;
+            }
+            var doses = 0L;
+            if (rock.Consumable is { } effect)
+            {
+                var eligible = boostedActions ?? (effect.ConsumedOnBreak ? breaks ?? totalHits : totalHits);
+                var spend = conservative || noPreservation ? 1 : 1 - (effect.Preservation ?? 0);
+                var estimated = Math.Ceiling(eligible * spend * Math.Max(1, effect.MaximumSpendPerHit));
+                doses = (long)Math.Clamp(estimated, 0, effect.Equipped);
+            }
+            return new Estimate(breaks, output, time,
+                time is null ? [new(activity.ActivityId, "Effective Mining duration is unavailable.")] : [])
+            {
+                MiningHitsRequired = required, MiningExpectedHits = totalHits, MiningDosesUsed = doses, IsApproximate = approximate,
+                MiningPhases = time is { } total && equippedMilliseconds is > 0 && equippedMilliseconds < total.TotalMilliseconds &&
+                    rock.Consumable is { } phased ? new(phased.ItemId, TimeSpan.FromMilliseconds(equippedMilliseconds.Value),
+                        total - TimeSpan.FromMilliseconds(equippedMilliseconds.Value)) : null
+            };
         }
     }
-
     private static double? HitsPerCycle(GatheringCycle? cycle, bool conservative) => cycle switch
     {
         WoodcuttingCycle tree => HitsPerTree(tree, conservative),
@@ -1005,13 +1163,13 @@ internal static class GatheringCalculator
         return previous;
     }
 
-    private static double? HitsPerRock(MiningCycle rock, bool conservative)
+    internal static double? HitsPerRock(MiningCycle rock, bool conservative, double? initial = null)
     {
-        if (!IsProbability(rock.RawBreakChance) || !IsProbability(rock.RawMinimumProspecting))
+        if (!IsProbability(rock.RawBreakChance) || !IsProbability(initial ?? rock.RawMinimumProspecting))
             return null;
 
         var chance = rock.RawBreakChance!.Value;
-        var start = rock.RawMinimumProspecting!.Value;
+        var start = (initial ?? rock.RawMinimumProspecting)!.Value;
         const decimal breakThreshold = 0.9999m;
         if (start >= (double)breakThreshold || chance == 1)
             return 1;
