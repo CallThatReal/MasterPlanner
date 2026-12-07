@@ -6,9 +6,9 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.4 supports 1,558 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (47.89%).
+MasterPlanner V0.4.5 supports 1,576 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (48.45%).
 
-- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking and Smithing skill-level objectives.
+- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting and Runecrafting skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
 - **Firemaking:** 62 of 63 objectives, including completed burns, item rewards and all six skill-level objectives.
 - **Gold-value objectives:** Supported artisan, gathering and Thieving activities, including automatic Mining, Smithing, Fishing and Cooking recommendations.
@@ -22,7 +22,7 @@ MasterPlanner V0.4.4 supports 1,558 of the 3,253 assigned mastery objectives in 
 - Inventory-aware recursive production plans with shared resource and surplus accounting.
 - Estimated completion times, preparation requirements, material shortages and applicable modifier calculations.
 - Four material-budget options: Expected (95%), Conservative (99%), No Preservation, and No Preservation or Doubling.
-- Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including Fishing and affordable shop purchases.
+- Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including recursive use of banked ingredients before acquiring the remaining shortage. Supported equipped consumables can be forecast through depletion. Shop routes can show GP funding shortages alongside materials.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
 - Progression-aware Hunting, Agility, Woodcutting, Firemaking, Fishing, Cooking, Mining and Smithing forecasts. Firemaking, Cooking and Smithing level plans can show how far banked materials will take you. Expandable recommended routes show the order of activities.
 - Material availability indicators show whether stock covers the displayed requirement without relying on color. Expandable preparation branches show requirements and availability. Firemaking, Cooking and Smithing level plans show actual owned quantities when banked materials are excluded.
@@ -69,9 +69,12 @@ The package contains `mods/MasterPlanner/MasterPlanner.dll`, `mods/MasterPlanner
 ### Updating
 
 1. Close Melvor Idle 2.
-2. Delete the entire `mods/MasterPlanner` folder from your game installation directory.
-3. Extract the new release ZIP into the Melvor Idle 2 installation directory, preserving its folder structure.
-4. Launch the game.
+2. Download and extract the latest MasterPlanner ZIP.
+3. Open the extracted MasterPlanner folder and copy the `mods` folder inside it.
+4. In your Steam Library, right-click Melvor Idle 2 and select **Manage > Browse local files**.
+5. Paste the `mods` folder into this directory.
+6. If prompted, select **Replace the files in the destination**.
+7. Launch the game.
 
 Ensure no legacy Master Planner installation remains in the loader's mod directories. Do not remove the mod loader or any unrelated addons.
 

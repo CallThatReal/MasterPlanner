@@ -59,7 +59,13 @@ public static class SingleRecipeCalculator
             gaps.Add(new(recipe.RecipeId, "Cooking success chance is unavailable."));
         else if (conservative && success == 0m)
             gaps.Add(new(recipe.RecipeId, "Cooking can fail, so the output has no finite conservative craft count."));
-        var crafts = sacrificialAnvil is { } anvil
+        var aggregate = unit == ProductionTargetUnit.AggregateProductItems;
+        var packAttempts = aggregate ? DiscreteRewardStoppingTime.Estimate(RuneOutputForecast.TargetUnits(quantity),
+            RuneOutputForecast.PackPayouts(stats.Products, conservative ? 0 : stats.RawDoubling))?.Ordinary.Midpoint : null;
+        if (aggregate && packAttempts is not (> 0 and < long.MaxValue))
+            gaps.Add(new(recipe.RecipeId, "Aggregate rune pack output is unavailable."));
+        var crafts = aggregate ? packAttempts is > 0 and < long.MaxValue ? (long?)Math.Ceiling(packAttempts.Value) : null
+            : sacrificialAnvil is { } anvil
             ? RequiredSacrificialCrafts(itemId, stats, anvil, recipe.RecipeId, gaps)
             : unit switch
         {
@@ -67,7 +73,7 @@ public static class SingleRecipeCalculator
             ProductionTargetUnit.CreditedSteps => RequiredCraftsForSteps(quantity, stats.Steps, recipe.RecipeId, gaps),
             _ => RequiredCrafts(itemId, quantity, recipe.RecipeId, yields, conservative, gaps)
         };
-        decimal? expectedAttempts = crafts;
+        decimal? expectedAttempts = aggregate && crafts is not null ? (decimal?)packAttempts : crafts;
         RewardLots? reward = null;
         if (!conservative && sacrificialAnvil is null && crafts > 0 &&
             unit is ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems &&

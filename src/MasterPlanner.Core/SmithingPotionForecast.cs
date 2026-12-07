@@ -133,7 +133,7 @@ public static partial class ProductionChainCalculator
             {
                 EquippedSupplies = _allocations.EquippedSupplies.SetItem(supply.Id, quantity - stepsForecast.DosesUsed)
             };
-            note = "Smithing timing uses equipped potion doses, then continues without the potion.";
+            note = "Timing uses equipped potion doses, then continues without the potion.";
             if (stepsForecast.Approximate)
                 note += " Depletion timing uses expected dose coverage.";
             if (supply.DoublingBonus > 0 || supply.MaterialPreservationBonus > 0)

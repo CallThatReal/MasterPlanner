@@ -29,6 +29,7 @@ public sealed record ProductionChainNode(
 {
     /// <summary>Remaining inventory and projected surplus before this dependency's allocation.</summary>
     public decimal? AvailableStock { get; init; }
+    internal decimal? ExpectedCrafts { get; init; }
     public GatheringActivityEstimate? Gathering { get; init; }
     public MiningLogEstimate? MiningLogs { get; init; }
     public MiningLogEstimate? Lockpicks { get; init; }
@@ -50,6 +51,7 @@ public sealed record ProductionChainNode(
     public bool UsesBaseStats { get; init; }
     public bool HasConfidenceFallback { get; init; }
     public bool HasProductionConfidenceFallback { get; init; }
+    public bool IsGoldFundingShortage { get; init; }
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     internal bool HasPreservableCosts { get; init; }
     public bool CanUsePreservation => HasPreservableCosts || Ingredients?.Any(child => child.CanUsePreservation) == true;

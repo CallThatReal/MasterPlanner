@@ -30,14 +30,15 @@ internal sealed partial class MasteryPlan
     private static SmithingEntity? FindSmithing(Game game) =>
         game.Entities.TryGetObjectById("MelvorBase:Smithing", out var entity) ? entity as SmithingEntity : null;
 
-    private static bool SmithingStockIsCurrent(Game game, SmithingRankingStock stock, bool useBankedItems = true)
+    private static bool ArtisanStockIsCurrent(Game game, SmithingRankingStock stock, bool useBankedItems, string? skillId)
     {
-        if (FindSmithing(game) is not { } skill)
+        var equipped = ReadRankedArtisanSupplies(game, skillId);
+        if (equipped is null)
             return false;
         var bank = game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) ? entity as BankEntity : null;
         var items = useBankedItems ? game.Data.GetDataRegistryOutput<Item>() : null;
         var currencies = game.Data.GetDataRegistryOutput<Currency>();
-        return stock.IsCurrent(EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill),
+        return stock.IsCurrent(equipped,
             id => bank is not null && items?.TryGetObjectById(id, out var item) == true ? bank.Inventory.GetQuantity(item) : null,
             id => bank is not null && currencies?.TryGetObjectById(id, out var currency) == true ? bank.Wallet.GetQuantity(currency) : null,
             useBankedItems);
@@ -64,7 +65,9 @@ internal sealed partial class MasteryPlan
             ? 1 + (double)anvil.BonusXpWeight / anvil.TotalWeight * (anvil.BonusXpMultiplier - 1) : 1;
         request.SmithingAnvilAvailable = anvil is not null && expectedMultiplier > 1;
         var equipped = EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill);
-        request.CurrentCookingSupplies = () => equipped.SequenceEqual(EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill)) &&
+        var supplies = new LevelSupplySnapshot(equipped);
+        request.Supplies = supplies;
+        request.CaptureProfileIsCurrent = () => supplies.MatchesProfile(EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill)) &&
             ReferenceEquals(anvil, GetSmithingAnvil(skill));
         var recipes = request.Objective.Recipes!.OfType<ArtisanRecipe>().ToArray();
         var downstream = recipes.SelectMany(recipe => recipe.Ingredients.Items).Select(item => item.Item.Id)
@@ -117,11 +120,8 @@ internal sealed partial class MasteryPlan
         if (request.Methods.FirstOrDefault() is { } first)
             foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
                 additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
-                additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId)))
-            {
-                if (step is not null)
-                    request.SmithingStock = new(step.Inventory, equipped);
+                additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId),
+                levelSupplies: (skill.Id, supplies)))
                 yield return step;
-            }
     }
 }

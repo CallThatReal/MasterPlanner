@@ -30,8 +30,10 @@ internal static class ProductionModelTests
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
+        (nameof(MaterialDividersStayPixelAlignedAcrossLayoutChanges), MaterialDividersStayPixelAlignedAcrossLayoutChanges),
         (nameof(FiremakingLevelPresentationCapsBankedFill), FiremakingLevelPresentationCapsBankedFill),
         (nameof(LevelPlannerPreferencesAndSharedRouteRowsRetainChoices), LevelPlannerPreferencesAndSharedRouteRowsRetainChoices),
+        (nameof(LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs), LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs),
         (nameof(ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans), ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans),
         (nameof(ProductionTimingTooltipWrapPreservesWordingAndParagraphs), ProductionTimingTooltipWrapPreservesWordingAndParagraphs),
         (nameof(AgilityTrapCapNoteUsesNativePercentage), AgilityTrapCapNoteUsesNativePercentage),
@@ -191,6 +193,37 @@ internal static class ProductionModelTests
         Equal(true, ProductionPlanLabels.CookingLevelTimingTooltip.Contains("successful cooks", StringComparison.Ordinal));
     }
 
+    private static void LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs()
+    {
+        var captured = new LevelSupplySnapshot([("Potion", 10, .08)]);
+        Equal(true, captured.MatchesProfile([("Potion", 4, .08)]));
+        Equal(false, captured.MatchesProfile([]));
+        Equal(false, captured.MatchesProfile([("Different potion", 4, .08)]));
+        Equal(false, captured.MatchesProfile([("Potion", 4, .1)]));
+
+        var native = new EffectiveArtisanRecipeStats([], [], [new("Rune", 6, 1)], 2_000, 1, .04, .02, 0)
+        {
+            RuneSupply = new("Potion", 4, .08, new("Rune", 5, 1), 6)
+        };
+        var frozen = captured.WithCapturedQuantities(native);
+        Equal(10L, frozen.RuneSupply!.Quantity);
+        Equal(4L, native.RuneSupply!.Quantity);
+        Equal(native.RuneSupply.BoostedQuantity, frozen.RuneSupply.BoostedQuantity);
+        var step = native with { RuneSupply = null, SmithingSupply = new("Potion", 6, .08, .05) };
+        Equal(10L, captured.WithCapturedQuantities(step).SmithingSupply!.Quantity);
+
+        List<object?> CacheInputs(double xp, LevelSupplySnapshot supplies)
+        {
+            var inputs = new List<object?> { xp };
+            supplies.AddCacheInputs(inputs);
+            return inputs;
+        }
+        var previous = CacheInputs(128, captured);
+        Equal(true, previous.SequenceEqual(CacheInputs(128, new([("Potion", 10, .08)]))));
+        Equal(false, previous.SequenceEqual(CacheInputs(136.48, captured)));
+        Equal(false, previous.SequenceEqual(CacheInputs(128, new([("Potion", 4, .08)]))));
+    }
+
     private static void FiremakingLevelPresentationCapsBankedFill()
     {
         Equal("Owned / Est. required", ProductionPlanLabels.OwnedMaterialHeading);
@@ -202,6 +235,33 @@ internal static class ProductionModelTests
         Equal(0d, ProductionPlanLabels.BankedProgressFraction(40, 60, null));
         Equal(0.5d, ProductionPlanLabels.BankedProgressFraction(40, 60, 50));
         Equal(1d, ProductionPlanLabels.BankedProgressFraction(40, 60, 68));
+    }
+
+    private static void MaterialDividersStayPixelAlignedAcrossLayoutChanges()
+    {
+        // Window centering and fractional resize positions shift the canvas pixel phase.
+        // Expansion shifts the divider's layout row, while scrolling changes its transform.
+        foreach (var scale in new[] { .5f, .67f, .75f, 1f, 1.25f, 1.5f, 2f })
+        foreach (var windowWidth in new[] { 320f, 391.5f, 450f, 610.25f })
+        foreach (var windowHeight in new[] { 275.5f, 320f, 401f, 586.75f })
+        foreach (var draggedPosition in new[] { 0f, .25f, 49.6f })
+        foreach (var scroll in new[] { 0f, 23.25f, 198.5f, 650f })
+        foreach (var row in new[] { 130f, 265.5f })
+        {
+            var wrappedContent = windowWidth < 400 ? 18f : 0f;
+            var origin = ((630 - windowHeight) / 2 + draggedPosition - scroll + row + wrappedContent) * scale;
+            var (top, height) = ProductionPlanLabels.MaterialDividerStroke(2, origin, scale, 1);
+            var firstPixel = origin + top * scale;
+            var lastPixel = origin + (top + height) * scale;
+            Equal(true, Math.Abs(firstPixel - MathF.Round(firstPixel)) < .0002f);
+            Equal(true, Math.Abs(lastPixel - firstPixel - Math.Max(1, MathF.Round(scale))) < .0002f);
+            Equal(true, Math.Abs((firstPixel + lastPixel) / 2 - (origin + 2 * scale)) <= .5002f);
+        }
+
+        var before = ProductionPlanLabels.MaterialDividerStroke(2, 10.25f, .75f, 1);
+        var after = ProductionPlanLabels.MaterialDividerStroke(2, 10.5f, .75f, 1);
+        Equal(true, before.Top != after.Top);
+        Equal(before.Height, after.Height);
     }
 
     private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()

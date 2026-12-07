@@ -34,7 +34,8 @@ internal static class ProductionPlanRequestReader
         bool requireCurrentPassiveAccess = false, IEnumerable<ShopPurchaseSnapshot>? upgrades = null,
         UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null,
         IEnumerable<string>? additionalAcquisitionItems = null, IEnumerable<string>? additionalCurrencies = null,
-        IEnumerable<ProductionTarget>? alternativeTargets = null)
+        IEnumerable<ProductionTarget>? alternativeTargets = null,
+        (string SkillId, LevelSupplySnapshot Supplies)? levelSupplies = null)
     {
         if (GameAccess.IsComputingOffline || game is not { IsSaveLoaded: true })
             yield break;
@@ -65,7 +66,8 @@ internal static class ProductionPlanRequestReader
         var recipes = new List<EffectiveArtisanRecipeSnapshot>();
         foreach (var recipe in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true).Concat(ReadCooking(game)))
         {
-            recipes.Add(recipe);
+            recipes.Add(levelSupplies is { } level && recipe.EntityId == level.SkillId && recipe.Stats is { } stats
+                ? recipe with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe);
             yield return null;
         }
         var millingProducts = new HashSet<string>(StringComparer.Ordinal);

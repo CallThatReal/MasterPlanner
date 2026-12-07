@@ -14,6 +14,8 @@ public static partial class ProductionChainCalculator
         EffectiveArtisanRecipeStats Stats, IReadOnlyList<RecipeRequirement> Prerequisites)
     {
         public bool Smithing { get; init; }
+        public bool StepArtisan { get; init; }
+        public bool TracksPreparationXp => Smithing || StepArtisan;
         public bool Sacrificed { get; init; }
         public double OrdinaryXp { get; init; }
         public SmithingStepSupply? SmithingSupply { get; init; }
@@ -31,11 +33,15 @@ public static partial class ProductionChainCalculator
     private const int LevelStageLimit = 14;
     private const int LevelBeamWidth = 4;
     private const int LevelProbeLimit = 1_200;
+    private const int LateUnlockProbeLimit = 160;
+    private const int EarlierBridgeCheckpointLimit = 2;
+    private const int PreparationSizingLimit = 3;
     private sealed record LevelState(ProgressionCheckpoint<Allocations> Checkpoint, TrainingStep<long>[] Steps,
         ProductionChainNode[] Costs, TimeSpan Production, TimeSpan? Preparation)
     {
         public double Xp => Checkpoint.Xp;
         public Allocations Ledger => Checkpoint.Ledger;
+        public LevelState? Previous { get; init; }
     }
     private sealed record LevelBudget(TimeSpan Production, IReadOnlyList<ProductionMaterialEstimate> Materials);
     private sealed record LevelEvaluation(Allocations Ledger, ProductionChainNode[] Costs, TimeSpan? Preparation);
@@ -52,7 +58,7 @@ public static partial class ProductionChainCalculator
         if (methods.Length == 0)
             return null;
 
-        var smithing = recipes.Where(recipe => recipe.Smithing).ToDictionary(recipe => recipe.Id, StringComparer.Ordinal);
+        var smithing = recipes.Where(recipe => recipe.TracksPreparationXp).ToDictionary(recipe => recipe.Id, StringComparer.Ordinal);
         var catalog = GetCatalog(request);
         var timed = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBankedMaterials);
         var bank = useBankedMaterials ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true) : null;
@@ -66,6 +72,7 @@ public static partial class ProductionChainCalculator
         var evaluations = new Dictionary<(Scenario Scenario, AllocationCheckpointKey Ledger, string Recipe, long Count, double Xp), LevelEvaluation>();
         var banked = bank is null ? null : Search(bank, Start(bank), cap, true, bank, out _);
         var result = Search(timed, start, target, false, bank, out var fallback);
+        var resultScenario = timed;
         if (bank is not null && fixedRecipe is null)
         {
             // Stock breakpoints can crowd earlier unlock routes out of the bounded search.
@@ -79,14 +86,17 @@ public static partial class ProductionChainCalculator
                     result = repriced;
                 // If using stock changes acquisition choices, the original acquisition plan is still an option.
                 if (result is null || Elapsed(baseline) < Elapsed(result))
+                {
                     result = baseline;
+                    resultScenario = independent;
+                }
             }
         }
         if (result is not null && smithing.Count > 0 && fixedRecipe is null)
-            result = CompareLaterSmithingUnlocks(result);
+            result = CompareLaterUnlocks(result, resultScenario);
         result ??= fallback;
         if (result is null && fixedRecipe is not null)
-            result = Advance(timed, start, methods[0], Actions(current, target, methods[0].Xp));
+            result = Advance(timed, start, methods[0], Actions(current, target, methods[0].Xp), target);
         var first = methods.FirstOrDefault(method => method.Id == result?.Steps.FirstOrDefault().ActivityId) ?? methods[0];
         var costs = result?.Costs ?? [];
         var production = result?.Production;
@@ -114,44 +124,103 @@ public static partial class ProductionChainCalculator
                 token.ThrowIfCancellationRequested();
                 var method = methods.FirstOrDefault(method => method.Id == step.ActivityId);
                 if (method?.UnlockXp is not { } unlock || unlock > state.Xp ||
-                    Advance(timed, state, method, step.Actions) is not { Preparation: not null } next)
+                    Advance(timed, state, method, method.TracksPreparationXp ? Actions(state.Xp, step.EndXp, method.Xp) : step.Actions,
+                        step.EndXp) is not { Preparation: not null } next)
                     return null;
                 state = next;
             }
             return state.Xp >= target && AddTime(state.Production, state.Preparation).HasValue ? state : null;
         }
 
-        LevelState CompareLaterSmithingUnlocks(LevelState incumbent)
+        LevelState CompareLaterUnlocks(LevelState incumbent, Scenario scenario)
         {
-            // The beam can run out of stages before a distant recipe unlocks.
-            // Reuse the incumbent prefix, then compare each later unlock directly.
-            var last = incumbent.Steps[^1];
-            var prefix = start;
-            foreach (var step in incumbent.Steps.SkipLast(1))
-            {
-                var method = smithing[step.ActivityId];
-                if (method.UnlockXp is not { } unlock || unlock > prefix.Xp ||
-                    Advance(timed, prefix, method, step.Actions) is not { Preparation: not null } next)
-                    return incumbent;
-                prefix = next;
-            }
-            var stem = smithing[last.ActivityId];
-            if (stem.UnlockXp is not { } available || available > prefix.Xp)
-                return incumbent;
+            // Keep the original prefix allocation, including the effects of prep XP
+            // and finite supplies. Replaying only the displayed crafts can lose it.
             var best = incumbent;
-            foreach (var group in methods.Where(method => method.UnlockXp > prefix.Xp && method.UnlockXp < target)
-                .GroupBy(method => method.UnlockXp!.Value).OrderBy(group => group.Key))
+            var probes = 0;
+            var frontier = new[] { incumbent };
+            for (var pass = 0; pass < 2 && probes < LateUnlockProbeLimit; pass++)
             {
-                token.ThrowIfCancellationRequested();
-                if (Advance(timed, prefix, stem, Actions(prefix.Xp, group.Key, stem.Xp)) is not { Preparation: not null } bridge ||
-                    Elapsed(bridge) >= Elapsed(best))
-                    continue;
-                foreach (var method in group)
-                    if (Advance(timed, bridge, method, Actions(bridge.Xp, target, method.Xp)) is { Preparation: not null } finish &&
-                        finish.Xp >= target && Elapsed(finish) < Elapsed(best))
-                        best = finish;
+                var next = new List<LevelState>();
+                foreach (var route in frontier)
+                {
+                    if (route.Steps.Length >= LevelStageLimit || route.Previous is not { } prefix ||
+                        !smithing.TryGetValue(route.Steps[^1].ActivityId, out var stem))
+                        continue;
+                    foreach (var group in methods.Where(method => method.UnlockXp > prefix.Xp && method.UnlockXp < target)
+                        .GroupBy(method => method.UnlockXp!.Value).OrderBy(group => group.Key))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (probes++ >= LateUnlockProbeLimit)
+                            break;
+                        if (Advance(scenario, prefix, stem, Actions(prefix.Xp, group.Key, stem.Xp), group.Key) is not { Preparation: not null } bridge ||
+                            Elapsed(bridge) >= Elapsed(best))
+                            continue;
+                        foreach (var method in group)
+                        {
+                            if (probes++ >= LateUnlockProbeLimit)
+                                break;
+                            if (Advance(scenario, bridge, method, Actions(bridge.Xp, target, method.Xp), target) is not { Preparation: not null } finish ||
+                                finish.Xp < target)
+                                continue;
+                            next.Add(finish);
+                            if (Elapsed(finish) < Elapsed(best))
+                                best = finish;
+                        }
+                    }
+                }
+                if (pass == 0)
+                    best = CompareEarlierBridge(best);
+                frontier = next.OrderBy(Elapsed).Take(2).ToArray();
             }
             return best;
+
+            LevelState CompareEarlierBridge(LevelState route)
+            {
+                if (route.Previous is not { Previous: { } anchor } bridge ||
+                    !smithing.TryGetValue(bridge.Steps[^1].ActivityId, out var stem) ||
+                    !smithing.TryGetValue(route.Steps[^1].ActivityId, out var finish) ||
+                    stem.UnlockXp is not { } stemUnlock || finish.UnlockXp is not { } finishUnlock ||
+                    anchor.Xp >= finishUnlock)
+                    return route;
+
+                // An early recipe can save training time while consuming stock that
+                // the final recipe needs. Reprice the whole tail from each original ledger.
+                var shortest = route;
+                var finishCosts = finish.Stats.ItemCosts!;
+                foreach (var producer in methods.Where(method =>
+                    method.Id != stem.Id && !method.Sacrificed && method.UnlockXp <= anchor.Xp &&
+                    method.Stats.Products?.Any(product => product is { RawChance: 1, Quantity: > 0 } &&
+                        finishCosts.Any(cost => cost.Quantity > 0 && cost.ItemId == product.ItemId)) == true)
+                    .OrderByDescending(method => method.Xp).Take(2))
+                {
+                    var from = anchor;
+                    while (from.Previous is { } previous && previous.Xp >= producer.UnlockXp)
+                        from = previous;
+                    Compare(from, producer);
+                }
+                var earlier = anchor.Previous;
+                for (var checkpoint = 0; checkpoint < EarlierBridgeCheckpointLimit &&
+                    earlier is not null && earlier.Xp >= stemUnlock && probes + 2 <= LateUnlockProbeLimit;
+                    checkpoint++, earlier = earlier.Previous)
+                    Compare(earlier, stem);
+                return shortest;
+
+                void Compare(LevelState from, LevelRecipe training)
+                {
+                    if (probes + 2 > LateUnlockProbeLimit)
+                        return;
+                    token.ThrowIfCancellationRequested();
+                    probes++;
+                    if (Advance(scenario, from, training, Actions(from.Xp, finishUnlock, training.Xp), finishUnlock)
+                        is not { Preparation: not null } replacement)
+                        return;
+                    probes++;
+                    if (Advance(scenario, replacement, finish, Actions(replacement.Xp, target, finish.Xp), target)
+                        is { Preparation: not null } candidate && candidate.Xp >= target && Elapsed(candidate) < Elapsed(shortest))
+                        shortest = candidate;
+                }
+            }
         }
 
         LevelState? Search(Scenario scenario, LevelState initial, double goal, bool onlyBank, Scenario? stockScenario,
@@ -178,11 +247,11 @@ public static partial class ProductionChainCalculator
                     {
                         probes++;
                         // Further preparation can only add time. Preserve equal-time route order.
-                        if (!method.Smithing && best is not null && (!onlyBank || best.Xp >= goal) &&
+                        if (!method.TracksPreparationXp && best is not null && (!onlyBank || best.Xp >= goal) &&
                             Budget(method, count) is { } candidateBudget &&
                             AddTime(Elapsed(state), candidateBudget.Production) >= Elapsed(best))
                             continue;
-                        if (Advance(scenario, state, method, count) is not { } candidate)
+                        if (Advance(scenario, state, method, count, count == finish ? goal : nextUnlock) is not { } candidate)
                             continue;
                         if (candidate.Preparation.HasValue)
                             Consider(candidate);
@@ -231,7 +300,7 @@ public static partial class ProductionChainCalculator
             return best;
         }
 
-        LevelState? Advance(Scenario scenario, LevelState state, LevelRecipe method, long count)
+        LevelState? Advance(Scenario scenario, LevelState state, LevelRecipe method, long count, double? goalXp = null)
         {
             if (count <= 0 || Budget(method, count) is not { } budget ||
                 AddTime(state.Production, budget.Production) is not { } duration)
@@ -239,24 +308,44 @@ public static partial class ProductionChainCalculator
             var stage = Evaluate(scenario, state, method, count, budget);
             var ledger = stage.Ledger;
             var startXp = state.Xp;
-            if (method.Smithing && stage.Preparation is not null)
+            if (method.TracksPreparationXp && stage.Preparation is not null)
             {
-                startXp = Math.Min(cap, state.Xp + SmithingPreparationXp(stage.Costs, ref ledger));
-                var goal = Progression.CarryXp(state.Xp, method.Xp, count, cap);
-                var reduced = startXp >= goal ? 0 : Actions(startXp, goal, method.Xp);
-                if (reduced > 0 && reduced < count && Budget(method, reduced) is { } smallerBudget &&
-                    Evaluate(scenario, state, method, reduced, smallerBudget) is { Preparation: not null } smaller)
+                var goal = goalXp ?? Progression.CarryXp(state.Xp, method.Xp, count, cap);
+                startXp = Math.Min(cap, state.Xp + PreparationXp(stage.Costs, scenario.UsesExpectedPreparationXp, ref ledger));
+                if (startXp > state.Xp)
                 {
-                    var smallerLedger = smaller.Ledger;
-                    var smallerXp = Math.Min(cap, state.Xp + SmithingPreparationXp(smaller.Costs, ref smallerLedger));
-                    if (Progression.CarryXp(smallerXp, method.Xp, reduced, cap) >= goal)
+                    // Keep a funded upper bound. A smaller batch must earn its own
+                    // preparation XP, using precisely the stock and time it requires.
+                    var low = Math.Max(1, Actions(startXp, goal, method.Xp));
+                    var belowCount = 0L;
+                    var belowXp = state.Xp;
+                    for (var probe = 0; probe < PreparationSizingLimit && low < count; probe++)
                     {
-                        stage = smaller;
-                        ledger = smallerLedger;
-                        startXp = smallerXp;
+                        token.ThrowIfCancellationRequested();
+                        var upperXp = startXp + count * method.Xp;
+                        var projected = belowCount + (long)Math.Ceiling((count - belowCount) *
+                            ((goal - belowXp) / (upperXp - belowXp)));
+                        var trial = Math.Clamp(projected, low, count - 1);
+                        if (Budget(method, trial) is { } smallerBudget &&
+                            Evaluate(scenario, state, method, trial, smallerBudget) is { Preparation: not null } smaller)
+                        {
+                            var smallerLedger = smaller.Ledger;
+                            var smallerXp = Math.Min(cap, state.Xp + PreparationXp(smaller.Costs, scenario.UsesExpectedPreparationXp, ref smallerLedger));
+                            var trialXp = Progression.CarryXp(smallerXp, method.Xp, trial, cap);
+                            if (trialXp >= goal)
+                            {
+                                count = trial;
+                                stage = smaller;
+                                ledger = smallerLedger;
+                                startXp = smallerXp;
+                                continue;
+                            }
+                            belowCount = trial;
+                            belowXp = trialXp;
+                        }
+                        low = trial + 1;
                     }
                 }
-                count = startXp >= goal ? 0 : Actions(startXp, goal, method.Xp);
                 var produced = scenario.SmithingStage(ledger, method, count);
                 if (produced is null || AddTime(state.Production, produced.Value.Duration) is not { } adjusted)
                     return null;
@@ -266,25 +355,27 @@ public static partial class ProductionChainCalculator
             var end = Progression.CarryXp(startXp, method.Xp, count, cap);
             return new(new(end, ledger),
                 [.. state.Steps, new TrainingStep<long>(method.Id, count, state.Xp, end)], [.. state.Costs, .. stage.Costs], duration,
-                AddTime(state.Preparation, stage.Preparation));
+                AddTime(state.Preparation, stage.Preparation)) { Previous = state };
         }
 
-        double SmithingPreparationXp(IReadOnlyList<ProductionChainNode> nodes, ref Allocations ledger)
+        double PreparationXp(IReadOnlyList<ProductionChainNode> nodes, bool expected, ref Allocations ledger)
         {
             var xp = 0d;
             foreach (var node in nodes)
             {
                 if (node.Ingredients is { Count: > 0 } nested)
-                    xp += SmithingPreparationXp(nested, ref ledger);
+                    xp += PreparationXp(nested, expected, ref ledger);
                 if (node is not { RecipeId: { } id, IsLocked: false, UsesBaseStats: false, UnresolvedQuantity: 0,
                     ShortageQuantity: > 0 and var shortage } || !smithing.TryGetValue(id, out var method) ||
                     method.Stats.Products?.FirstOrDefault(product => product.ItemId == node.Id) is not { Quantity: > 0 } lot)
                     continue;
-                var minimumCrafts = Math.Ceiling((double)(shortage / ((decimal)lot.Quantity * (method.Stats.RawDoubling > 0 ? 2 : 1))));
-                xp += minimumCrafts * method.OrdinaryXp;
+                var maximumLot = method.Stats.RuneSupply?.BoostedQuantity ?? lot.Quantity;
+                var minimumCrafts = Math.Ceiling((double)(shortage / ((decimal)maximumLot * (method.Stats.RawDoubling > 0 ? 2 : 1))));
+                var crafts = expected && node.ExpectedCrafts is > 0 and var estimate ? (double)estimate : minimumCrafts;
+                xp += crafts * method.OrdinaryXp;
                 // Acquisition is priced separately. Discard uncertain remaining potion coverage after
                 // a preparation craft that can consume the same equipped supply.
-                if (method.SmithingSupply is { } supply)
+                if (method.Smithing && method.SmithingSupply is { } supply)
                     ledger = ledger with { EquippedSupplies = ledger.EquippedSupplies.SetItem(supply.Id, 0) };
             }
             return xp;
@@ -310,16 +401,16 @@ public static partial class ProductionChainCalculator
 
         LevelEvaluation Evaluate(Scenario scenario, LevelState state, LevelRecipe method, long count, LevelBudget budget)
         {
-            var key = (scenario, new AllocationCheckpointKey(state.Ledger), method.Id, count, method.Smithing ? state.Xp : 0);
+            var key = (scenario, new AllocationCheckpointKey(state.Ledger), method.Id, count, method.TracksPreparationXp ? state.Xp : 0);
             if (!evaluations.TryGetValue(key, out var result))
                 evaluations[key] = result = scenario.LevelAction(state.Ledger, budget, risk,
-                    method.Smithing ? smithing : null, state.Xp);
+                    method.TracksPreparationXp ? smithing : null, state.Xp);
             return result;
         }
     }
 
     private static bool HasBudgetGap(ProductionChainNode node) => node.HasConfidenceFallback ||
-        node.IsLocked || node.UnresolvedQuantity != 0 || node.Ingredients?.Any(HasBudgetGap) == true;
+        node.IsLocked || (node.UnresolvedQuantity != 0 && !node.IsGoldFundingShortage) || node.Ingredients?.Any(HasBudgetGap) == true;
 
     private static TimeSpan Elapsed(LevelState state) => AddTime(state.Production, state.Preparation) ?? TimeSpan.MaxValue;
 
@@ -332,6 +423,7 @@ public static partial class ProductionChainCalculator
     private sealed partial class Scenario
     {
         public Allocations LevelLedger => _allocations;
+        public bool UsesExpectedPreparationXp => !bankedOnly;
 
         private Dictionary<(Recipe Recipe, string Item, decimal Shortage, double Risk), ProductionEstimate?>? _levelProductionBudgets;
         private Dictionary<(int Attempts, double Chance, double Confidence), int>? _levelQuantiles;
@@ -380,6 +472,8 @@ public static partial class ProductionChainCalculator
                     if (product.RawChance == 1 && product.Quantity > 0)
                         CreditSurplus(new Material(ProductionMaterialKind.Item, product.ItemId),
                             (decimal)product.Quantity * count, ResourceCredit.DeterministicBatch, []);
+            if (method.Stats.RuneSupply is { } rune)
+                ReserveRuneSupply(rune, count);
             return duration is { } time ? (_allocations, time) : null;
         }
         public bool? DirectLevelAffordability(Allocations start, IReadOnlyList<ProductionMaterialEstimate> materials)
@@ -420,10 +514,10 @@ public static partial class ProductionChainCalculator
         }
         private Recipe WithSmithingPreparationProfile(Recipe recipe)
         {
-            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" } definition ||
+            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" } definition ||
                 !_smithingPreparation.TryGetValue(recipe.Id, out var method) || recipe.Wrapper is not { Stats: { } stats } wrapper)
                 return recipe;
-            if (method.SmithingSupply is { } supply)
+            if (method.Smithing && method.SmithingSupply is { } supply)
                 wrapper = wrapper with { Stats = WithoutSmithingSupply(stats, supply) };
             if (recipe.IsLocked && method.UnlockXp is { } unlock && unlock <= _smithingPreparationXp)
                 definition = definition with { Requirements = null, DisplayRequirements = null };

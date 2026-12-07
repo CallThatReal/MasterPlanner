@@ -4,17 +4,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace MasterPlanner.Core;
 
 internal static class ProductionConfidenceBudget
 {
     private const int AttemptLimit = 100_000;
+    private const int JointCellLimit = 512_000;
 
     internal static ProductionEstimate? Calculate(string itemId, decimal target, EffectiveArtisanRecipeStats stats,
         ProductionEstimate expected, ProductionTargetUnit unit, double risk, bool isFinalRecipe,
         bool omitDuration, string recipeId, bool noPreservation,
-        Dictionary<(int Attempts, double Chance, double Confidence), int>? quantiles = null)
+        Dictionary<(int Attempts, double Chance, double Confidence), int>? quantiles = null,
+        CancellationToken cancellationToken = default)
     {
         if (expected.CraftsRequired is not (> 0 and <= AttemptLimit) || expected.Materials is null ||
             stats.ItemCosts is null || stats.CurrencyCosts is null)
@@ -46,6 +49,8 @@ internal static class ProductionConfidenceBudget
         var outputRisk = nativePaidChance is 0 or 1 ? risk : risk / 2;
         var paidChance = noPreservation && hasItemCosts ? 1 : nativePaidChance.GetValueOrDefault();
         var budgetAttempts = (int)expected.CraftsRequired.Value;
+        int? independentLots = null;
+        double independentDoubling = 0;
         ProductionOutputEstimate[] outputs = [];
         if (unit is ProductionTargetUnit.CompletedCrafts or ProductionTargetUnit.CreditedSteps)
         {
@@ -64,8 +69,17 @@ internal static class ProductionConfidenceBudget
             var doubling = stats.RawDoubling!.Value;
             if (probability == 0)
                 return null;
+            var lots = decimal.Ceiling(target / product.Quantity);
+            if (lots is > 0 and <= int.MaxValue && product.RawChance == 1 &&
+                stats.Cooking is null && stats.Herblore is null && stats.ConsumableTimingLimitation is null && hasItemCosts &&
+                currencyCosts.Values.All(quantity => quantity == 0) && risk is > 0 and < 1)
+            {
+                independentLots = (int)lots;
+                independentDoubling = doubling;
+            }
             var stochasticOutput = probability < 1 && doubling is > 0 and < 1;
-            var tailRisk = stochasticOutput ? outputRisk / 2 : outputRisk;
+            var tailRisk = independentLots.HasValue && paidChance is 0 or 1 ? risk :
+                stochasticOutput ? outputRisk / 2 : outputRisk;
             int GuaranteedLots(int attempts)
             {
                 // Fewer successes than this bound has probability at most tailRisk.
@@ -73,7 +87,6 @@ internal static class ProductionConfidenceBudget
                 return successes + LowerCount(successes, doubling, tailRisk);
             }
 
-            var lots = decimal.Ceiling(target / product.Quantity);
             var lo = 1;
             var hi = budgetAttempts;
             while (GuaranteedLots(hi) < lots)
@@ -98,13 +111,37 @@ internal static class ProductionConfidenceBudget
                 : target)];
         }
 
-        var paidBeforeLast = ReadQuantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
+        var inputSets = 1 + ReadQuantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
+        if (independentLots is { } jointLots && paidChance is > 0 and < 1)
+        {
+            if (independentDoubling is 0 or 1)
+                inputSets = 1 + ReadQuantile(budgetAttempts - 1, paidChance, 1 - risk);
+            else
+            {
+                if ((long)jointLots * inputSets > JointCellLimit)
+                {
+                    // A budget sufficient without preservation is also a valid bound
+                    // with preservation, even when the joint calculation is too large.
+                    var low = 1;
+                    var high = budgetAttempts;
+                    while (low < high)
+                    {
+                        var mid = low + (high - low) / 2;
+                        if (mid + LowerCount(mid, independentDoubling, risk) >= jointLots) high = mid;
+                        else low = mid + 1;
+                    }
+                    inputSets = Math.Min(inputSets, low);
+                }
+                if ((long)jointLots * inputSets <= JointCellLimit)
+                    inputSets = JointInputSets(jointLots, independentDoubling, paidChance, risk, inputSets, cancellationToken);
+            }
+        }
         var materials = expected.Materials.Select(cost =>
         {
             // Reserve a whole input set for the final launch. Charge the entire reserve in the
             // shared ledger so any possible preservation surplus is left with the player.
             var quantity = cost.Kind == ProductionMaterialKind.Item
-                ? itemCosts[cost.Id] * (1 + paidBeforeLast)
+                ? itemCosts[cost.Id] * inputSets
                 : currencyCosts[cost.Id] * budgetAttempts;
             return cost with
             {
@@ -113,7 +150,7 @@ internal static class ProductionConfidenceBudget
             };
         }).ToArray();
 
-        if (isFinalRecipe)
+        if (isFinalRecipe || independentLots.HasValue)
             return expected with { Materials = materials, Outputs = outputs };
 
         var gaps = expected.DataGaps.ToList();
@@ -149,6 +186,34 @@ internal static class ProductionConfidenceBudget
     }
 
     private static bool Valid(double? chance) => chance is >= 0 and <= 1;
+
+    private static int JointInputSets(int lots, double doubling, double paidChance, double risk, int upper,
+        CancellationToken cancellationToken)
+    {
+        // Failure with zero sets is certain for any positive target. Once the
+        // target is reached, the final craft succeeds whether or not it paid.
+        // Each row adds one whole input set. Preserved crafts stay in that row.
+        var previous = new double[lots + 1];
+        var current = new double[lots + 1];
+        Array.Fill(previous, 1d, 1, lots);
+        var single = 1 - doubling;
+        var preserved = 1 - paidChance;
+        for (var sets = 1; sets < upper; sets++)
+        {
+            if ((sets & 31) == 1)
+                cancellationToken.ThrowIfCancellationRequested();
+            for (var remaining = 1; remaining <= lots; remaining++)
+            {
+                var afterDouble = Math.Max(0, remaining - 2);
+                current[remaining] = preserved * (single * current[remaining - 1] + doubling * current[afterDouble]) +
+                    paidChance * (single * previous[remaining - 1] + doubling * previous[afterDouble]);
+            }
+            if (current[lots] <= risk)
+                return sets;
+            (previous, current) = (current, previous);
+        }
+        return upper;
+    }
 
     internal static (int Attempts, int InputSets)? SuccessfulActions(long successes, double minimumSuccess,
         double maximumInputSpend, double risk)

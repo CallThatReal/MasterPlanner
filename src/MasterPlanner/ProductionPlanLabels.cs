@@ -15,6 +15,14 @@ internal static class ProductionPlanLabels
         OptionIndex(index, options.Count) < 0 ? placeholder : label(options[index]);
     internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Available / Est. required" : "Available / Required";
     internal const string OwnedMaterialHeading = "Owned / Est. required";
+
+    internal static (float Top, float Height) MaterialDividerStroke(float center, float viewportOrigin,
+        float viewportScale, int nativeThickness)
+    {
+        var pixels = Math.Max(1, MathF.Round(nativeThickness * viewportScale));
+        var top = MathF.Round(viewportOrigin + center * viewportScale - pixels / 2);
+        return ((top - viewportOrigin) / viewportScale, pixels / viewportScale);
+    }
     internal const string BankedMaterialsExcluded = "Banked materials excluded from this plan.";
     internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks. Production time includes failed attempts.";
     internal static decimal? OwnedMaterialShortage(decimal? owned, decimal? required) =>
@@ -79,6 +87,12 @@ internal static class ProductionPlanLabels
         node.HasConfidenceFallback && node.Gathering?.CyclesRequired > 0 ||
         node.Ingredients?.Any(UsesAverageGatheringYields) == true;
 
+    internal const string SurvivalDisclaimer = "Food and survival are not estimated.";
+    internal const string ThievingDamageGap = "Failed attempts can deal damage. " + SurvivalDisclaimer;
+
+    internal static IEnumerable<ProductionDataGap> WithoutThievingDamage(IEnumerable<ProductionDataGap> gaps) =>
+        gaps.Where(gap => gap.Reason != ThievingDamageGap);
+
     internal static string? UpgradePreparationTooltip(bool locked, string? exclusion, string? modifierNote) =>
         TooltipParagraphs(locked ? LockedPlanAssumption : null, exclusion, modifierNote);
 
@@ -123,6 +137,7 @@ internal static class ProductionPlanLabels
         var hasMiningSupplies = false;
         var hasLockpickSupplies = false;
         var hasUntimedSource = false;
+        var hasGoldFundingShortage = root.IsGoldFundingShortage;
         var excludesUnlocks = root.UnlockTimingExclusion is not null;
         var smithingNotes = new List<string>();
         AddSmithingNote(root);
@@ -145,12 +160,15 @@ internal static class ProductionPlanLabels
                 $"untimed acquisition, including {string.Join(" and ", excludedSources)}");
         if (excludesUnlocks)
             exclusions.Add("time to meet unlock requirements");
+        if (hasGoldFundingShortage)
+            exclusions.Add("time to acquire the missing GP");
         var excluded = string.Join(" and ", exclusions);
         var smithing = smithingNotes.Count == 0 ? null : string.Join("\n\n", smithingNotes);
 
-        if (root.PreparationDuration is { } preparation && root.ShopPurchase is null)
-            return new TimingSummary(preparation, root.TotalDuration, Partial: false,
-                TooltipParagraphs(exclusions.Count > 0 ? $"Times exclude {excluded}." : null, smithing));
+        if (root.PreparationDuration is { } preparation && (root.ShopPurchase is null || hasGoldFundingShortage) &&
+            (!hasGoldFundingShortage || root.TotalDuration is not null))
+            return new TimingSummary(preparation, root.TotalDuration, Partial: hasGoldFundingShortage,
+                TooltipParagraphs(exclusions.Count > 0 ? $"{(hasGoldFundingShortage ? "Known times" : "Times")} exclude {excluded}." : null, smithing));
 
         if (ticks is null && hasUntimedSource && root.ProductionDuration is { } knownProduction)
             return new TimingSummary(null, knownProduction, Partial: true,
@@ -171,6 +189,7 @@ internal static class ProductionPlanLabels
             hasMiningSupplies |= node.MiningLogs?.RequiresManualReplenishment == true;
             hasLockpickSupplies |= node.Lockpicks?.RequiresManualReplenishment == true;
             hasUntimedSource |= node.UntimedAcquisitionSource is not null;
+            hasGoldFundingShortage |= node.IsGoldFundingShortage;
             excludesUnlocks |= node.UnlockTimingExclusion is not null;
             AddSmithingNote(node);
             // Stock-only rows have zero duration but do not establish a known preparation step.
