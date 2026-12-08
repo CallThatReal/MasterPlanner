@@ -98,8 +98,6 @@ internal sealed partial class MasteryPlan
                     request.CookingMethods.Add(new(method, proficiency - supplies.Sum(item => item.Proficiency), difficulty, supplies.ToArray()));
                 }
             }
-            else if (request.FixedRecipe is null ? unlock is not null : request.FixedRecipe == recipe.Id)
-                request.MissingCookingMethods = true;
             yield return null;
         }
         var training = request.Methods.Where(method => request.FixedRecipe is null || method.Id == request.FixedRecipe).ToArray();

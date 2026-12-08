@@ -63,7 +63,8 @@ internal sealed partial class MasteryPlan(ModContext context)
     private sealed record Objective(string Title, string? ItemId = null, string? ItemGainedRecipeId = null,
         ICategorizedRecipe<RecipeCategory>[]? Recipes = null, bool ShowRecipeChoice = false,
         GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null,
-        int? FiremakingLevel = null, int? CookingLevel = null, bool CookingGold = false, int? SmithingLevel = null, bool SmithingGold = false, bool SmithingCompletion = false, int? StepArtisanLevel = null, bool StepArtisanRanking = false);
+        int? FiremakingLevel = null, int? CookingLevel = null, bool CookingGold = false, int? SmithingLevel = null, bool SmithingGold = false, bool SmithingCompletion = false, int? StepArtisanLevel = null, bool StepArtisanRanking = false,
+        HuntingDiscoveryObjective? HuntingDiscovery = null, int? HuntingLevel = null);
     private sealed record EquipmentObjective(Item Item, EquipmentMastery.Acquisition Route)
     {
         internal bool ShopOnly => Route == EquipmentMastery.Acquisition.Shop;
@@ -137,7 +138,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     private HuntingMethod? _rankedHuntingMethod;
     private sealed class HuntingRankingRequest(Game game, ActiveMasteryGuildTask task, long remaining,
         ProductionInventory inventory, IReadOnlyDictionary<string, GatheringActivitySnapshot> activities,
-        IReadOnlyDictionary<string, ActiveHuntingAnimal> wrappers)
+        IReadOnlyDictionary<string, ActiveHuntingAnimal> wrappers, GatheringObjectiveTarget? selectedTarget = null)
     {
         public Game Game { get; } = game;
         public ActiveMasteryGuildTask Task { get; } = task;
@@ -145,9 +146,13 @@ internal sealed partial class MasteryPlan(ModContext context)
         public ProductionInventory Inventory { get; } = inventory;
         public IReadOnlyDictionary<string, GatheringActivitySnapshot> Activities { get; } = activities;
         public IReadOnlyDictionary<string, ActiveHuntingAnimal> Wrappers { get; } = wrappers;
+        public GatheringObjectiveTarget? SelectedTarget { get; } = selectedTarget;
         public int AnimalIndex { get; set; }
         public List<HuntingRanking.Candidate> Candidates { get; } = [];
         public Dictionary<int, HuntingTrapChoice[]> TrapChoices { get; } = [];
+        public bool CaptureStarted { get; set; }
+        public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
+        public ProductionPlanRequest? Acquisition { get; set; }
     }
     private sealed record OpeningRankingWork<TRequest, TResult>(TRequest Request, CancellationTokenSource Cancellation,
         Task<TResult?> Task) where TResult : class;
@@ -230,6 +235,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     {
         StopWoodcuttingRoutes();
         StopFishingLevel();
+        StopHuntingLevel();
         StopMiningRoutes();
         StopFiremakingLevel();
         StopHuntingRanking();
@@ -253,20 +259,26 @@ internal sealed partial class MasteryPlan(ModContext context)
         _upgradeEstimate = null;
         _recipeSelection.Clear();
         _smithingAnvilChoices.Clear();
-        _equipmentMastery.Close();
         _retainedHuntingMethods.Clear();
         ClearButtons();
         ResetPlan();
         _window?.Hide();
         _window?.SetTitle("");
         _window?.SetDetails("");
-        _completion.Close();
     }
 
-    private void ResetPlan(bool keepFishingBait = false)
+    private void ResetPlan(bool keepFishingBait = false, bool keepMessages = false)
     {
+        if (!keepMessages)
+        {
+            _completion.Close();
+            _equipmentMastery.Close();
+        }
+        _huntingDiscoveryChoices = [];
+        _selectedHuntingDiscovery = null;
         StopWoodcuttingRoutes();
         StopFishingLevel();
+        StopHuntingLevel();
         StopMiningRoutes();
         StopFiremakingLevel();
         _lastLevelInputs = null;
@@ -347,9 +359,9 @@ internal sealed partial class MasteryPlan(ModContext context)
                     var equipment = ReadEquipmentObjective(task) is not null;
                     if (equipment || FindCookingRecipes(task).Any() || FindArtisanGoalRecipes(task).Any() || FindHerbloreRecipes(task).Any() ||
                         FindFiremakingRecipes(task).Any() || FindValueRecipes(task).Any() || IsGatheringGoal(task) ||
-                        ReadThievingObjective(task) is not null || ReadAgilityObjective(task) is not null ||
+                        ReadThievingObjective(task) is not null || ReadHuntingDiscoveryObjective(task) is not null || ReadAgilityObjective(task) is not null ||
                         ReadWoodcuttingLevelObjective(task) is not null || ReadFiremakingLevelObjective(task) is not null || ReadCookingLevelObjective(task) is not null || ReadSmithingLevelObjective(task) is not null || ReadStepArtisanLevelObjective(task) is not null ||
-                        ReadFishingLevelObjective(task) is not null || ReadMiningLevelObjective(task) is not null || ReadMiningGeodeObjective(task) is not null ||
+                        ReadFishingLevelObjective(task) is not null || ReadHuntingLevelObjective(task) is not null || ReadMiningLevelObjective(task) is not null || ReadMiningGeodeObjective(task) is not null ||
                         ReadWoodcuttingStickObjective(task) is not null ||
                         FindArtisanItemObjective(task) is not null)
                         yield return (id, view, IsComplete(task, equipment));
@@ -704,14 +716,16 @@ internal sealed partial class MasteryPlan(ModContext context)
                 return;
             }
 
-            if ((ReadThievingObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ?? ReadFiremakingLevelObjective(task) ??
-                 ReadFishingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadStepArtisanLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
+            if ((ReadThievingObjective(task) ?? ReadHuntingDiscoveryObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ?? ReadFiremakingLevelObjective(task) ??
+                 ReadFishingLevelObjective(task) ?? ReadHuntingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadStepArtisanLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
                  ReadWoodcuttingStickObjective(task) ??
                  ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
                 return;
 
+            var sameOpening = _window is { Visible: true } && _selection is { } selection &&
+                ReferenceEquals(selection.Game, game) && ReferenceEquals(selection.Task, task);
             ResetPlan(keepFishingBait: objective.Gathering?.SkillId == "MelvorBase:Fishing" &&
-                _selection?.Objective.Gathering?.SkillId == "MelvorBase:Fishing");
+                _selection?.Objective.Gathering?.SkillId == "MelvorBase:Fishing", keepMessages: sameOpening);
             _selection = (id, task, objective, game);
             _sacrificialAnvilOverride = _smithingAnvilChoices.TryGetValue(id, out var useAnvil) ? useAnvil : null;
             GatheringActivitySnapshot[]? initialHuntingActivities = null;
@@ -723,7 +737,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             else if (objective.Gathering is { Choices.Length: > 1 } gathering)
             {
                 var activities = ReadMasteryActivities(game, gathering).ToArray();
-                if (IsHuntingGold(gathering))
+                if (RanksHunting(gathering))
                     initialHuntingActivities = activities;
                 _selectedRecipe = Math.Max(0, Array.FindIndex(gathering.Choices,
                     choice => FindGatheringActivity(activities, gathering, choice) is
@@ -779,16 +793,12 @@ internal sealed partial class MasteryPlan(ModContext context)
                 _window = new AddonWindow(context.Tree.Root, "MasterPlannerWindow",
                     objective.Title, ProductionWindowSize, 2, fitTitle: true, refresh: RefreshManually,
                     content: _productionView.Root, summary: _productionView.Summary);
-                _window.Closed += () =>
-                {
-                    ResetPlan();
-                    _completion.Close();
-                    _equipmentMastery.Close();
-                };
+                _window.Closed += () => ResetPlan();
             }
             var (profile, defaultSize) = (objective.Gathering, objective.AgilityLevel) switch
             {
                 ({ SkillId: "MelvorBase:Hunting" }, _) => (AddonWindow.SizeProfile.TallCompact, new Vector2(480, 460)),
+                _ when objective.HuntingDiscovery is not null => (AddonWindow.SizeProfile.Compact, new Vector2(480, 340)),
                 (_, { Technique: null }) => (AddonWindow.SizeProfile.AgilityOverall, new Vector2(480, 460)),
                 (_, not null) => (AddonWindow.SizeProfile.AgilityTechnique, new Vector2(480, 440)),
                 ({ SkillId: "MelvorBase:Agility" }, _) => (AddonWindow.SizeProfile.Agility, new Vector2(480, 400)),
@@ -803,7 +813,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             _window.SetTitle(objective.Title);
             _window.Show();
             _window.ScrollToTop();
-            if (IsHuntingGold(objective.Gathering) && !task.IsComplete && objective.Gathering is { } hunting)
+            if (RanksHunting(objective.Gathering) && !task.IsComplete && objective.Gathering is { } hunting)
                 PrepareHuntingRanking(game, task, id, hunting, initialHuntingActivities);
             else if (!OffersRecommendedRecipe(objective))
                 PrepareRecipeRanking(game, task, id, objective);
@@ -820,6 +830,18 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private void SelectRecipe(int index)
     {
+        if (_selection is { Objective.HuntingDiscovery: not null } discovery)
+        {
+            if (_window is { Visible: true } && !_complete && !GameAccess.IsComputingOffline &&
+                ReferenceEquals(GameAccess.CurrentGame, discovery.Game) && !discovery.Task.IsComplete &&
+                (uint)index < (uint)_huntingDiscoveryChoices.Length)
+            {
+                _selectedHuntingDiscovery = _huntingDiscoveryChoices[index].Id;
+                _recipeSelection.Remember(discovery.Id, _selectedHuntingDiscovery);
+                RefreshManually();
+            }
+            return;
+        }
         if (_window is { Visible: true } && !_complete && !GameAccess.IsComputingOffline &&
             _selection is { Objective.Equipment: not null } equipment &&
             index >= 0 && index < _equipmentLootChoices.Length)
@@ -922,7 +944,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         view.SetHuntingBait(requireBait ? null : bait, useBait);
         if (_huntingRanking is not null)
             return activity; // Set up the interactive controls while the ranking collects its own stats.
-        return ReadHuntingSetup(activity, chosen, chosen.Trap is { } trap ? ReadTrapAcquisition(game, trap.Id) : null) with
+        return ReadHuntingSetup(activity, chosen, null) with
         {
             Cycle = ReadHuntingBaitAndJournal(wrapper, ReadHuntingCycle(wrapper, activity, chosen, goldValue),
                 useBait, bait is null ? 0 : inventory.GetItemQuantity(bait.Id), requireFailureFreeCapture, requireBait)
@@ -983,8 +1005,8 @@ internal sealed partial class MasteryPlan(ModContext context)
     {
         if (cycle is null)
             return null;
-        cycle = HuntingBaitReader.Resolve(wrapper, cycle, useBait, stock, requireBait);
-        return HuntingJournalReader.Read(wrapper, cycle, includeFixedLevel: requireFailureFreeCapture || requireBait);
+        cycle = HuntingBaitReader.Resolve(wrapper, cycle, useBait, stock, requireBait || useBait);
+        return HuntingJournalReader.Read(wrapper, cycle, includeFixedLevel: requireFailureFreeCapture || requireBait || useBait);
     }
 
     private void SelectHuntingBait(bool useBait)
@@ -997,8 +1019,8 @@ internal sealed partial class MasteryPlan(ModContext context)
         RefreshManually();
     }
 
-    private static bool IsHuntingGold(GatheringObjective? gathering) =>
-        gathering is { SkillId: "MelvorBase:Hunting", Unit: "GP" };
+    private static bool RanksHunting(GatheringObjective? gathering) =>
+        gathering is { SkillId: "MelvorBase:Hunting", RequireFailureFreeCapture: false, RequiredHuntingBaitId: null };
 
     private static long? HuntingRankingTarget(ActiveMasteryGuildTask task)
     {
@@ -1009,7 +1031,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     private void RememberHuntingChoice()
     {
         if (_selection is not { } selection || selection.Objective.Gathering is not { } gathering ||
-            !IsHuntingGold(gathering))
+            gathering.SkillId != "MelvorBase:Hunting")
             return;
         StopHuntingRanking();
         var animal = gathering.Choices[_selectedRecipe].Id;
@@ -1056,6 +1078,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             return;
         _huntingRanking = null;
         context.Tree.ProcessFrame -= PollHuntingRanking;
+        request.Capture?.Dispose();
         if (_huntingWork is { } work && ReferenceEquals(work.Request, request))
             work.Cancellation.Cancel();
         _productionView?.SetFindingBestMethod(false);
@@ -1093,27 +1116,51 @@ internal sealed partial class MasteryPlan(ModContext context)
             }
             var gathering = _selection!.Value.Objective.Gathering!;
             var slice = Stopwatch.GetTimestamp();
-            while (pending.AnimalIndex < gathering.Choices.Length && InRankingCaptureSlice(slice))
+            while (pending.SelectedTarget is null && pending.AnimalIndex < gathering.Choices.Length && InRankingCaptureSlice(slice))
             {
                 var index = pending.AnimalIndex++;
-                CaptureHuntingAnimal(pending, gathering.Choices[index], index);
+                CaptureHuntingAnimal(pending, gathering.Choices[index], index, gathering.Unit == "GP");
             }
-            if (pending.AnimalIndex < gathering.Choices.Length || _huntingWork is not null)
+            if ((pending.SelectedTarget is null && pending.AnimalIndex < gathering.Choices.Length) || _huntingWork is not null)
                 return;
-            var trap = pending.Candidates.Select(candidate => (candidate.Activity.Cycle as HuntingCycle)?.TrapItemId)
-                .FirstOrDefault(id => id is not null);
-            var acquisition = trap is null ? null : ProductionPlanRequestReader.Read(pending.Game, new(trap, 1),
-                inventory: pending.Inventory, requireCurrentPassiveAccess: true);
+            if (!pending.CaptureStarted)
+            {
+                pending.CaptureStarted = true;
+                var supplies = pending.Candidates.Select(candidate => candidate.Activity.Cycle).OfType<HuntingCycle>()
+                    .SelectMany(cycle => new[] { cycle.TrapItemId, cycle.Bait?.ItemId ?? cycle.SelectedBaitItemId })
+                    .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                if (supplies is [var first, ..])
+                    pending.Capture = ProductionPlanRequestReader.Capture(pending.Game, new(first, 1),
+                        model: CalculationModel.Expected, inventory: pending.Inventory, requireCurrentPassiveAccess: true,
+                        additionalAcquisitionItems: supplies.Skip(1)).GetEnumerator();
+            }
+            while (pending.Capture is { } capture && InRankingCaptureSlice(slice))
+            {
+                if (capture.MoveNext())
+                {
+                    pending.Acquisition = capture.Current ?? pending.Acquisition;
+                    continue;
+                }
+                capture.Dispose();
+                pending.Capture = null;
+            }
+            if (pending.Capture is not null)
+                return;
             var candidates = pending.Candidates.ToArray();
             var inventory = pending.Inventory;
             var remaining = pending.Remaining;
-            _huntingWork = StartOpeningRanking(pending, token => HuntingRanking.FindBest(candidates, inventory, remaining, token, acquisition));
+            var acquisition = pending.Acquisition;
+            var gold = gathering.Unit == "GP";
+            _huntingWork = StartOpeningRanking(pending, token => pending.SelectedTarget is { } selected
+                ? new HuntingRanking.Result(candidates[0], ProductionChainCalculator.CalculateHuntingPlan(selected,
+                    candidates[0].Activity, inventory, acquisition, token))
+                : HuntingRanking.FindBest(candidates, inventory, remaining, token, acquisition, gold));
         }
         catch (Exception ex)
         {
             StopHuntingRanking();
-            ReportErrorOnce("hunting-ranking", "ranking Hunting GP setups", ex);
-            RefreshPlan(GameAccess.CurrentGame);
+            ReportErrorOnce("hunting-ranking", "preparing Hunting plan", ex);
+            _window?.SetDetails("Hunting plan unavailable.");
         }
     }
 
@@ -1301,7 +1348,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         }
     }
 
-    private void CaptureHuntingAnimal(HuntingRankingRequest request, GatheringChoice choice, int index)
+    private void CaptureHuntingAnimal(HuntingRankingRequest request, GatheringChoice choice, int index, bool goldValue)
     {
         if (!request.Activities.TryGetValue(choice.Id, out var activity) ||
             activity is not { IsAvailable: true, IsHidden: false, HasLiveWrapper: true } ||
@@ -1316,7 +1363,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         {
             if (trap.Requirements?.AreMet == false)
                 continue;
-            var cycle = ReadHuntingCycle(wrapper, activity, trap, goldValue: true);
+            var cycle = ReadHuntingCycle(wrapper, activity, trap, goldValue);
             if (cycle is null or { Limitation: not null } or { RewardLimitation: not null })
                 continue;
             var setup = ReadHuntingSetup(activity, trap, null);
@@ -1327,7 +1374,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             void AddCandidate(bool useBait)
             {
                 var variant = ReadHuntingBaitAndJournal(wrapper, cycle, useBait, baitStock);
-                if (variant is { Limitation: null, JournalLimitation: null, Journal: not null, Rewards: not null })
+                if (variant is { Limitation: null, JournalLimitation: null } && (!goldValue || variant.Rewards is not null))
                     request.Candidates.Add(new(index, trap.Key, useBait, setup with { Cycle = variant }));
             }
         }
@@ -1339,32 +1386,22 @@ internal sealed partial class MasteryPlan(ModContext context)
         var gathering = _selection!.Value.Objective.Gathering!;
         var setup = winner.Setup;
         var choice = gathering.Choices[setup.AnimalIndex];
-        var target = new GatheringObjectiveTarget(gathering.SkillId, choice.Id, request.Remaining) { CountGoldValue = true };
         var estimate = winner.Estimate;
-        var activity = setup.Activity;
-        if (activity.Cycle is HuntingCycle { TrapItemId: { } trapId } && estimate.Ingredients is { } supplies &&
-            supplies.Any(supply => supply.Id == trapId && supply.ShortageQuantity > 0))
+        if (request.SelectedTarget is null)
         {
-            var acquisition = ReadTrapAcquisition(request.Game, trapId);
-            activity = activity with { TrapAcquisition = acquisition };
-            estimate = estimate with
-            {
-                Ingredients = supplies.Select(supply => supply.Id == trapId
-                    ? ProductionChainCalculator.WithHuntingTrapAcquisition(supply, acquisition) : supply).ToArray()
-            };
+            _selectedRecipe = setup.AnimalIndex;
+            _selectedTrap = setup.TrapKey;
+            _rankedHuntingMethod = new(choice.Id, setup.TrapKey, setup.UseBait);
+            _trapChoices = request.TrapChoices[setup.AnimalIndex];
+            SetGatheringOptions(view, gathering, request.Activities.Values);
+            view.SetTrapOptions(_trapChoices.Select(trap => (trap.Label, trap.Icon)).ToArray(),
+                Array.FindIndex(_trapChoices, trap => trap.Key == setup.TrapKey));
+            view.SetHuntingBait(request.Wrappers[choice.Id].Animal.PreferredBait, setup.UseBait);
         }
-        _selectedRecipe = setup.AnimalIndex;
-        _selectedTrap = setup.TrapKey;
-        _rankedHuntingMethod = new(choice.Id, setup.TrapKey, setup.UseBait);
-        _trapChoices = request.TrapChoices[setup.AnimalIndex];
-        SetGatheringOptions(view, gathering, request.Activities.Values);
-        view.SetTrapOptions(_trapChoices.Select(trap => (trap.Label, trap.Icon)).ToArray(),
-            Array.FindIndex(_trapChoices, trap => trap.Key == setup.TrapKey));
-        view.SetHuntingBait(request.Wrappers[choice.Id].Animal.PreferredBait, setup.UseBait);
         view.Render(request.Game, new ProductionTarget(choice.Id, request.Remaining), estimate, false,
-            "Includes capture rewards and Survey Findings.", choice.Icon, false,
-            (ProductionPlanLabels.HuntingAnimalHeading(choice.Name, choice.Location), gathering.Unit));
-        _lastInputs = ProductionChainCalculator.CaptureInputs(target, activity, request.Inventory);
+            null, choice.Icon, false,
+            (ProductionPlanLabels.HuntingAnimalHeading(choice.Name, choice.Location), gathering.Unit),
+            failureFreeHunting: gathering.RequireFailureFreeCapture, baitRequiredHunting: gathering.RequiredHuntingBaitId is not null);
         _nextCheck = Time.GetTicksMsec() + CheckInterval;
         _window?.ShowContent();
     }
@@ -1421,24 +1458,11 @@ internal sealed partial class MasteryPlan(ModContext context)
         return activity with { Cycle = FishingBaitReader.ApplySelection(action, recipe, bait, cycle, chosen) };
     }
 
-    private static HuntingTrapAcquisition? ReadTrapAcquisition(Game game, string trapId)
-    {
-        var craftRoutes = (game.Data.GetDataRegistryOutput<ArtisanRecipe>()?.GetAllObjects() ?? [])
-            .Where(recipe => recipe.Products.Any(product => product.Item.Id == trapId && product.Chance > 0))
-            .Select(recipe =>
-            {
-                var unmet = ArtisanRecipeReader.ReadRequirements(UnmetRequirements(recipe).ToArray());
-                return (IsOpen: unmet?.AreMet != false, Prerequisites: unmet?.UnmetConditions ?? []);
-            });
-        var shopRoutes = ProductionPlanRequestReader.ReadShopPurchases(game, new HashSet<string>(StringComparer.Ordinal) { trapId })
-            .Select(purchase => (IsOpen: purchase.IsUnlocked && purchase.RemainingPurchases != 0, purchase.Prerequisites));
-        return HuntingTrapAcquisition.FromRoutes(craftRoutes.Concat(shopRoutes));
-    }
-
     private void RefreshManually()
     {
         StopWoodcuttingRoutes();
         StopFishingLevel();
+        StopHuntingLevel();
         StopMiningRoutes();
         StopFiremakingLevel();
         _lastLevelInputs = null;
@@ -1633,6 +1657,17 @@ internal sealed partial class MasteryPlan(ModContext context)
             _nextCheck = Time.GetTicksMsec() + CheckInterval;
             window.SetRefreshVisible(true);
             window.SetRefreshEnabled(true);
+            if (selection.Objective.HuntingLevel is { } huntingLevel)
+            {
+                RefreshHuntingLevel(game, selection.Task, huntingLevel);
+                return;
+            }
+            if (selection.Objective.HuntingDiscovery is { } discovery)
+            {
+                RefreshHuntingDiscovery(game, selection.Id, discovery, view);
+                window.ShowContent();
+                return;
+            }
             if (selection.Objective.FiremakingLevel is not null || selection.Objective.CookingLevel is not null || selection.Objective.SmithingLevel is not null || selection.Objective.StepArtisanLevel is not null)
             {
                 RefreshFiremakingLevel(game, selection.Task, selection.Objective);
@@ -1714,8 +1749,20 @@ internal sealed partial class MasteryPlan(ModContext context)
                     CountGoldValue = gathering.Unit == "GP",
                     RequireFailureFreeCapture = gathering.RequireFailureFreeCapture,
                     RequiredHuntingBaitId = gathering.RequiredHuntingBaitId,
+                    BudgetSelectedHuntingBait = gathering.SkillId == "MelvorBase:Hunting",
                     AcquisitionOnly = gathering.RareItemId is not null
                 };
+                if (gathering.SkillId == "MelvorBase:Hunting")
+                {
+                    var huntRequest = new HuntingRankingRequest(game, selection.Task, progress.Quantity, inventory,
+                        new Dictionary<string, GatheringActivitySnapshot>(), new Dictionary<string, ActiveHuntingAnimal>(), targetActivity);
+                    huntRequest.Candidates.Add(new(_selectedRecipe, _selectedTrap ?? "",
+                        activity.Cycle is HuntingCycle { SelectedBaitItemId: not null }, activity));
+                    _huntingRanking = huntRequest;
+                    context.Tree.ProcessFrame += PollHuntingRanking;
+                    window.ShowContent();
+                    return;
+                }
                 var activityInputs = ProductionChainCalculator.CaptureInputs(targetActivity, activity, inventory);
                 if (_lastInputs is null || !_lastInputs.SequenceEqual(activityInputs))
                 {
@@ -1724,13 +1771,14 @@ internal sealed partial class MasteryPlan(ModContext context)
                     {
                         "MelvorBase:Mining" => "Includes primary and bonus drops at base sell value. Estimates round up to full breaks.",
                         "MelvorBase:Fishing" => "Includes fish, junk and special rewards. Rare catches can change how long the objective takes.",
-                        "MelvorBase:Hunting" => "Includes capture rewards and Survey Findings.",
                         "MelvorBase:Thieving" => "Includes stolen GP and the base sell value of loot.",
                         _ => "Includes primary and bonus drops at base sell value. The estimate rounds up to full cuts."
                     } : null;
                     var summaryName = ProductionPlanLabels.HuntingAnimalHeading(choice.Name, choice.Location);
                     view.Render(game, progress, result, false, note, choice.Icon, false, (summaryName, gathering.Unit),
                         activity.Cycle as ThievingCycle, gathering.RequireFailureFreeCapture, gathering.RequiredHuntingBaitId is not null);
+                    if (gathering.RareItemId is not null && required is > 1 && current is { } gained)
+                        view.AddRareObjectiveProgress(gained, required.Value);
                     _lastInputs = activityInputs;
                 }
                 window.ShowContent();
@@ -1812,6 +1860,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             task.ActiveGoal is { } progress ? Math.Max(0, progress.MaxProgress - progress.CurrentProgress) : (double?)null;
         var note = task.ActiveGoal switch
         {
+            _ when target.SourceSkillId == "MelvorBase:Beastcrafting" => null,
             _ when task.Task.Goal is GainItemValueGoal => remainingSmithingGp is null
                 ? "Uses base sell value and includes doubled items." : null,
             _ when showFallback && recipe is not null => $"Fallback recipe · {recipe.DisplayName.Text}",
@@ -2044,6 +2093,7 @@ internal sealed partial class MasteryPlan(ModContext context)
     {
         StopWoodcuttingRoutes();
         StopFishingLevel();
+        StopHuntingLevel();
         StopMiningRoutes();
         StopFiremakingLevel();
         StopHuntingRanking();
@@ -2361,10 +2411,10 @@ internal sealed partial class MasteryPlan(ModContext context)
         {
             var cookingGold = task.Task.Goal is GainItemValueGoal { Component: CookingActionComponent };
             var smithingGold = task.Task.Goal is GainItemValueGoal { Component.Entity: SmithingEntity };
-            var craftingGold = task.Task.Goal is GainItemValueGoal { Component.Entity: CraftingEntity or FletchingEntity or RunecraftingEntity };
+            var stepArtisanGold = task.Task.Goal is GainItemValueGoal { Component.Entity: CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity };
             return new Objective("Create products worth GP", Recipes: valueRecipes,
-                ShowRecipeChoice: cookingGold || smithingGold || craftingGold || valueRecipes.Length > 1,
-                CookingGold: cookingGold, SmithingGold: smithingGold, StepArtisanRanking: craftingGold);
+                ShowRecipeChoice: cookingGold || smithingGold || stepArtisanGold || valueRecipes.Length > 1,
+                CookingGold: cookingGold, SmithingGold: smithingGold, StepArtisanRanking: stepArtisanGold);
         }
 
         var recipes = FindCookingRecipes(task).ToArray();
@@ -2385,10 +2435,11 @@ internal sealed partial class MasteryPlan(ModContext context)
         }
         if (artisanRecipes.Length > 0 && task.Task.Goal is CompleteStepGoal stepGoal)
         {
+            var rankRecipes = stepGoal is { Component.Entity: BeastcraftingEntity, Recipe: null, Subcategory: not null };
             var name = stepGoal.Recipe?.DisplayName.Text ?? ProductionPlanLabels.CategoryTitle(stepGoal.Category?.DisplayName.Text,
                 stepGoal.Subcategory?.DisplayName.Text, stepGoal.Component.Entity.DisplayName.Text);
             return new Objective($"Complete {name} Steps", Recipes: artisanRecipes,
-                ShowRecipeChoice: stepGoal.Recipe is null && artisanRecipes.Length > 1);
+                ShowRecipeChoice: rankRecipes || stepGoal.Recipe is null && artisanRecipes.Length > 1, StepArtisanRanking: rankRecipes);
         }
         if (artisanRecipes.Length > 0 && task.Task.Goal is CreateRecipeGoal createGoal)
         {
@@ -2732,6 +2783,11 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private static (double? Current, double? Required) ReadObjectiveProgress(ActiveMasteryGuildTask task)
     {
+        if (task.ConditionGoal is LevelCondition { Component.Entity: HuntingEntity hunting } huntingLevel &&
+            ReferenceEquals(huntingLevel.Component, hunting.Experience))
+            return (hunting.Experience.Level, huntingLevel.Level);
+        if (ReadHuntingDiscovery(task) is { } discovery)
+            return (discovery.Current, discovery.Required);
         if (task.ConditionGoal is LevelCondition { Component.Entity: MiningEntity mining } miningLevel &&
             ReferenceEquals(mining.Experience, miningLevel.Component))
             return (mining.Experience.Level, miningLevel.Level);

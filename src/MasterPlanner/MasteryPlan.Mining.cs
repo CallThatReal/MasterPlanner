@@ -333,17 +333,17 @@ internal sealed partial class MasteryPlan
         if (request.Objective.MiningLevel is { } level)
         {
             var steps = result?.Level?.Steps;
-            var route = request.SelectedId is null && steps is not null ? ProductionPlanLabels.LevelRouteRows(
+            var route = steps is not null ? ProductionPlanLabels.LevelRouteRows(
                 steps.Select(step => (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                     step.Actions, step.StartXp, step.EndXp)).ToArray(),
                 request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
-                request.Skill.Experience.Table.GetLevelFromXp, request.Level, level) : null;
+                request.Skill.Experience.Table.GetLevelFromXp, request.Level, level, steps.Select(step => step.Materials).ToArray()) : null;
             var logs = result?.Level?.Logs.Select(entry => (entry.Key, entry.Value)).ToArray() ?? [];
             view.RenderMiningLevel(request.Game, request.Skill.DisplayName.Text, request.Skill.Icon,
                 $"Current level {request.Level:N0} / {level:N0}", options, request.Selected, activity?.Choice.Name,
                 activity?.Choice.Icon, result?.Level?.Duration,
                 steps is null ? null : (long)Math.Ceiling(steps.Sum(step => step.Actions)),
-                activity?.Locked == true, activity?.Requirements ?? [], route, logs, result?.Partial == true);
+                activity?.Locked == true, activity?.Requirements ?? [], route, route is null ? logs : [], result?.Partial == true);
             _window?.SetDetails(result?.Level is null && activity?.Locked != true ? "No complete Mining level estimate is available." : "");
         }
         else if (activity is not null && result?.Reward is { } reward)

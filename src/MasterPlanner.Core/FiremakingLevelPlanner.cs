@@ -26,6 +26,10 @@ public static partial class ProductionChainCalculator
     {
         public double StartXp { get; init; }
         public double EndXp { get; init; }
+        public IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
+        public bool Equals(LevelStep? other) => other is not null && RecipeId == other.RecipeId &&
+            Actions == other.Actions && StartXp.Equals(other.StartXp) && EndXp.Equals(other.EndXp);
+        public override int GetHashCode() => HashCode.Combine(RecipeId, Actions, StartXp, EndXp);
     }
     public sealed record LevelForecast(IReadOnlyList<LevelStep> Steps, ProductionChainNode Plan,
         double? BankedXp, IReadOnlyList<LevelStep> BankedSteps);
@@ -33,6 +37,7 @@ public static partial class ProductionChainCalculator
     private const int LevelStageLimit = 14;
     private const int LevelBeamWidth = 4;
     private const int LevelProbeLimit = 1_200;
+    private const int BeastcraftingTimedProbeLimit = 240;
     private const int LateUnlockProbeLimit = 160;
     private const int EarlierBridgeCheckpointLimit = 2;
     private const int PreparationSizingLimit = 3;
@@ -41,7 +46,9 @@ public static partial class ProductionChainCalculator
     {
         public double Xp => Checkpoint.Xp;
         public Allocations Ledger => Checkpoint.Ledger;
+        public IReadOnlyList<ProductionChainNode[]> StageCosts { get; init; } = [];
         public LevelState? Previous { get; init; }
+        public bool BankFunded { get; init; }
     }
     private sealed record LevelBudget(TimeSpan Production, IReadOnlyList<ProductionMaterialEstimate> Materials);
     private sealed record LevelEvaluation(Allocations Ledger, ProductionChainNode[] Costs, TimeSpan? Preparation);
@@ -70,7 +77,10 @@ public static partial class ProductionChainCalculator
         var unlocks = Progression.Boundaries(methods.Select(method => method.UnlockXp), current, cap);
         var budgets = new Dictionary<(string Recipe, long Count), LevelBudget?>();
         var evaluations = new Dictionary<(Scenario Scenario, AllocationCheckpointKey Ledger, string Recipe, long Count, double Xp), LevelEvaluation>();
-        var banked = bank is null ? null : Search(bank, Start(bank), cap, true, bank, out _);
+        var beastcrafting = request.Target.SourceSkillId == "MelvorBase:Beastcrafting";
+        LevelState? banked = null;
+        if (bank is not null)
+            banked = Search(bank, Start(bank), cap, true, bank, out _);
         var result = Search(timed, start, target, false, bank, out var fallback);
         var resultScenario = timed;
         if (bank is not null && fixedRecipe is null)
@@ -111,8 +121,8 @@ public static partial class ProductionChainCalculator
         };
         return new(RouteSteps(result), plan, banked?.Xp, RouteSteps(banked));
 
-        static LevelStep[] RouteSteps(LevelState? state) => state?.Steps.Select(step =>
-            new LevelStep(step.ActivityId, step.Actions) { StartXp = step.StartXp, EndXp = step.EndXp }).ToArray() ?? [];
+        static LevelStep[] RouteSteps(LevelState? state) => state?.Steps.Select((step, index) =>
+            new LevelStep(step.ActivityId, step.Actions) { StartXp = step.StartXp, EndXp = step.EndXp, Materials = state.StageCosts.ElementAtOrDefault(index) ?? [] }).ToArray() ?? [];
 
         LevelState Start(Scenario scenario) => new(new(current, scenario.LevelLedger), [], [], TimeSpan.Zero, TimeSpan.Zero);
 
@@ -228,24 +238,37 @@ public static partial class ProductionChainCalculator
         {
             LevelState? best = onlyBank ? initial : null;
             unresolved = null;
-            LevelState[] frontier = [initial];
+            // A separately validated bank route can bridge several early unlocks.
+            // Keep it in consideration even when short timed prefixes fill the beam.
+            LevelState[] frontier = beastcrafting && !onlyBank && fixedRecipe is null && stockScenario is not null &&
+                banked is { Steps.Length: > 0 and < LevelStageLimit } prefix && prefix.Xp < goal
+                ? [initial, prefix with { BankFunded = true }] : [initial];
             var probes = 0;
-            for (var stage = 0; stage < LevelStageLimit && frontier.Length > 0 && probes < LevelProbeLimit; stage++)
+            var timedProbes = 0;
+            var stockProbes = 0;
+            var timedLimit = beastcrafting && !onlyBank ? BeastcraftingTimedProbeLimit : LevelProbeLimit;
+            for (var stage = 0; stage < LevelStageLimit && frontier.Length > 0 && probes < LevelProbeLimit && timedProbes < timedLimit; stage++)
             {
                 var next = new List<LevelState>();
+                var stockProbesPending = new List<(LevelState State, LevelRecipe Method, long Finish)>();
                 foreach (var state in frontier)
                 foreach (var method in methods)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (method.UnlockXp is not { } unlock || unlock > state.Xp || state.Steps.LastOrDefault().ActivityId == method.Id ||
-                        probes >= LevelProbeLimit)
+                    if (method.UnlockXp is not { } unlock || unlock > state.Xp ||
+                        state.Steps.Length >= LevelStageLimit ||
+                        !state.BankFunded && state.Steps.LastOrDefault().ActivityId == method.Id ||
+                        probes >= LevelProbeLimit || timedProbes >= timedLimit)
                         continue;
                     var finish = Actions(state.Xp, goal, method.Xp);
                     var nextUnlock = Progression.NextBoundary(unlocks, state.Xp, goal);
                     var threshold = nextUnlock is { } boundary ? Actions(state.Xp, boundary, method.Xp) : 0;
                     foreach (var count in new[] { finish, threshold }.Where(count => count > 0).Distinct())
                     {
+                        if (beastcrafting && !onlyBank && timedProbes >= timedLimit)
+                            break;
                         probes++;
+                        timedProbes++;
                         // Further preparation can only add time. Preserve equal-time route order.
                         if (!method.TracksPreparationXp && best is not null && (!onlyBank || best.Xp >= goal) &&
                             Budget(method, count) is { } candidateBudget &&
@@ -259,19 +282,39 @@ public static partial class ProductionChainCalculator
                             unresolved = candidate;
                     }
 
-                    if (stockScenario is null || fixedRecipe is not null && !onlyBank ||
-                        !Affordable(stockScenario, state, method, 1))
-                        continue;
+                    if (stockScenario is not null && (fixedRecipe is null || onlyBank))
+                    {
+                        if (beastcrafting && !onlyBank)
+                            stockProbesPending.Add((state, method, finish));
+                        else
+                            ProbeStock(stockScenario, state, method, finish);
+                    }
+                }
+                if (stockScenario is not null)
+                    foreach (var (state, method, finish) in stockProbesPending)
+                    {
+                        if (stockProbes >= LevelProbeLimit)
+                            break;
+                        ProbeStock(stockScenario, state, method, finish);
+                    }
+
+                void ProbeStock(Scenario stock, LevelState state, LevelRecipe method, long finish)
+                {
+                    if (!Affordable(stock, state, method, 1))
+                        return;
                     // Find a whole-action breakpoint supported by the current bank ledger, including craftable inputs.
                     var high = finish - 1;
                     var low = 1L;
                     var affordable = 0L;
-                    while (low <= high && probes < LevelProbeLimit)
+                    while (low <= high && probes < LevelProbeLimit && stockProbes < LevelProbeLimit)
                     {
                         token.ThrowIfCancellationRequested();
-                        probes++;
+                        if (beastcrafting && !onlyBank)
+                            stockProbes++;
+                        else
+                            probes++;
                         var count = low + (high - low) / 2;
-                        if (Affordable(stockScenario, state, method, count))
+                        if (Affordable(stock, state, method, count))
                         {
                             affordable = count;
                             low = count + 1;
@@ -279,8 +322,8 @@ public static partial class ProductionChainCalculator
                         else
                             high = count - 1;
                     }
-                    if (affordable > 0 && Advance(stockScenario, state, method, affordable) is { Preparation: not null } funded)
-                        Consider(funded);
+                    if (affordable > 0 && Advance(stock, state, method, affordable) is { Preparation: not null } funded)
+                        Consider(beastcrafting && !onlyBank ? funded with { BankFunded = true } : funded);
                 }
                 frontier = (onlyBank
                     ? next.OrderByDescending(state => state.Xp).ThenBy(Elapsed)
@@ -355,7 +398,7 @@ public static partial class ProductionChainCalculator
             var end = Progression.CarryXp(startXp, method.Xp, count, cap);
             return new(new(end, ledger),
                 [.. state.Steps, new TrainingStep<long>(method.Id, count, state.Xp, end)], [.. state.Costs, .. stage.Costs], duration,
-                AddTime(state.Preparation, stage.Preparation)) { Previous = state };
+                AddTime(state.Preparation, stage.Preparation)) { Previous = state, StageCosts = [.. state.StageCosts, stage.Costs] };
         }
 
         double PreparationXp(IReadOnlyList<ProductionChainNode> nodes, bool expected, ref Allocations ledger)
@@ -514,7 +557,7 @@ public static partial class ProductionChainCalculator
         }
         private Recipe WithSmithingPreparationProfile(Recipe recipe)
         {
-            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" } definition ||
+            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Beastcrafting" } definition ||
                 !_smithingPreparation.TryGetValue(recipe.Id, out var method) || recipe.Wrapper is not { Stats: { } stats } wrapper)
                 return recipe;
             if (method.Smithing && method.SmithingSupply is { } supply)

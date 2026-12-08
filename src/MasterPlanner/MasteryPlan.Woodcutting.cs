@@ -292,12 +292,12 @@ internal sealed partial class MasteryPlan
         var progress = level is not null
             ? $"Current level {request.Progress.Current:N0} / {level:N0}"
             : $"Remaining {request.RemainingReward:N0} {reward}";
-        var route = request.SelectedId is null && level is { } target && result?.LevelSteps is { } steps
+        var route = level is { } target && result?.LevelSteps is { } steps
             ? ProductionPlanLabels.LevelRouteRows(steps.Select(step =>
                 (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                     step.Cuts, step.StartXp, step.EndXp)).ToArray(),
                 request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
-                request.Skill.Experience.Table.GetLevelFromXp, request.Skill.Experience.Level, target)
+                request.Skill.Experience.Table.GetLevelFromXp, request.Skill.Experience.Level, target, steps.Select(_ => (IReadOnlyList<ProductionChainNode>)[]).ToArray())
             : null;
         view.RenderWoodcuttingRoute(request.Game, request.Skill.DisplayName.Text, request.Skill.Icon, progress,
             [("Recommended Route", null), .. request.Choices.Select(choice =>

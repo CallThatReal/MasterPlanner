@@ -148,9 +148,16 @@ public static partial class ProductionChainCalculator
             var elapsed = state.Milliseconds + block.Step.Actions * interval.Value;
             if (elapsed >= TimeSpan.MaxValue.TotalMilliseconds)
                 return null;
+            var step = block.Step;
             if (boosted > 0)
-                ledger = ledger with { Stock = ledger.Stock.SetItem(material, stock.Spend(boosted * stats.UnitsPerBaitedCast)) };
-            return new(new(block.Step.EndXp, ledger), elapsed, new(block.Step, state.Path));
+            {
+                var used = boosted * stats.UnitsPerBaitedCast;
+                ledger = ledger with { Stock = ledger.Stock.SetItem(material, stock.Spend(used)) };
+                step = step with { Materials = [new(ProductionMaterialKind.Item, material.Id, used, used, 0, 0, 0,
+                    null, null, null, null, null, null, [], [])
+                    { AvailableStock = stock.Inventory, StartingStock = inventory.GetItemQuantity(material.Id) }] };
+            }
+            return new(new(step.EndXp, ledger), elapsed, new(step, state.Path));
         }
 
         FishingLevelRoute? Result(FishingLevelState? state)
@@ -167,7 +174,8 @@ public static partial class ProductionChainCalculator
                 if (steps.Count > 0 && steps[^1].ActivityId == step.ActivityId)
                 {
                     var prior = steps[^1];
-                    steps[^1] = prior with { Actions = prior.Actions + step.Actions, EndXp = step.EndXp };
+                    steps[^1] = prior with { Actions = prior.Actions + step.Actions, EndXp = step.EndXp,
+                        Materials = [.. prior.Materials, .. step.Materials] };
                 }
                 else
                     steps.Add(step);

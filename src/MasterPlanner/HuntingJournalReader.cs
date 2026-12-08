@@ -12,7 +12,8 @@ namespace MasterPlanner;
 
 internal static class HuntingJournalReader
 {
-    internal static HuntingCycle Read(ActiveHuntingAnimal animal, HuntingCycle cycle, bool includeFixedLevel = false)
+    internal static HuntingCycle Read(ActiveHuntingAnimal animal, HuntingCycle cycle, bool includeFixedLevel = false,
+        bool includeLevelAwards = false)
     {
         if (cycle.Limitation is not null || !animal.Animal.LogToJournal)
             return cycle;
@@ -34,9 +35,9 @@ internal static class HuntingJournalReader
         var rareDelta = 0d;
         for (var level = xp.Level + 1; level <= xp.LevelCap; level++)
         {
-            if (!bonuses.TryGetValue(level, out var templates) && cycle.Rewards is null)
+            if (!bonuses.TryGetValue(level, out var templates) && cycle.Rewards is null && !includeLevelAwards)
                 continue;
-            var affectsTiming = cycle.Rewards is not null; // Size and weight change at every journal level.
+            var affectsTiming = cycle.Rewards is not null || includeLevelAwards;
             foreach (var template in templates ?? [])
             {
                 var values = template.CreateModifiers(context);
@@ -78,6 +79,7 @@ internal static class HuntingJournalReader
             levels.Add(new(threshold, (Math.Max(0, steps.Minimum + stepDelta), Math.Max(0, steps.Maximum + stepDelta)),
                 track, trap, baited, Math.Clamp(chance + chanceDelta, 0, 1))
             {
+                Level = level,
                 Rewards = cycle.Rewards is { } rewards ? new HuntingRewardRates(level, rewards.Current.RawDoubling + doublingDelta,
                     rewards.HasRareSpecies ? Math.Clamp((rewards.RawRareChance ?? rewards.Current.RareChance) + rareDelta, 0, 1) : 0) : null
             });

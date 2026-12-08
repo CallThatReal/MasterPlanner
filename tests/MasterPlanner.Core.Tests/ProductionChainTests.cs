@@ -203,12 +203,19 @@ internal static class ProductionChainTests
         (nameof(HuntingProgressionKeepsTargetsAndCreditsSkipActionsOnce), HuntingProgressionKeepsTargetsAndCreditsSkipActionsOnce),
         (nameof(HuntingProgressionTracksDiscoveryAndBaitThroughFailure), HuntingProgressionTracksDiscoveryAndBaitThroughFailure),
         (nameof(HuntingProgressionBoundsWorkAndRefreshesOnXp), HuntingProgressionBoundsWorkAndRefreshesOnXp),
+        (nameof(SkillLevelMaterialsConsolidateWithoutCountingTransfers), SkillLevelMaterialsConsolidateWithoutCountingTransfers),
+        (nameof(RunecraftingLevelMaterialsAttributeTrainingAndPreparation), RunecraftingLevelMaterialsAttributeTrainingAndPreparation),
+        (nameof(HuntingLevelSkullButterflyLateGameForecast), HuntingLevelSkullButterflyLateGameForecast),
+        (nameof(HuntingLevelReturnsToTrainedAnimalAndSharesStock), HuntingLevelReturnsToTrainedAnimalAndSharesStock),
         (nameof(HuntingFailureFreeFixedLevelUsesTimeAndSuppliesFromAllHunts), HuntingFailureFreeFixedLevelUsesTimeAndSuppliesFromAllHunts),
+        (nameof(HuntingFailureFreeRabbitMatchesCapturedSetupAndOptionalBait), HuntingFailureFreeRabbitMatchesCapturedSetupAndOptionalBait),
         (nameof(HuntingFailureFreeNonqualifyingHuntsAdvanceDiscoveryAndJournal), HuntingFailureFreeNonqualifyingHuntsAdvanceDiscoveryAndJournal),
         (nameof(HuntingFailureFreeBoundedApproximationBatchesExpectedCredits), HuntingFailureFreeBoundedApproximationBatchesExpectedCredits),
         (nameof(HuntingBaitRequiredPricesEveryAttemptWithBaitIndependentOfStock), HuntingBaitRequiredPricesEveryAttemptWithBaitIndependentOfStock),
         (nameof(HuntingBaitRequiredUsesProgressionInExactAndBoundedForecasts), HuntingBaitRequiredUsesProgressionInExactAndBoundedForecasts),
         (nameof(HuntingRankingEvaluatesEligibleMethodsWithFiniteBaitAndTrapShortages), HuntingRankingEvaluatesEligibleMethodsWithFiniteBaitAndTrapShortages),
+        (nameof(HuntingPreparationBudgetsBaitAndSharesRecursiveStock), HuntingPreparationBudgetsBaitAndSharesRecursiveStock),
+        (nameof(HuntingPotionFinishesTheFinalBoostedCapture), HuntingPotionFinishesTheFinalBoostedCapture),
         (nameof(HuntingRankingRequiresCurrentRecursiveAccessForTrapShortages), HuntingRankingRequiresCurrentRecursiveAccessForTrapShortages),
         (nameof(HuntingRankingCancelsAndRejectsObsoleteOpenings), HuntingRankingCancelsAndRejectsObsoleteOpenings),
         (nameof(HuntingGoldIntegratesRoundedPrimaryQuantities), HuntingGoldIntegratesRoundedPrimaryQuantities),
@@ -274,6 +281,10 @@ internal static class ProductionChainTests
         (nameof(RunecraftingPreparationSharesOneEquippedRuneDose), RunecraftingPreparationSharesOneEquippedRuneDose),
         (nameof(BeastcraftingMasteryUsesCreditedItemAndSelectedRecipe), BeastcraftingMasteryUsesCreditedItemAndSelectedRecipe),
         (nameof(BeastcraftingMasteryStepsUseFullCreditForEachCompletedCraft), BeastcraftingMasteryStepsUseFullCreditForEachCompletedCraft),
+        (nameof(BeastcraftingShieldUsesFiniteStepPotionAndNativeCredit), BeastcraftingShieldUsesFiniteStepPotionAndNativeCredit),
+        (nameof(BeastcraftingRankRecipesIncludesHuntingAndPreparation), BeastcraftingRankRecipesIncludesHuntingAndPreparation),
+        (nameof(BeastcraftingLevelProjectsShieldUnlockAndBankedProgress), BeastcraftingLevelProjectsShieldUnlockAndBankedProgress),
+        (nameof(BeastcraftingLevelReplenishesHuntingTrapsForProjectedTraining), BeastcraftingLevelReplenishesHuntingTrapsForProjectedTraining),
         (nameof(StrawberryCakeExpandsPassiveIngredientsWithoutAcquisitionTimers), StrawberryCakeExpandsPassiveIngredientsWithoutAcquisitionTimers),
         (nameof(MasteryTargetRestrictsOnlyTheFinalProductionStep), MasteryTargetRestrictsOnlyTheFinalProductionStep),
         (nameof(RunecraftingMasteryUsesTheFirstEligibleRecipe), RunecraftingMasteryUsesTheFirstEligibleRecipe),
@@ -2227,11 +2238,217 @@ internal static class ProductionChainTests
         var plan = ProductionChainCalculator.Calculate(Request(hunt)).Expected;
         Equal(true, plan.Gathering!.IsApproximate);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(200_029), plan.TotalDuration);
-        Equal(true, plan.DataGaps.Any(gap => gap.Reason == "Approximate estimate"));
+        Equal(false, plan.DataGaps.Any(gap => gap.Reason == "Approximate estimate"));
         Equal(true, ProductionChainCalculator.CaptureInputs(Request(hunt)).SequenceEqual(
             ProductionChainCalculator.CaptureInputs(Request(hunt with { Journal = new(0, 1, 10, [level]) }))));
         Equal(false, ProductionChainCalculator.CaptureInputs(Request(hunt)).SequenceEqual(
             ProductionChainCalculator.CaptureInputs(Request(hunt with { Journal = new(0.5, 1, 10, [level]) }))));
+    }
+
+    private static void SkillLevelMaterialsConsolidateWithoutCountingTransfers()
+    {
+        ProductionChainNode Material(string id, int starting, int available, int required, int used,
+            int transferred, params ProductionChainNode[] children) =>
+            new(ProductionMaterialKind.Item, id, required, used, transferred, required - used - transferred, 0,
+                children.Length > 0 ? id : null, null, null, null, null, null, children, [])
+            { AvailableStock = available, StartingStock = starting };
+        var first = Material("Bar", 1, 1, 4, 1, 0, Material("Coal", 10, 10, 3, 3, 0));
+        var second = Material("Bar", 1, 2, 2, 0, 2);
+        var coal = Material("Coal", 10, 7, 5, 5, 0);
+        var stage = ProductionPlanLabels.ConsolidateLevelMaterials([first, second, coal]);
+        Equal<decimal?>(6, stage.Single(row => row.Id == "Bar").RequiredQuantity);
+        Equal<decimal?>(7, stage.Single(row => row.Id == "Coal").AvailableStock);
+        var total = ProductionPlanLabels.TotalLevelMaterials([first, second, coal]);
+        var bar = total.Single(row => row.Id == "Bar");
+        Equal<decimal?>(4, bar.RequiredQuantity);
+        Equal<decimal?>(1, bar.AvailableStock);
+        Equal(0m, bar.ProjectedSurplusUsed);
+        Equal<decimal?>(3, Child(bar, "Coal").RequiredQuantity);
+        Equal<decimal?>(5, total.Single(row => row.Id == "Coal").RequiredQuantity);
+        Equal<decimal?>(5, total.Single(row => row.Id == "Coal").AvailableStock);
+
+        var made = Material("Bar", 0, 0, 2, 0, 0, Material("Coal", 10, 10, 2, 2, 0)) with { CraftsRequired = 1 };
+        var bought = Material("Bar", 0, 0, 3, 0, 0) with { ShopPurchase = new("ShopBars", "Bars", null, 1) };
+        var mixed = Material("Bar", 1, 1, 6, 1, 0, made, bought) with { RecipeId = null, CraftsRequired = null };
+        var consolidated = ProductionPlanLabels.TotalLevelMaterials([mixed, made])[0];
+        Equal<decimal?>(8, consolidated.RequiredQuantity);
+        Equal<decimal?>(1, consolidated.InventoryUsed);
+        Equal<long?>(null, consolidated.CraftsRequired);
+        Equal(2, consolidated.Ingredients!.Count);
+        var production = consolidated.Ingredients.Single(row => row.RecipeId == "Bar");
+        Equal<long?>(2, production.CraftsRequired);
+        Equal<decimal?>(4, production.RequiredQuantity);
+        Equal<decimal?>(4, Child(production, "Coal").RequiredQuantity);
+        Equal<long?>(1, consolidated.Ingredients.Single(row => row.ShopPurchase is not null).ShopPurchase!.Batches);
+    }
+
+    private static void RunecraftingLevelMaterialsAttributeTrainingAndPreparation()
+    {
+        ProductionChainNode Cost(string id, int need, int allocated, int supplied = 0, long? crafts = null,
+            params ProductionChainNode[] ingredients) =>
+            new(ProductionMaterialKind.Item, id, need, allocated, supplied, need - allocated - supplied,
+                crafts is null ? need - allocated - supplied : 0, crafts is null ? null : id, crafts,
+                null, null, null, null, ingredients, []);
+
+        var battlewandFireRunes = Cost("FireRune", 76, 76) with { AvailableStock = 100 };
+        var chaosRuneEssence = Cost("RuneEssence", 383, 383) with { StartingStock = 18976, AvailableStock = 18976 };
+        var battlewandChaosRunes = Cost("ChaosRune", 1096, 313, crafts: 377, ingredients: [chaosRuneEssence]);
+        var directEssence = Cost("RuneEssence", 100000, 18593) with { StartingStock = 18976, AvailableStock = 18593 };
+        var laterDirectEssence = Cost("RuneEssence", 50341, 0) with { StartingStock = 18976, AvailableStock = 0 };
+        var fireRuneEssence = Cost("RuneEssence", 100000, 0) with { StartingStock = 18976, AvailableStock = 0 };
+        var moreFireRuneEssence = Cost("RuneEssence", 49527, 0) with { StartingStock = 18976, AvailableStock = 0 };
+        var staffFireRunes = Cost("FireRune", 750024, 24, crafts: 149527, ingredients: [fireRuneEssence, moreFireRuneEssence]);
+        var extraDeathRuneEssence = Cost("RuneEssence", 51761, 0) with { StartingStock = 18976, AvailableStock = 0 };
+        var staffDeathRunes = Cost("DeathRune", 410031, 95, supplied: 300652, crafts: 52541, ingredients: [extraDeathRuneEssence])
+            with { StartingStock = 95, AvailableStock = 300747 };
+        var total = ProductionPlanLabels.TotalLevelMaterialTree([
+            new(null, "Fire Battlewand", 76) { Materials = [battlewandFireRunes, battlewandChaosRunes] },
+            new(null, "Death Rune", 100000) { Materials = [directEssence] },
+            new(null, "Death Rune", 50341) { Materials = [laterDirectEssence] },
+            new(null, "Mystic Fire Staff", 27222) { Materials = [staffFireRunes, staffDeathRunes] }
+        ]);
+        var trainingEssence = total.Single(row => row.Id == "RuneEssence");
+        Equal<decimal?>(150341, trainingEssence.RequiredQuantity);
+        Equal<decimal?>(18593, trainingEssence.AvailableStock);
+        Equal<decimal?>(383, Child(total.Single(row => row.Id == "ChaosRune"), "RuneEssence").AvailableStock);
+        var fireRunes = total.Single(row => row.Id == "FireRune");
+        Equal<decimal?>(100, fireRunes.AvailableStock);
+        Equal<long?>(149527, fireRunes.CraftsRequired);
+        var nestedEssence = Child(fireRunes, "RuneEssence");
+        Equal<decimal?>(149527, nestedEssence.RequiredQuantity);
+        Equal<decimal?>(0, nestedEssence.AvailableStock);
+        var deathRunes = total.Single(row => row.Id == "DeathRune");
+        Equal<decimal?>(109379, deathRunes.RequiredQuantity);
+        Equal<decimal?>(95, deathRunes.AvailableStock);
+        Equal<decimal?>(95, deathRunes.InventoryUsed);
+        Equal<decimal?>(109284, deathRunes.ShortageQuantity);
+        Equal<long?>(52541, deathRunes.CraftsRequired);
+        var deathRuneEssence = deathRunes.Ingredients!.Single();
+        Equal("RuneEssence", deathRuneEssence.Id);
+        Equal<decimal?>(51761, deathRuneEssence.RequiredQuantity);
+        Equal<decimal?>(0, deathRuneEssence.AvailableStock);
+        Equal<decimal?>(18976, trainingEssence.AvailableStock + deathRuneEssence.AvailableStock +
+            Child(total.Single(row => row.Id == "ChaosRune"), "RuneEssence").AvailableStock + nestedEssence.AvailableStock);
+        Equal(((decimal?)95, (decimal?)109284),
+            ProductionPlanLabels.ChecklistAvailability(deathRunes.AvailableStock, deathRunes.RequiredQuantity));
+
+        var covered = ProductionPlanLabels.TotalLevelMaterials([Cost("DeathRune", 427968, 95, supplied: 427873)]).Single();
+        Equal<decimal?>(95, covered.RequiredQuantity);
+        Equal(((decimal?)95, (decimal?)0),
+            ProductionPlanLabels.ChecklistAvailability(covered.AvailableStock, covered.RequiredQuantity));
+        Equal(((decimal?)4, (decimal?)0.1m), ProductionPlanLabels.ChecklistAvailability(4.9m, 5m));
+        Equal(((decimal?)null, (decimal?)null), ProductionPlanLabels.ChecklistAvailability(null, 5m));
+    }
+
+    private static void HuntingLevelSkullButterflyLateGameForecast()
+    {
+        var skull = new HuntingCycle(3920, (7680, 11616), (3, 7), .5, (9000, 12600), .66, null, null)
+        {
+            IsDiscovered = true, JournalLevel = 25, TraplessEnabled = true,
+            RawSkipTrackingStepChance = .08, RawTrappingReattemptChance = .06,
+            Bait = new("HoneyBarkBait", (8000, 11200)), Journal = new(11275, 1, 10, [])
+        };
+        var bait = Recipe("CookBait", "HoneyBarkBait", 4, [new("OakLog", 1), new("Honey", 2)]);
+        var inventory = Inventory(("OakLog", 10000), ("Honey", 20000));
+        var request = new ProductionPlanRequest(new("HoneyBarkBait", 1), inventory, [bait.Wrapper], [bait.Definition]);
+        var method = new ProductionChainCalculator.HuntingLevelMethod("Skull Butterfly", 0, 661 * 1.12,
+            new("SkullButterfly", "", true, null, null, null, null, skull));
+        var result = ProductionChainCalculator.ForecastHuntingLevel(request, [method], 737627, 13034431, true, default)!;
+        Equal(1, result.Stages.Count);
+        Equal(13.38, Math.Round(result.Stages[0].Hunting.TotalDays, 2));
+        Equal<decimal?>(21885, Child(result.Plan, "HoneyBarkBait").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5472), result.Plan.PreparationDuration);
+        Equal(13034431d, result.BankedXp);
+        var methodWithoutBait = method with { Activity = method.Activity with { Cycle = skull with { Bait = null } } };
+        var emptyBank = new ProductionPlanRequest(new("HoneyBarkBait", 1), Inventory(), [], []);
+        var unbaited = ProductionChainCalculator.ForecastHuntingLevel(emptyBank, [methodWithoutBait],
+            737627, 13034431, true, default)!;
+        Equal(13034431d, unbaited.BankedXp);
+        Equal(13034431d <= unbaited.BankedRoute!.EndXp, true);
+        Equal(1, unbaited.BankedRoute.Stages.Count);
+        Equal(0, unbaited.BankedRoute.Stages[0].Materials.Count);
+        Equal<TimeSpan?>(TimeSpan.Zero, unbaited.Plan.PreparationDuration);
+        Equal(13.68, Math.Round(unbaited.Plan.ProductionDuration!.Value.TotalDays, 2));
+
+    }
+
+    private static void HuntingLevelReturnsToTrainedAnimalAndSharesStock()
+    {
+        var starter = ChickenHunt with
+        {
+            RawSurveyInterval = 0, RawSurveySuccessChance = 1, TrackingSteps = (0, 0), RawTrappingSuccessChance = 1,
+            TrapItemId = null, TraplessEnabled = true, TrappingInterval = (10000, 10000), JournalLevel = 1,
+            Journal = new(5, 0, 10, [new(10, (0, 0), (0, 0), (9000, 9000), null, 1) { Level = 2 }])
+        };
+        var faster = starter with { TrapItemId = "Snare", TraplessEnabled = false, RawTrapPreservation = 0,
+            TrappingInterval = (1000, 1000), Journal = new(0, 0, 10, []) };
+        ProductionChainCalculator.HuntingLevelMethod Method(string id, double unlock, HuntingCycle cycle) =>
+            new(id, unlock, 100, new(id, "", true, null, null, null, null, cycle));
+        var methods = new[] { Method("A", 0, starter), Method("B", 100, faster),
+            Method("C", 300, starter with { TrappingInterval = (100000, 100000), Journal = new(0, 0, 10, []) }) };
+        var inventory = Inventory(("Snare", 2));
+        var request = new ProductionPlanRequest(new("Snare", 1), inventory, [], []);
+        var result = ProductionChainCalculator.ForecastHuntingLevel(request, methods, 0, 500, true, default)!;
+        Equal("A,B,A", string.Join(",", result.Stages.Select(stage => stage.Name)));
+        Equal(TimeSpan.FromSeconds(18), result.Stages[2].Hunting);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(39), result.Plan.TotalDuration);
+        Equal(500d, result.BankedXp);
+        var noBank = ProductionChainCalculator.ForecastHuntingLevel(request, methods, 0, 500, false, default)!;
+        Equal(false, noBank.Stages.Any(stage => stage.Name == "B"));
+        Equal<ProductionChainCalculator.HuntingLevelBankedRoute?>(null, noBank.BankedRoute);
+    }
+
+    private static void HuntingFailureFreeRabbitMatchesCapturedSetupAndOptionalBait()
+    {
+        var hunt = new HuntingCycle(3920, (6720, 10848), (1, 4), .5, (6300, 9900), .5, null, "Snare")
+        {
+            IsDiscovered = true, RawSkipTrackingStepChance = .1, RawTrappingReattemptChance = .06,
+            RawConsecutiveFailureBonus = .02, RawTrapPreservation = .03, SelectedBaitItemId = "VeggieBait",
+            Journal = new(2816, 1, 10,
+            [
+                new(3388, (1, 4), (6720, 10752), (6300, 9900), (5600, 8800), .5),
+                new(4146, (1, 4), (6720, 10656), (6300, 9900), (5600, 8800), .51)
+            ])
+        };
+        var target = new GatheringObjectiveTarget("Hunting", "Rabbit", 302) { RequireFailureFreeCapture = true };
+        ProductionChainNode Plan(HuntingCycle cycle, int bait, bool budget = false) => ProductionChainCalculator.Calculate(
+            target with { BudgetSelectedHuntingBait = budget },
+            new GatheringActivitySnapshot("Rabbit", "", true, null, null, null, null, cycle)
+                { Identity = new("Hunting", "Hunting", "Rabbit"), IsObjectiveOnly = true },
+            Inventory(("Snare", 45), ("VeggieBait", bait))).Expected;
+
+        var depleted = Plan(hunt, 0);
+        Equal<long?>(302, depleted.Gathering!.CyclesRequired);
+        Equal(true, depleted.Gathering.IsApproximate);
+        Equal("8h 16m 53s", ProductionPlanLabels.Duration(depleted.ProductionDuration));
+        Equal<decimal?>(1098, Child(depleted, "Snare").RequiredQuantity);
+        Equal<decimal?>(1053, Child(depleted, "Snare").ShortageQuantity);
+        Equal<decimal?>(0, Child(depleted, "VeggieBait").RequiredQuantity);
+        Equal(0, depleted.DataGaps.Count);
+
+        var baited = Plan(hunt with { Bait = new("VeggieBait", (5600, 8800)) }, 1);
+        Equal<decimal?>(1, Child(baited, "VeggieBait").RequiredQuantity);
+        Equal<decimal?>(0, Child(baited, "VeggieBait").ShortageQuantity);
+        Equal(true, baited.Gathering!.UsesHuntingBait);
+        Equal(depleted.ProductionDuration - TimeSpan.FromMilliseconds(900), baited.ProductionDuration);
+        Equal(depleted.ProductionDuration, Plan(hunt with { SelectedBaitItemId = null }, 0).ProductionDuration);
+        Equal(false, Plan(hunt with { SelectedBaitItemId = null }, 0).Ingredients!.Any(node => node.Id == "VeggieBait"));
+        var fullyBaited = Plan(hunt with { Bait = new("VeggieBait", (5600, 8800)) }, 1, budget: true);
+        Equal<decimal?>(1132, Child(fullyBaited, "VeggieBait").RequiredQuantity);
+        Equal<decimal?>(1131, Child(fullyBaited, "VeggieBait").ShortageQuantity);
+        Equal<decimal?>(1098, Child(fullyBaited, "Snare").RequiredQuantity);
+        Equal("7h 59m 55s", ProductionPlanLabels.Duration(fullyBaited.ProductionDuration));
+
+        var unbaited = new GatheringActivitySnapshot("Rabbit", "", true, null, null, null, null, hunt with { SelectedBaitItemId = null })
+            { Identity = new("Hunting", "Hunting", "Rabbit"), IsObjectiveOnly = true };
+        var inventory = Inventory(("Snare", 45));
+        var snare = Recipe("MakeSnare", "Snare", 1, []);
+        var fixture = new ProductionPlanRequest(new("Snare", 1), inventory, [snare.Wrapper], [snare.Definition]);
+        var prepared = ProductionChainCalculator.CalculateHuntingPlan(target with { BudgetSelectedHuntingBait = true },
+            unbaited, inventory, fixture);
+        Equal(depleted.ProductionDuration, prepared.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1053), prepared.PreparationDuration);
+        Equal("8h 34m 26s", ProductionPlanLabels.Duration(prepared.TotalDuration));
     }
 
     private static void HuntingFailureFreeFixedLevelUsesTimeAndSuppliesFromAllHunts()
@@ -2332,7 +2549,7 @@ internal static class ProductionChainTests
             Equal<decimal?>(2, Child(plan, "Snare").RequiredQuantity);
             Equal(shortage > 0, plan.DataGaps.Any(gap => gap.Reason == "Time to obtain bait not included."));
         }
-        Equal(true, Plan(0, 0).DataGaps.Any(gap => gap.Reason == "Time to obtain traps and bait not included."));
+        Equal("Time to obtain bait not included.", Plan(0, 0).DataGaps.Single().Reason);
         var ordinary = ProductionChainCalculator.Calculate(target with { RequiredHuntingBaitId = null }, source,
             Inventory(("Snare", 2), ("SeedBait", 0))).Expected;
         Equal<TimeSpan?>(TimeSpan.FromSeconds(20), ordinary.TotalDuration);
@@ -2352,8 +2569,6 @@ internal static class ProductionChainTests
         Equal("Time to obtain bait not included.", trapless.DataGaps.Single().Reason);
         Equal("Wild Chicken - Bushlands", ProductionPlanLabels.HuntingAnimalHeading("Wild Chicken", "Bushlands"));
         Equal("Raptor - Highlands", ProductionPlanLabels.HuntingAnimalHeading("Raptor", "Highlands"));
-        Equal("Only captures using bait count.\n\nIncludes journal bonuses gained while hunting.\n\nBait preservation is not included.",
-            ProductionPlanLabels.HuntingCompletionTooltip(true, requiresBait: true));
     }
 
     private static void HuntingBaitRequiredUsesProgressionInExactAndBoundedForecasts()
@@ -2405,12 +2620,16 @@ internal static class ProductionChainTests
             [new("SnareShop", "Snare", null, [new("Snare", 1)], [], [], true)]);
         var result = HuntingRanking.FindBest([ordinary, fasterButLocked, unresolved, baited, tie, trapless], stock, 200,
             default, acquisition)!;
+        Equal(trapless, result.Setup);
+        Equal(false, result.Estimate.Gathering!.HuntingPreparationPartial);
+        var stocked = Inventory(("Snare", 2), ("Bait", 2));
+        result = HuntingRanking.FindBest([ordinary, baited, tie, trapless], stocked, 200, default, null)!;
         Equal(baited, result.Setup);
         var target = new GatheringObjectiveTarget("Hunting", activity.ActivityId, 200) { CountGoldValue = true };
-        var expected = ProductionChainCalculator.Calculate(target, baited.Activity, stock).Expected;
+        var expected = ProductionChainCalculator.Calculate(target, baited.Activity, stocked).Expected;
         Equal(expected.TotalDuration, result.Estimate.TotalDuration);
-        Equal<decimal?>(1, Child(result.Estimate, "Bait").RequiredQuantity);
-        Equal(true, Child(result.Estimate, "Snare").ShortageQuantity > 0);
+        Equal<decimal?>(2, Child(result.Estimate, "Bait").RequiredQuantity);
+        Equal<decimal?>(0, Child(result.Estimate, "Snare").ShortageQuantity);
         Equal<HuntingRanking.Result?>(null, HuntingRanking.FindBest([fasterButLocked, unresolved], stock, 200,
             default, acquisition));
 
@@ -2418,6 +2637,88 @@ internal static class ProductionChainTests
             { Rewards = new(25, 0, 0) };
         var future = Candidate(6, cycle with { Journal = new(0, 1, 10, [progression]) });
         Equal(future, HuntingRanking.FindBest([baited, future], stock, 2_000, default, acquisition)!.Setup);
+    }
+
+    private static void HuntingPreparationBudgetsBaitAndSharesRecursiveStock()
+    {
+        const string gp = "MelvorBase:GoldPieces";
+        var cycle = ChickenHunt with
+        {
+            RawSurveySuccessChance = 1, RawTrappingSuccessChance = 1, TrackingSteps = (0, 0),
+            TrappingInterval = (4000, 4000), Bait = new("Bait", (1000, 1000)), Journal = new(0, 1, 10, [])
+        };
+        var activity = new GatheringActivitySnapshot("Animal", "", true, null, null, null, null, cycle)
+            { Identity = new("Hunting", "Hunting", "Animal") };
+        var target = new GatheringObjectiveTarget("Hunting", "Animal", 2) { BudgetSelectedHuntingBait = true };
+        var snare = Recipe("MakeSnare", "Snare", 1, [new("Fiber", 1)]);
+        var bait = Recipe("MakeBait", "Bait", 1, [new("Fiber", 1)]);
+        ProductionPlanRequest Setup(int fiber, int wallet)
+        {
+            var stock = new ProductionInventory(null, new Dictionary<string, long> { [gp] = wallet },
+                new Dictionary<string, long> { ["Snare"] = 0, ["Bait"] = 0, ["Fiber"] = fiber });
+            return new(new("Snare", 1), stock, [snare.Wrapper, bait.Wrapper], [snare.Definition, bait.Definition],
+                shopPurchases: [new("ShopFiber", "Fiber", null, [new("Fiber", 1)], [], [new(gp, 7)], true)]);
+        }
+        var funded = Setup(4, 0);
+        var complete = ProductionChainCalculator.CalculateHuntingPlan(target, activity, funded.Inventory, funded);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), complete.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(10), complete.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(14), complete.TotalDuration);
+        Equal("Total", ProductionPlanLabels.SummarizeTimings(complete).TotalHeading);
+        Equal<decimal?>(4, Child(Child(complete, "Snare"), "Fiber").AvailableStock);
+        Equal<decimal?>(2, Child(Child(complete, "Bait"), "Fiber").AvailableStock);
+        Equal<decimal?>(2, Child(complete, "Bait").ShortageQuantity);
+
+        var shortShop = Setup(3, 0);
+        var partial = ProductionChainCalculator.CalculateHuntingPlan(target, activity, shortShop.Inventory, shortShop);
+        Equal(false, partial.IsAcquisitionBlocked);
+        Equal("Known total", ProductionPlanLabels.SummarizeTimings(partial).TotalHeading);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(14), partial.TotalDuration);
+        var funding = Child(Child(Child(partial, "Bait"), "Fiber"), gp);
+        Equal(true, funding.IsGoldFundingShortage);
+        Equal<decimal?>(7, funding.ShortageQuantity);
+        var wallet = Setup(0, 21);
+        var walletPlan = ProductionChainCalculator.CalculateHuntingPlan(target, activity, wallet.Inventory, wallet);
+        Equal<decimal?>(21, Child(Child(Child(walletPlan, "Snare"), "Fiber"), gp).AvailableStock);
+        Equal<decimal?>(7, Child(Child(Child(walletPlan, "Bait"), "Fiber"), gp).AvailableStock);
+        Equal<decimal?>(7, Child(Child(Child(walletPlan, "Bait"), "Fiber"), gp).ShortageQuantity);
+
+        var candidate = new HuntingRanking.Candidate(0, "Snare", true, activity);
+        var trapless = new HuntingRanking.Candidate(1, "trapless", false, activity with
+        {
+            Cycle = cycle with { TrapItemId = null, TraplessEnabled = true, Bait = null }
+        });
+        Equal(candidate, HuntingRanking.FindBest([candidate, trapless], funded.Inventory, 2, default, funded, countGoldValue: false)!.Setup);
+        Equal(trapless, HuntingRanking.FindBest([candidate, trapless], shortShop.Inventory, 2, default, shortShop, countGoldValue: false)!.Setup);
+    }
+
+    private static void HuntingPotionFinishesTheFinalBoostedCapture()
+    {
+        var baseReward = new GatheringReward("Loot", GatheringRewardCadence.OnCompletion, 1, 1, 80);
+        var cycle = ChickenHunt with
+        {
+            RawSurveySuccessChance = 1, RawTrappingSuccessChance = 1, TrackingSteps = (0, 0),
+            TrappingInterval = (4000, 4000), TrapItemId = null, TraplessEnabled = true, Journal = new(0, 1, 10, []),
+            Rewards = new([baseReward with { Quantity = 2 }], [], new(25, 0, 0), 0)
+                { Potion = new("Potion", 1, 0, [baseReward], []) }
+        };
+        var activity = new GatheringActivitySnapshot("Animal", "", true, null, null, null, null, cycle)
+            { Identity = new("Hunting", "Hunting", "Animal") };
+        var target = new GatheringObjectiveTarget("Hunting", "Animal", 300) { CountGoldValue = true };
+        var stock = Inventory(("Potion", 66));
+        var plan = ProductionChainCalculator.CalculateHuntingPlan(target, activity, stock, null);
+        Equal<long?>(3, plan.Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(24), plan.TotalDuration);
+        Equal<decimal?>(1, Child(plan, "Potion").AvailableStock);
+        Equal<decimal?>(1, Child(plan, "Potion").RequiredQuantity);
+        var ordinary = activity with { Cycle = cycle with { Rewards = cycle.Rewards! with { Products = [baseReward], Potion = null } } };
+        Equal<long?>(4, ProductionChainCalculator.CalculateHuntingPlan(target, ordinary, stock, null).Gathering!.CyclesRequired);
+        var preserved = activity with { Cycle = cycle with
+            { Rewards = cycle.Rewards! with { Potion = cycle.Rewards.Potion! with { Preservation = .08 } } } };
+        Equal<long?>(4, ProductionChainCalculator.CalculateHuntingPlan(
+            target with { Remaining = 310 }, activity, stock, null).Gathering!.CyclesRequired);
+        Equal<long?>(3, ProductionChainCalculator.CalculateHuntingPlan(
+            target with { Remaining = 310 }, preserved, stock, null).Gathering!.CyclesRequired);
     }
 
     private static void HuntingRankingRequiresCurrentRecursiveAccessForTrapShortages()
@@ -2461,7 +2762,7 @@ internal static class ProductionChainTests
         Equal(physical, Rank(0, 2, 0, cordUnlocked: false)!.Setup);
         Equal(physical, Rank(0, 0, 4)!.Setup);
         Equal<HuntingRanking.Result?>(null, Rank(0, 0, 0, traplessEligible: false));
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(10), Rank(0, 0, 4)!.Estimate.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(14), Rank(0, 0, 4)!.Estimate.TotalDuration);
     }
 
     private static void HuntingRankingCancelsAndRejectsObsoleteOpenings()
@@ -2470,7 +2771,9 @@ internal static class ProductionChainTests
         Equal(true, HuntingRanking.CanApplyResult(opening, opening, 500, 500));
         Equal(false, HuntingRanking.CanApplyResult(opening, null, 500, 500));
         Equal(false, HuntingRanking.CanApplyResult(opening, new object(), 500, 500));
-        Equal(false, HuntingRanking.CanApplyResult(opening, opening, 500, 499));
+        Equal(true, HuntingRanking.CanApplyResult(opening, opening, 500, 499));
+        Equal(false, HuntingRanking.CanApplyResult(opening, opening, 500, 501));
+        Equal(false, HuntingRanking.CanApplyResult(opening, opening, 500, 0));
         Equal(false, HuntingRanking.CanApplyResult(opening, opening, 500, null));
 
         using var cancellation = new CancellationTokenSource();
@@ -2632,13 +2935,8 @@ internal static class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(47), stocked.TotalDuration);
         Equal(true, stocked.Gathering!.UsesHuntingBait);
         Equal(0, stocked.DataGaps.Count);
-        var baseTooltip = ProductionPlanLabels.HuntingCompletionTooltip(noBait.Gathering.UsesHuntingBait);
-        Equal("Only clean captures count.\n\nIncludes journal bonuses gained while hunting.",
-            ProductionPlanLabels.HuntingCompletionTooltip(false, failureFree: true));
-        Equal<string?>(null, ProductionPlanLabels.HuntingCompletionTooltip(false, hasEstimate: false));
-        Equal("Includes journal bonuses gained while hunting.", baseTooltip);
-        Equal(baseTooltip + "\n\nBait preservation is not included.",
-            ProductionPlanLabels.HuntingCompletionTooltip(stocked.Gathering.UsesHuntingBait));
+        Equal("Includes journal bonuses gained while hunting.", ProductionPlanLabels.HuntingCompletionTooltip(true));
+        Equal<string?>(null, ProductionPlanLabels.HuntingCompletionTooltip(false));
         // With two captures and three bait, early completion on attempt two has probability .25.
         var two = Plan(2, 3, hunt);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(96), two.TotalDuration);
@@ -3926,10 +4224,11 @@ internal static class ProductionChainTests
             SourceSkillId = skill, SourceRecipeId = hat.Definition.RecipeId, Unit = ProductionTargetUnit.CreditedSteps
         };
 
-        ProductionChainEstimates Plan(ProductionTarget objective, EffectiveArtisanRecipeStats? stats) =>
+        ProductionChainEstimates Plan(ProductionTarget objective, EffectiveArtisanRecipeStats? stats,
+            int baseSteps = 4, CalculationModel? model = null) =>
             ProductionChainCalculator.Calculate(new ProductionPlanRequest(objective, inventory,
                 [hat.Wrapper with { EntityId = skill, Stats = stats }, other.Wrapper with { EntityId = skill }, lining.Wrapper],
-                [hat.Definition, other.Definition, lining.Definition]));
+                [hat.Definition with { ProductionSteps = baseSteps }, other.Definition, lining.Definition]) { Model = model });
 
         var plan = Plan(target, hat.Wrapper.Stats);
         Equal<long?>(2, plan.Expected.CraftsRequired);
@@ -3954,9 +4253,22 @@ internal static class ProductionChainTests
         var noDoubling = Plan(target, hat.Wrapper.Stats! with { RawDoubling = 0 }).Expected;
         Equal<long?>(2, noDoubling.CraftsRequired);
         Equal<decimal?>(2, noDoubling.Outputs!.Single().Quantity);
-        var unknownSteps = Plan(target, hat.Wrapper.Stats! with { Steps = null }).Expected;
-        Equal<long?>(null, unknownSteps.CraftsRequired);
-        Equal(true, unknownSteps.DataGaps.Any(gap => gap.Reason == "Mastery steps credited per completed craft are unavailable."));
+        var shorter = hat.Wrapper.Stats! with { Steps = 2, RawStepSkipping = 0 };
+        var modified = Plan(target, shorter);
+        Equal<long?>(2, modified.Expected.CraftsRequired);
+        Equal<long?>(2, modified.Conservative.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), modified.Expected.ProductionDuration);
+        var fullInputs = Plan(target, shorter, model: CalculationModel.NoPreservationOrDoubling).Expected;
+        Equal<long?>(2, fullInputs.CraftsRequired);
+        Equal<decimal?>(4, Child(fullInputs, "Lining").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), fullInputs.ProductionDuration);
+
+        var unknownTiming = Plan(target, hat.Wrapper.Stats! with { Steps = null }).Expected;
+        Equal<long?>(2, unknownTiming.CraftsRequired);
+        Equal<TimeSpan?>(null, unknownTiming.ProductionDuration);
+        var unknownCredit = Plan(target, shorter, baseSteps: 0).Expected;
+        Equal<long?>(null, unknownCredit.CraftsRequired);
+        Equal(true, unknownCredit.DataGaps.Any(gap => gap.Reason == "Mastery steps credited per completed craft are unavailable."));
     }
 
     private static void StrawberryCakeExpandsPassiveIngredientsWithoutAcquisitionTimers()
@@ -5101,7 +5413,7 @@ internal static class ProductionChainTests
         var shortPlan = ProductionChainCalculator.Calculate(target, activity, Inventory(("Snare", 3))).Expected;
         Equal(plan.ProductionDuration, shortPlan.ProductionDuration);
         Equal<decimal?>(1, Child(shortPlan, "Snare").ShortageQuantity);
-        Equal("Time to obtain traps not included.", shortPlan.DataGaps.Single().Reason);
+        Equal(0, shortPlan.DataGaps.Count);
         Equal(0, plan.DataGaps.Count);
         var baited = ProductionChainCalculator.Calculate(target, activity with
         {
@@ -5136,6 +5448,149 @@ internal static class ProductionChainTests
         Equal<long?>(null, unsupported.CraftsRequired);
         Equal<ProductionTarget?>(null, ProductionTarget.FromItemValue("Product", 0, 38, 0, wrapper.EntityId, "Chosen"));
         Equal(0L, ProductionTarget.FromItemValue("Product", 38, 38, 10, wrapper.EntityId, "Chosen")!.Quantity);
+    }
+
+    private static void BeastcraftingShieldUsesFiniteStepPotionAndNativeCredit()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        const string item = "SnakeskinMageShield";
+        // Captures 212704 and 213542: the Shield has four base steps, and the
+        // final charge still assists its step roll. A doubled Shield is worth 542 GP.
+        var (recipe, wrapper) = Recipe(item, item, 1, [new("SwampSnakeskin", 1), new("String", 3), new("MindRune", 10)],
+            interval: 3000, steps: 4, doubling: .04, preservation: .02, skip: .11);
+        var stats = wrapper.Stats! with
+        {
+            SkipOnEachStep = true, SmithingSupply = new("BeastcraftingPotionP1A", 1, .08, .05)
+        };
+        var stock = Inventory(("SwampSnakeskin", 10), ("String", 30), ("MindRune", 100), (item, 100));
+        var steps = new ProductionTarget(item, 8)
+            { SourceRecipeId = item, SourceSkillId = skill, Unit = ProductionTargetUnit.CreditedSteps };
+
+        ProductionChainNode Plan(ProductionTarget target, EffectiveArtisanRecipeStats effective, CalculationModel model) =>
+            ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, stock,
+                [wrapper with { EntityId = skill, Stats = effective }], [recipe with { SkillId = skill }]) { Model = model }).Expected;
+
+        var plan = Plan(steps, stats, CalculationModel.NoPreservationOrDoubling);
+        Equal<long?>(2, plan.CraftsRequired);
+        Equal<decimal?>(0, plan.InventoryUsed);
+        Equal<decimal?>(20, Child(plan, "MindRune").RequiredQuantity);
+        // Independent enumeration of skip/spend outcomes over two whole four-step crafts.
+        Equal<TimeSpan?>(TimeSpan.FromTicks(228_082_058), plan.ProductionDuration);
+        var ordinary = Plan(steps, stats with { SmithingSupply = null, RawStepSkipping = .06 },
+            CalculationModel.NoPreservationOrDoubling);
+        Equal(true, plan.ProductionDuration < ordinary.ProductionDuration);
+        var credit = ProductionTarget.FromItemValue(item, 0, 542, 271, skill, item)!;
+        var doubled = Plan(credit, stats with { RawDoubling = 1 }, CalculationModel.Expected);
+        Equal<long?>(1, doubled.CraftsRequired);
+        Equal<decimal?>(2, doubled.Outputs!.Single().Quantity);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(113_272_924), doubled.ProductionDuration);
+    }
+
+    private static void BeastcraftingRankRecipesIncludesHuntingAndPreparation()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        var shield = Recipe("Shield", "Shield", 1, [new("Snakeskin", 1)], interval: 250, steps: 4);
+        var other = Recipe("OtherShield", "OtherShield", 1, [new("Hide", 1)], interval: 1000, steps: 4);
+        var hunting = new GatheringActivitySnapshot("Snake", "Snakeskin", true, null, 1, null, null,
+            ChickenHunt with { RawTrappingSuccessChance = 1, RawSurveySuccessChance = 1, TrappingInterval = (10_000, 10_000) })
+        {
+            Identity = new("Hunting", "Hunting", "Snake")
+        };
+        ProductionChainCalculator.RankedRecipe Rank(ProductionInventory bank, ProductionTargetUnit unit)
+        {
+            ProductionTarget Target(string recipeId) => unit == ProductionTargetUnit.CreditedSteps
+                ? new(recipeId, 8) { SourceRecipeId = recipeId, SourceSkillId = skill, Unit = unit }
+                : ProductionTarget.FromItemValue(recipeId, 0, 542, 271, skill, recipeId)!;
+            var first = Target("Shield");
+            var second = Target("OtherShield");
+            return ProductionChainCalculator.RankRecipes(new(first, bank,
+                    [shield.Wrapper with { EntityId = skill }, other.Wrapper with { EntityId = skill }],
+                    [shield.Definition with { SkillId = skill }, other.Definition with { SkillId = skill }], [hunting]),
+                [new(0, first), new(1, second)], default, allowSingleCompleteRoute: true)!;
+        }
+
+        foreach (var unit in new[] { ProductionTargetUnit.CreditedSteps, ProductionTargetUnit.SingleProductItems })
+        {
+            var funded = Rank(Inventory(("Snakeskin", 2), ("Hide", 2), ("Snare", 20)), unit);
+            Equal("Shield", funded.Estimate.RecipeId);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(2), funded.Estimate.TotalDuration);
+            var unfunded = Rank(Inventory(("Hide", 2), ("Snare", 20)), unit);
+            Equal("OtherShield", unfunded.Estimate.RecipeId);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(8), unfunded.Estimate.TotalDuration);
+            var hunt = Rank(Inventory(("Snare", 20)), unit);
+            Equal(true, hunt.IsRecommended);
+            Equal("Shield", hunt.Estimate.RecipeId);
+            Equal("Snake", Child(hunt.Estimate, "Snakeskin").Gathering!.ActivityId);
+            Equal(true, hunt.Estimate.PreparationDuration > TimeSpan.FromSeconds(8));
+        }
+    }
+
+    private static void BeastcraftingLevelProjectsShieldUnlockAndBankedProgress()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        var hat = Recipe("Hat", "Hat", 1, [new("Spike", 2)], interval: 3000, steps: 4, skip: .06);
+        var shield = Recipe("Shield", "Shield", 1, [new("Skin", 1)], interval: 3000, steps: 4, skip: .11, unlocked: false);
+        var potion = new ProductionChainCalculator.SmithingStepSupply("BeastcraftingPotionP1A", 1, .08, .05);
+        var hatStats = hat.Wrapper.Stats! with { SkipOnEachStep = true };
+        var shieldStats = shield.Wrapper.Stats! with { SkipOnEachStep = true, SmithingSupply = potion };
+        var methods = new ProductionChainCalculator.LevelRecipe[]
+        {
+            new("Hat", "Hat", 31.2, 0, hatStats, []) { StepArtisan = true, OrdinaryXp = 31.2 },
+            new("Shield", "Shield", 35.36, 31, shieldStats, []) { StepArtisan = true, OrdinaryXp = 35.36, SmithingSupply = potion }
+        };
+        var request = new ProductionPlanRequest(new("Hat", 1), Inventory(("Spike", 2), ("Skin", 5)),
+            [hat.Wrapper with { EntityId = skill, Stats = hatStats }, shield.Wrapper with { EntityId = skill, Stats = shieldStats }],
+            [hat.Definition with { SkillId = skill }, shield.Definition with { SkillId = skill }]);
+        var result = ProductionChainCalculator.ForecastLevel(request, methods, 0, 99, 250)!;
+        Equal("Hat,Shield", string.Join(",", result.Steps.Select(step => step.RecipeId)));
+        Equal(1L, result.Steps[0].Actions);
+        Equal(2L, result.Steps[1].Actions);
+        Equal(true, result.Steps[1].StartXp >= 31);
+        Equal(true, result.BankedXp >= 31.2 + 5 * 35.36);
+        Equal<TimeSpan?>(TimeSpan.Zero, result.Plan.PreparationDuration);
+    }
+
+    private static void BeastcraftingLevelReplenishesHuntingTrapsForProjectedTraining()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        var hat = Recipe("FurCamoHat", "Hat", 1, [new("RabbitFur", 1)], interval: 8_000);
+        var cape = Recipe("SnakeskinCape", "Cape", 1, [new("Snakeskin", 1)], unlocked: false);
+        var snare = Recipe("MakeSnare", "Snare", 2, [new("Stick", 1)]);
+        var cycle = ChickenHunt with
+        {
+            RawSurveyInterval = 0, RawSurveySuccessChance = 1, TrackingSteps = (0, 0),
+            RawTrappingSuccessChance = 1, TrappingInterval = (1_000, 1_000), RawRewardChance = 1
+        };
+        GatheringActivitySnapshot Hunt(string id, string item) => new(id, item, true, null, 1, null, null, cycle)
+            { Identity = new("Hunting", "Hunting", id) };
+        var methods = new ProductionChainCalculator.LevelRecipe[]
+        {
+            new("FurCamoHat", "Hat", 1, 0, hat.Wrapper.Stats!, []) { StepArtisan = true, OrdinaryXp = 1 },
+            new("SnakeskinCape", "Cape", 2, 2, cape.Wrapper.Stats!, []) { StepArtisan = true, OrdinaryXp = 2 }
+        };
+        ProductionPlanRequest Request(bool locked = false) =>
+            new(new("Hat", 1) { SourceSkillId = skill }, Inventory(("Snare", 1), ("Stick", 10)),
+                [hat.Wrapper with { EntityId = skill }, cape.Wrapper with { EntityId = skill }, snare.Wrapper],
+                [hat.Definition with { SkillId = skill }, cape.Definition with { SkillId = skill },
+                    snare.Definition with { Requirements = locked ? new(false, []) : null }],
+                [Hunt("Rabbit", "RabbitFur"), Hunt("Snake", "Snakeskin")]);
+
+        var forecast = ProductionChainCalculator.ForecastLevel(Request(), methods, 0, 8, 8)!;
+        Equal("FurCamoHat,SnakeskinCape", string.Join(",", forecast.Steps.Select(step => step.RecipeId)));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(7), forecast.Plan.PreparationDuration);
+        var first = Child(forecast.Plan, "RabbitFur");
+        var next = Child(forecast.Plan, "Snakeskin");
+        Equal<decimal?>(1, Child(first, "Snare").InventoryUsed);
+        Equal<decimal?>(0, Child(next, "Snare").InventoryUsed);
+        Equal(1m, Child(next, "Snare").ProjectedSurplusUsed);
+        Equal<TimeSpan?>(null, ProductionChainCalculator.ForecastLevel(Request(locked: true), methods, 0, 8, 8)!.Plan.TotalDuration);
+
+        // An animal cannot provide the material needed to create its own first trap.
+        var self = Recipe("MakeSnare", "Snare", 1, [new("RabbitFur", 1)]);
+        var circular = new ProductionPlanRequest(new("Hat", 1) { SourceSkillId = skill }, Inventory(),
+            [hat.Wrapper with { EntityId = skill }, self.Wrapper],
+            [hat.Definition with { SkillId = skill }, self.Definition], [Hunt("Rabbit", "RabbitFur")]);
+        Equal<TimeSpan?>(null, ProductionChainCalculator.ForecastLevel(circular, [methods[0]], 0, 8, 8)!.Plan.TotalDuration);
     }
 
     private static void SmithingStepTimingUsesEveryEligibleTick()

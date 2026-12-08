@@ -1,6 +1,6 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.5, which supports 1,576 of 3,253 assigned mastery objectives (48.45%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.6, which supports 1,599 of 3,253 assigned mastery objectives (49.15%).
 
 ## Contents
 
@@ -14,6 +14,7 @@ Master Planner uses current character progress, inventory and effective game sta
 - [Mining](#mining)
 - [Fishing](#fishing)
 - [Hunting](#hunting)
+- [Beastcrafting](#beastcrafting)
 - [Thieving](#thieving)
 - [Agility](#agility)
 
@@ -198,7 +199,13 @@ Level plans cover 10, 30, 60, 80, 92 and 99. Each completed cast awards XP once,
 
 Selected bait applies across compatible steps until modeled stock runs out; forecasts then continue unbaited. Recommendations do not automatically choose bait. The expandable route lists spots, level ranges and cast counts, combining consecutive identical activities. Manual spot choices persist for the objective during the character session; ordinary locked alternatives retain their requirements. GP plans compare eligible spots for the full remaining GP target under the selected bait and unbaited continuation. GP timing remains approximate.
 
+## Beastcrafting
+
+Level plans cover 10, 30, 60, 80, 92 and 99. They project eligible recipe unlocks, compare complete routes with preparation and estimate progress from banked supplies. Step and Gold Pieces recommendations compare eligible recipes using preparation and production time. Each completed recipe credits its base steps toward step mastery. Skips and effective step modifiers affect timing, while doubling affects item output. Supported equipped Beastcrafting Potion P1-A can affect timing through depletion. Other potion effects may limit an estimate. Routes use a bounded search and retain external prerequisites.
+
 ## Hunting
+
+Hunting level plans cover 10, 30, 60, 80, 92 and 99, with separate journal progression by animal, eligible projected unlocks and a bank-only forecast. Timed Hunting plans include known trap and bait preparation. Enabled bait budgets every attempt, including failures, without preservation. Physical traps can be preserved. Location and Gold Pieces recommendations compare preparation and Hunting time, preferring fully timed routes. Supported equipped Hunting Potion P1-A can affect Gold Pieces estimates until its charges run out. Discovery plans show eligible sources and native progress without a completion estimate.
 
 The planner starts a fresh hunt using current effective statistics. Each hunt has capped surveying, initial tracking and one or more trapping attempts. Tracking actions always succeed. A failed attempt retracks unless it triggers an immediate reattempt. A successful capture resets the consecutive-failure bonus.
 
@@ -212,13 +219,13 @@ Item acquisition retains its existing effective primary quantity × reward chanc
 
 ### Failure-free mastery
 
-The exact-animal goals count only successful first trapping attempts. Finishing a hunt after a failed trap still uses time, traps and enabled bait, awards journal XP and can discover the animal. Clean Trapless captures qualify. The forecast treats survey misses as irrelevant to qualification and assumes an immediate reattempt after a failed trap remains ineligible. Both assumptions remain unverified.
+The exact-animal goals count only successful first trapping attempts. Finishing a hunt after a failed trap still uses time, traps and enabled bait, awards journal XP and can discover the animal. Clean Trapless captures qualify. Survey misses do not disqualify the hunt. An immediate retry after a failed trap remains ineligible.
 
-At a fixed level, expected time and attempts per credit equal the full hunt averages divided by first-attempt success chance. Finite bait coverage follows the attempt distribution through qualifying and nonqualifying hunts. If the exact forecast reaches its work limit, the marked approximation advances journal XP and expected credit in whole-hunt batches. Finite bait savings can be understated when coverage exceeds the work limit or the approximate batches leave fractional expected credit.
+At a fixed level, expected time and attempts per credit equal the full hunt averages divided by first-attempt success chance. Enabled bait covers qualifying and nonqualifying attempts throughout the plan. If the exact forecast reaches its work limit, the marked approximation advances journal XP and expected credit in whole-hunt batches. Larger forecasts retain their bounded approximation.
 
 ### Bait-required mastery
 
-Only successful attempts using the animal's preferred bait earn credit. A successful attempt that spends the final bait qualifies. If the final bait is spent on a failed attempt, an ensuing unbaited capture earns no credit. The completion forecast assumes replenishment as needed and prices every attempt at its effective baited interval, including failures. The material estimate rounds up expected bait use without preservation credit. Eligible Trapless plans budget bait only. Physical trap requirements use effective trap preservation and the minimum starting supply. The estimate excludes obtaining additional supplies.
+Only successful attempts using the animal's preferred bait earn credit. A successful attempt that spends the final bait qualifies. If the final bait is spent on a failed attempt, an ensuing unbaited capture earns no credit. The completion forecast assumes replenishment as needed and prices every attempt at its effective baited interval, including failures. The material estimate rounds up expected bait use without preservation credit. Eligible Trapless plans budget bait only. Physical trap requirements use effective trap preservation and the minimum starting supply. Known supply preparation is included. Untimed acquisition remains outside the known total.
 
 The animal's designated trap family stays the same when switching between a compatible trap and Trapless. Family-scoped modifiers therefore stay in the effective totals used by bait and journal reconstruction. Item-scoped modifiers require separate attribution. A source tied to a different physical item blocks a substitution when its contribution cannot be reconciled.
 
@@ -232,9 +239,9 @@ The planner accumulates expected GP over whole hunts while forecasting time, tra
 
 ### Traps, bait and unavailable estimates
 
-Every trapping attempt can consume one trap, including failures. Expected trap stock is expected attempts multiplied by one minus effective trap preservation, rounded up. At least one trap is required to start. The planner reserves the rounded expected consumption across production branches. Guaranteed preservation still requires starting stock, which can be reused in a later branch. In the existing Hunting acquisition model, No Preservation and conservative calculations budget full trap consumption; this alone does not establish a whole-plan confidence target. Expected preservation is a planning estimate and stock can run out sooner. Mastery estimates can be conditional on obtaining missing traps and exclude acquisition time. Production dependencies stay untimed when trap stock is insufficient.
+Every trapping attempt can consume one trap, including failures. Expected trap stock is expected attempts multiplied by one minus effective trap preservation, rounded up. At least one trap is required to start. The planner reserves the rounded expected consumption across production branches. Guaranteed preservation still requires starting stock, which can be reused in a later branch. In the existing Hunting acquisition model, No Preservation and conservative calculations budget full trap consumption; this alone does not establish a whole-plan confidence target. Expected preservation is a planning estimate and stock can run out sooner. Hunting mastery estimates include known recursive trap preparation. Within production dependencies, Beastcrafting plans can recursively acquire additional Hunting traps. Timing can remain partial when additional traps require untimed acquisition.
 
-The calculator models finite bait across trapping attempts when the effective baited and unbaited ranges can be reconciled. It budgets one bait per attempt, includes failures, and gives no preservation credit to bait. Exhaustion can occur before a retry. Enabled bait with zero stock uses the unbaited estimate.
+Enabled bait budgets one bait per attempt, including failures, for the full timed objective. Shortages are included in preparation. Disabled optional bait remains unbaited. Bait cannot be preserved.
 
 Animal choices follow the native Hunting configuration order. Trap choices come from the live compatible list, include zero-stock options, and default to the native choice when available or the first compatible choice with satisfied requirements. Supported animals also offer Trapless Hunting with any unmet native prerequisites shown. No trap selected is distinct from enabled Trapless Hunting. Planner choices never change the native trap or bait settings.
 

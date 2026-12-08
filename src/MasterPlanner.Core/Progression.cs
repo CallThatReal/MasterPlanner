@@ -9,7 +9,13 @@ namespace MasterPlanner.Core;
 
 public readonly record struct ProgressionGate(bool IsOr, bool CurrentlyMet, double? MatchingSkillXp);
 
-public readonly record struct TrainingStep<TCount>(string ActivityId, TCount Actions, double StartXp, double EndXp);
+public readonly record struct TrainingStep<TCount>(string ActivityId, TCount Actions, double StartXp, double EndXp)
+{
+    public IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
+    public bool Equals(TrainingStep<TCount> other) => ActivityId == other.ActivityId &&
+        EqualityComparer<TCount>.Default.Equals(Actions, other.Actions) && StartXp.Equals(other.StartXp) && EndXp.Equals(other.EndXp);
+    public override int GetHashCode() => HashCode.Combine(ActivityId, Actions, StartXp, EndXp);
+}
 
 public readonly record struct ProgressionCheckpoint<TLedger>(double Xp, TLedger Ledger);
 

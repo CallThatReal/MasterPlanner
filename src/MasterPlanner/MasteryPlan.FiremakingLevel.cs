@@ -14,6 +14,7 @@ using GamesByMalcs.Melvor2.Entities.Smithing;
 using GamesByMalcs.Melvor2.Entities.Crafting;
 using GamesByMalcs.Melvor2.Entities.Fletching;
 using GamesByMalcs.Melvor2.Entities.Runecrafting;
+using GamesByMalcs.Melvor2.Entities.Beastcrafting;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
 using MelvorModLoader;
@@ -29,7 +30,6 @@ internal sealed partial class MasteryPlan
         public List<ProductionChainCalculator.LevelRecipe> Methods { get; } = [];
         public List<ProductionChainCalculator.CookingLevelRecipe> CookingMethods { get; } = [];
         public ProductionChainCalculator.CookingLevelThreshold[] CookingThresholds { get; set; } = [];
-        public bool MissingCookingMethods { get; set; }
         public bool SmithingAnvilAvailable { get; set; }
         public bool? SmithingAnvilOverride { get; init; }
         public List<ProductionChainCalculator.LevelRecipe> SmithingAnvilMethods { get; } = [];
@@ -58,7 +58,7 @@ internal sealed partial class MasteryPlan
     private void RefreshFiremakingLevel(Game game, ActiveMasteryGuildTask task, Objective objective)
     {
         if (_firemakingLevelRequest is not null || _productionView is not { } view ||
-            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity or SmithingEntity or CraftingEntity or FletchingEntity or RunecraftingEntity } level)
+            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity or SmithingEntity or CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity } level)
             return;
         SetArtisanOptions(view, objective);
         view.ShowBankedMaterialsOption(_recipeSelection.UseBankedMaterials);
@@ -83,6 +83,7 @@ internal sealed partial class MasteryPlan
             CraftingEntity crafting => CaptureStepArtisanLevel(request, crafting.Action, crafting.Toolbelt),
             FletchingEntity fletching => CaptureStepArtisanLevel(request, fletching.Action, fletching.Toolbelt),
             RunecraftingEntity rune => CaptureStepArtisanLevel(request, rune.Action, rune.Toolbelt),
+            BeastcraftingEntity beast => CaptureStepArtisanLevel(request, beast.Action, beast.Toolbelt),
             FiremakingEntity firemaking => CaptureFiremakingLevel(request, firemaking),
             _ => throw new InvalidOperationException("Unknown artisan level objective.")
         }).GetEnumerator();
@@ -200,7 +201,7 @@ internal sealed partial class MasteryPlan
             _firemakingLevelWork = StartOpeningRanking(request, token =>
             {
                 var inputs = new List<object?> { request.Current, request.Target, request.Cap, request.StartLevel, request.Model,
-                    request.FixedRecipe, request.UseBankedMaterials, request.MissingCookingMethods };
+                    request.FixedRecipe, request.UseBankedMaterials };
                 request.Supplies.AddCacheInputs(inputs);
                 if (isCooking)
                 {
@@ -216,7 +217,8 @@ internal sealed partial class MasteryPlan
                     inputs.Add((method.Id, method.Xp, method.UnlockXp, method.Stats.RawInterval, method.Stats.RawPreservation));
                     if (method.TracksPreparationXp)
                     {
-                        inputs.Add((method.Stats.Steps, method.Stats.RawStepSkipping, method.Stats.RawDoubling, method.SmithingSupply, method.Stats.RuneSupply));
+                        inputs.Add((method.Stats.Steps, method.Stats.RawStepSkipping, method.Stats.RawDoubling, method.SmithingSupply,
+                            method.Stats.RuneSupply, method.Stats.ConsumableTimingLimitation));
                         inputs.AddRange(method.Stats.Products ?? []);
                     }
                     inputs.AddRange(method.Stats.ItemCosts!);
@@ -304,28 +306,27 @@ internal sealed partial class MasteryPlan
         var recipe = request.Objective.Recipes!.FirstOrDefault(option => option.Id == forecast.Plan.RecipeId);
         var targetLevel = (request.Objective.StepArtisanLevel ?? request.Objective.SmithingLevel ?? request.Objective.CookingLevel ?? request.Objective.FiremakingLevel)!.Value;
         var cooking = request.Objective.CookingLevel.HasValue;
-        var rows = request.FixedRecipe is null ? ProductionPlanLabels.LevelRouteRows(forecast.Steps.Select(step =>
+        var rows = ProductionPlanLabels.LevelRouteRows(forecast.Steps.Select(step =>
             (step.RecipeId, request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
                 (double)step.Actions, step.StartXp, step.EndXp)).ToArray(),
             request.Methods.Select(method => method.UnlockXp).OfType<double>().ToArray(),
-            table.GetLevelFromXp, level, targetLevel) : [];
-        var fixedNote = request.FixedRecipe is not null && recipe is not null && forecast.Steps is [var fixedStep]
-            ? $"{recipe.DisplayName.Text} × {fixedStep.Actions:N0}" : null;
-        if (cooking)
-            fixedNote = string.Join("\n", new[] { fixedNote,
-                request.CookingMethods.Any(method => method.Supplies.Count > 0) ? "Equipment timing assumes one dose per eligible attempt." : null,
-                request.MissingCookingMethods ? "Some recipes could not be estimated with the current equipment or statistics." : null }
-                .OfType<string>()).Trim();
+            table.GetLevelFromXp, level, targetLevel, forecast.Steps.Select(step => step.Materials).ToArray());
         var smithing = request.Objective.SmithingLevel.HasValue;
-        if (smithing)
-            fixedNote = string.Join("\n", new[] { fixedNote,
-                request.Methods.Any(method => method.SmithingSupply is not null) ? "Equipped potion timing accounts for estimated use and depletion." : null,
-                request.MissingCookingMethods ? "Some Smithing recipes could not be estimated with the current stats or consumables." : null
-            }.OfType<string>());
-        if (request.Objective.StepArtisanLevel.HasValue && request.MissingCookingMethods)
-            fixedNote = ProductionPlanLabels.TooltipParagraphs(fixedNote, "Some recipes or equipped consumables could not be fully estimated.");
+        var selected = forecast.Steps.Select(step => step.RecipeId).ToHashSet(StringComparer.Ordinal);
+        var methods = usesAnvil ? request.SmithingAnvilMethods : request.Methods;
+        var notes = new List<string>();
+        if (cooking && request.CookingMethods.Any(method => selected.Contains(method.Recipe.Id) && method.Supplies.Count > 0))
+            notes.Add("Equipment timing assumes one dose per eligible attempt.");
+        if (smithing && methods.Any(method => selected.Contains(method.Id) && method.SmithingSupply is not null))
+            notes.Add("Equipped potion timing accounts for estimated use and depletion.");
+        foreach (var limitation in methods.Where(method => selected.Contains(method.Id) && method.Stats.ConsumableTimingLimitation is not null)
+            .GroupBy(method => method.Stats.ConsumableTimingLimitation))
+        {
+            var names = limitation.Select(method => request.Objective.Recipes!.First(recipe => recipe.Id == method.Id).DisplayName.Text);
+            notes.Add($"{string.Join(", ", names)}. {limitation.Key}");
+        }
         view.SetSacrificialAnvil(smithing && request.SmithingAnvilAvailable, eligible: request.SmithingAnvilAvailable, selected: usesAnvil);
-        view.Render(request.Game, new(forecast.Plan.Id, 1), forecast.Plan, false, string.IsNullOrEmpty(fixedNote) ? null : fixedNote,
+        view.Render(request.Game, new(forecast.Plan.Id, 1), forecast.Plan, false, notes.Count == 0 ? null : string.Join("\n", notes),
             recipe is null ? null : ProductionPlanView.GetRecipeIcon(recipe), false,
             levelProgress: new(smithing ? "Smithing" : cooking ? "Cooking" : request.Objective.StepArtisanLevel.HasValue ? request.Experience.Entity.DisplayName.Text : "Firemaking", level, targetLevel, fraction,
                 ProductionPlanLabels.BankedProgressFraction(request.Current, request.Target, forecast.BankedXp), rows));

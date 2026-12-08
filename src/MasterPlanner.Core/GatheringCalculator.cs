@@ -9,11 +9,13 @@ namespace MasterPlanner.Core;
 
 internal static class GatheringCalculator
 {
+    internal const string HuntingBaitAcquisitionExcluded = "Time to obtain bait not included.";
     internal sealed record Estimate(long? Cycles, decimal? Output, TimeSpan? Duration, IReadOnlyList<ProductionDataGap> Gaps)
     {
         public decimal TrapsRequired { get; init; }
         public decimal ExpectedTrapsConsumed { get; init; }
         public long BaitRequired { get; init; }
+        public long? HuntingPotionCharges { get; init; }
         public long OvergrowthSpent { get; init; }
         public long? MiningHitsRequired { get; init; }
         internal double? MiningExpectedHits { get; init; }
@@ -30,7 +32,8 @@ internal static class GatheringCalculator
         long reservedBait = 0, decimal? availableTraps = null, bool countActions = false, bool noPreservation = false,
         long? availableHuntingBait = null, bool countWoodcuttingDamage = false,
         bool countGoldValue = false, long reservedOvergrowth = 0, bool requireFailureFreeCapture = false,
-        string? requiredHuntingBaitId = null, System.Threading.CancellationToken cancellationToken = default, int fishingWorkLimit = 160_000)
+        string? requiredHuntingBaitId = null, System.Threading.CancellationToken cancellationToken = default,
+        int fishingWorkLimit = 160_000, bool acquireHuntingTraps = false)
     {
         if (countWoodcuttingDamage)
         {
@@ -46,7 +49,8 @@ internal static class GatheringCalculator
             return CalculateFishing(activity, fishing, shortage, conservative, reservedBait, countActions, countGoldValue, cancellationToken, fishingWorkLimit);
         if (activity.Cycle is HuntingCycle hunt)
             return CalculateHunting(activity, hunt, shortage, conservative, availableTraps, countActions,
-                noPreservation, availableHuntingBait, countGoldValue, requireFailureFreeCapture, requiredHuntingBaitId, cancellationToken);
+                noPreservation, availableHuntingBait, countGoldValue, requireFailureFreeCapture, requiredHuntingBaitId,
+                cancellationToken, acquireHuntingTraps);
         if (activity.Cycle is ThievingCycle thieving)
             return CalculateThieving(activity, thieving, shortage, conservative, countGoldValue);
         if (activity.Cycle is AgilityCycle agility)
@@ -279,7 +283,8 @@ internal static class GatheringCalculator
 
     private static Estimate CalculateHunting(GatheringActivitySnapshot activity, HuntingCycle hunt, decimal shortage,
         bool conservative, decimal? availableTraps, bool countActions, bool noPreservation, long? availableBait,
-        bool countGoldValue, bool requireFailureFreeCapture, string? requiredBaitId, System.Threading.CancellationToken cancellationToken)
+        bool countGoldValue, bool requireFailureFreeCapture, string? requiredBaitId, System.Threading.CancellationToken cancellationToken,
+        bool acquireTraps)
     {
         if (hunt.Limitation is { } limitation)
             return Unavailable(limitation);
@@ -338,7 +343,7 @@ internal static class GatheringCalculator
         // Every capture takes at least one attempt. The full journal forecast cannot
         // rescue a recursive route that already exceeds its trap supply at that floor.
         var trapPreservation = conservative || noPreservation ? 0 : hunt.RawTrapPreservation;
-        if (!countActions && hunt.TrapItemId is not null && availableTraps is { } available &&
+        if (!countActions && !acquireTraps && hunt.TrapItemId is not null && availableTraps is { } available &&
             trapPreservation is >= 0 and <= 1 &&
             Math.Floor(available) < Math.Max(1, decimal.Ceiling(captures * (1m - (decimal)trapPreservation.Value))))
             return Unavailable("The selected trap stock does not cover the expected trap requirement.");
@@ -358,14 +363,8 @@ internal static class GatheringCalculator
         var trapsRequired = 0m;
         var trapsConsumed = 0m;
         var gaps = new List<ProductionDataGap>();
-        const string trapAcquisitionExcluded = "Time to obtain traps not included.";
         var trackingTime = 0d;
-        if (forecast is not null)
-        {
-            if (forecast.Value.Approximate)
-                gaps.Add(new(activity.ActivityId, "Approximate estimate"));
-        }
-        else if (hunt.IsDiscovered == true)
+        if (forecast is null && hunt.IsDiscovered == true)
         {
             if (hunt.TrackingSteps is not { Minimum: >= 0 } steps || steps.Maximum < steps.Minimum)
                 return Unavailable("The effective tracking step range is missing or invalid.");
@@ -387,7 +386,7 @@ internal static class GatheringCalculator
             }
             trackingTime = (initialActions + retryActions) * interval;
         }
-        else
+        else if (forecast is null)
         {
             gaps.Add(new(activity.ActivityId, hunt.IsDiscovered == false
                 ? "Hunting timing is unavailable until the animal is discovered. The first-discovery transition is unverified."
@@ -398,20 +397,15 @@ internal static class GatheringCalculator
             var preservation = conservative || noPreservation ? 0 : hunt.RawTrapPreservation;
             if (!IsProbability(preservation))
                 return Unavailable("Effective trap preservation is unavailable.");
-            if (availableTraps is null)
+            if (availableTraps is null && !acquireTraps)
                 return Unavailable("The selected trap stock is unavailable.");
             // A fresh route must be able to start even with guaranteed preservation.
             if (!double.IsFinite(totalAttempts) || totalAttempts > (double)decimal.MaxValue / 2)
                 return Unavailable("The expected trapping supply exceeds the supported range.");
             trapsConsumed = decimal.Ceiling((decimal)totalAttempts * (1m - (decimal)preservation!.Value));
             trapsRequired = Math.Max(1m, trapsConsumed);
-            if (Math.Floor(availableTraps.Value) < trapsRequired)
-            {
-                if (!countActions)
-                    return Unavailable("The selected trap stock does not cover the expected trap requirement.");
-                if (hunt.IsDiscovered == true || forecast is not null)
-                    gaps.Add(new(activity.ActivityId, trapAcquisitionExcluded));
-            }
+            if (!countActions && !acquireTraps && availableTraps < trapsRequired)
+                return Unavailable("The selected trap stock does not cover the expected trap requirement.");
         }
 
         var trappingTime = totalAttempts * trapInterval;
@@ -422,11 +416,7 @@ internal static class GatheringCalculator
                 return Unavailable("The expected bait requirement exceeds the supported range.");
             baitRequired = (long)Math.Ceiling(totalAttempts);
             if (availableBait is { } stock && stock < baitRequired)
-            {
-                var bothShort = gaps.Remove(new(activity.ActivityId, trapAcquisitionExcluded));
-                gaps.Add(new(activity.ActivityId, bothShort ? "Time to obtain traps and bait not included."
-                    : "Time to obtain bait not included."));
-            }
+                gaps.Add(new(activity.ActivityId, HuntingBaitAcquisitionExcluded));
         }
         else if (forecast is { } projected && availableBait is > 0)
         {
@@ -462,7 +452,7 @@ internal static class GatheringCalculator
         var output = countGoldValue && forecast is { Gold: var gold } ? (decimal)gold : captures * yield;
         return new Estimate(captures, output, duration, gaps.AsReadOnly())
             { TrapsRequired = trapsRequired, ExpectedTrapsConsumed = trapsConsumed, BaitRequired = baitRequired,
-                IsApproximate = forecast?.Approximate == true };
+                IsApproximate = forecast?.Approximate == true, HuntingPotionCharges = forecast?.PotionCharges };
 
         Estimate Unavailable(string reason) => new(null, null, null, [new(activity.ActivityId, reason)]);
     }
