@@ -7,6 +7,7 @@ using System.Linq;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Entities.Beastcrafting;
 using GamesByMalcs.Melvor2.Entities.Smithing;
 using GamesByMalcs.Melvor2.Entities.Crafting;
 using GamesByMalcs.Melvor2.Entities.Fletching;
@@ -28,7 +29,8 @@ internal static class EffectiveArtisanRecipeReader
         return Array.AsReadOnly(Enumerate(game).ToArray());
     }
 
-    internal static IEnumerable<EffectiveArtisanRecipeSnapshot> Enumerate(Game game, bool excludeQuestRoutes = false)
+    internal static IEnumerable<EffectiveArtisanRecipeSnapshot> Enumerate(Game game, bool excludeQuestRoutes = false,
+        string? levelSkillId = null)
     {
         foreach (var entity in game.Entities.GetAllObjects())
         foreach (var component in entity.Components.Values.OfType<ArtisanActionComponent>())
@@ -41,6 +43,7 @@ internal static class EffectiveArtisanRecipeReader
                 CraftingEntity craft => craft.Toolbelt,
                 FletchingEntity fletch => fletch.Toolbelt,
                 RunecraftingEntity rune => rune.Toolbelt,
+                BeastcraftingEntity beast => beast.Toolbelt,
                 _ => null
             };
             var artisanSlots = toolbelt is null ? [] : ReadConsumableSlots(toolbelt);
@@ -50,7 +53,7 @@ internal static class EffectiveArtisanRecipeReader
             {
                 if (excludeQuestRoutes && ArtisanRecipeReader.HasQuestRequirements(recipe))
                     continue;
-                var stats = toolbelt is not null ? ReadStepArtisanStats(wrapper, component, artisanSlots) :
+                var stats = toolbelt is not null ? ReadStepArtisanStats(wrapper, component, artisanSlots, entity.Id == levelSkillId) :
                     ReadStats(wrapper.Stats, smithing: smithing is not null);
                 if (stats is not null && equipped is [var potion] && potion.Preservation is >= 0 and <= 1 and var preservation &&
                     SmithingPotion(potion.Id) is { } effect && recipe.Steps >= effect.MinimumSteps)
@@ -77,27 +80,32 @@ internal static class EffectiveArtisanRecipeReader
             .OfType<IActiveToolbeltSlot>().ToArray();
 
     internal static EffectiveArtisanRecipeStats? ReadStepArtisanStats(ActiveArtisanRecipe wrapper, ArtisanActionComponent action,
-        IReadOnlyList<IActiveToolbeltSlot> slots)
+        IReadOnlyList<IActiveToolbeltSlot> slots, bool levelForecast = false)
     {
         var native = wrapper.Stats;
         var stats = ReadStats(native, smithing: true);
         if (action.Entity is RunecraftingEntity && native is not null && stats is not null)
-            return ReadRuneSupply(wrapper.Recipe, action, native, stats, slots);
-        if (stats is not null && (slots.Count > 1 ||
-            slots.Any(slot => slot.Equipped?.Toolbelt.ConsumesOn?.Any(trigger => trigger is not PerformStepTrigger) == true)))
-            return stats with
-            {
-                ConsumableTimingLimitation = "Uses current equipment bonuses. Depletion of this equipped setup is not estimated."
-            };
+            return ReadRuneSupply(wrapper.Recipe, action, native, stats, slots, levelForecast);
+        var beastcrafting = action.Entity is BeastcraftingEntity;
+        EffectiveArtisanRecipeStats? WithDepletionLimitation() => stats is null ? null : stats with
+        {
+            ConsumableTimingLimitation = "Uses current equipment bonuses. Depletion of this equipped setup is not estimated."
+        };
+        if (slots.Count > 1 ||
+            slots.Any(slot => slot.Equipped?.Toolbelt.ConsumesOn?.Any(trigger => trigger is not PerformStepTrigger) == true) ||
+            beastcrafting && slots.Count > 0 && slots is not [{ Equipped.Item.Id: "MelvorBase:BeastcraftingPotionP1A" }])
+            return WithDepletionLimitation();
         if (native is null || stats is null || slots is not [ActiveToolbeltSlot slot] ||
             slot.Equipped is not { Item: { } item, Toolbelt.ConsumesOn: [PerformStepTrigger trigger] } ||
             !ReferenceEquals(trigger.Component, action) || !trigger.Enabled || trigger.Conditions?.AreMet == false ||
-            trigger.Chance is not (null or 1) || stats.Steps is not > 0 || stats.Steps < trigger.MinRecipeSteps ||
+            stats.Steps is not > 0 || stats.Steps < trigger.MinRecipeSteps ||
             trigger.Recipe is { } recipe && recipe != wrapper.Recipe ||
             trigger.Category is { } category && category != wrapper.Recipe.Category ||
-            trigger.Subcategory is { } subcategory && subcategory != wrapper.Recipe.Subcategory ||
-            slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation))
+            trigger.Subcategory is { } subcategory && subcategory != wrapper.Recipe.Subcategory)
             return stats;
+        if (trigger.Chance is not (null or 1) ||
+            slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation))
+            return beastcrafting ? WithDepletionLimitation() : stats;
 
         // Attribute only active native modifier sources. Other trigger types and modifiers
         // require a different depletion model.
@@ -106,34 +114,53 @@ internal static class EffectiveArtisanRecipeReader
         var skip = Bonus(native.SkipStepChance);
         var doubling = Bonus(native.DoublingChance);
         var materialPreservation = Bonus(native.PreservationChance);
-        if (skip < 0 || doubling < 0 || materialPreservation < 0 || skip + doubling + materialPreservation <= 0 ||
+        if (skip == 0 && doubling == 0 && materialPreservation == 0)
+            return stats;
+        if (skip < 0 || doubling < 0 || materialPreservation < 0 ||
+            beastcrafting && (doubling != 0 || materialPreservation != 0) ||
             Bonus(native.FlatSteps) != 0 || Bonus(native.FlatInterval) != 0 || Bonus(native.PercentInterval) != 0 ||
             Bonus(native.PercentIngredientCost) != 0 || Bonus(native.Experience?.FlatXPGained) != 0 ||
             Bonus(native.Experience?.PercentXPGained) != 0 ||
             native.FlatProductQuantity?.Sources?.Values.Any(node => node.Value.Any(entry => ReferenceEquals(entry.Source, item))) == true ||
             native.PercentProductQuantity?.Sources?.Values.Any(node => node.Value.Any(entry => ReferenceEquals(entry.Source, item))) == true)
-            return stats;
+            return beastcrafting ? WithDepletionLimitation() : stats;
         return stats with { SmithingSupply = new(item.Id, slot.Quantity, preservation, skip, doubling, materialPreservation) };
     }
 
     private static EffectiveArtisanRecipeStats ReadRuneSupply(ArtisanRecipe recipe, ArtisanActionComponent action,
-        ArtisanActionStats native, EffectiveArtisanRecipeStats stats, IReadOnlyList<IActiveToolbeltSlot> slots)
+        ArtisanActionStats native, EffectiveArtisanRecipeStats stats, IReadOnlyList<IActiveToolbeltSlot> slots, bool levelForecast)
     {
+        bool Applies(CreateRecipeTrigger trigger) => ReferenceEquals(trigger.Component, action) &&
+            (trigger.Recipe is null || trigger.Recipe == recipe) &&
+            (trigger.Category is null || trigger.Category == recipe.Category) &&
+            (trigger.Subcategory is null || trigger.Subcategory == recipe.Subcategory) &&
+            trigger.Conditions?.AreMet != false;
+
         if (slots.Count == 0)
             return stats;
+        var limitation = "Uses current Runecrafting bonuses. Depletion of this equipped setup is not estimated.";
+        if (levelForecast)
+        {
+            // The Meteorite Runegrafter can contribute doubling outside its charge-triggering rune recipes.
+            var supplyNames = slots.Select(slot => slot.Equipped).Where(equipped => equipped is { Item: { } item } &&
+                (equipped.Toolbelt.ConsumesOn?.Any(trigger => trigger is not CreateRecipeTrigger recipeTrigger || Applies(recipeTrigger)) == true ||
+                    native.DoublingChance?.Sources?.Value?.Any(source => ReferenceEquals(source.Source, item) && source.Value != 0) == true ||
+                    native.FlatProductQuantity?.Sources?.Values.Any(node =>
+                        node.Value.Any(source => ReferenceEquals(source.Source, item) && source.Value != 0)) == true))
+                .Select(equipped => equipped!.Item.DisplayName.GetPluralText(1)).ToArray();
+            if (supplyNames.Length == 0)
+                return stats;
+            limitation = $"Uses current bonuses from {string.Join(", ", supplyNames)}. Depletion is not estimated.";
+        }
         var limited = stats with
         {
-            ConsumableTimingLimitation = "Uses current Runecrafting bonuses. Depletion of this equipped setup is not estimated."
+            ConsumableTimingLimitation = limitation
         };
         if (slots is not [ActiveToolbeltSlot slot] ||
             slot.Equipped is not { Item.Id: "MelvorBase:RunecraftingPotionP1A", Item: { } item,
                 Toolbelt.ConsumesOn: [CreateRecipeTrigger trigger] })
             return limited;
-        if (!ReferenceEquals(trigger.Component, action) ||
-            trigger.Recipe is { } exact && recipe != exact ||
-            trigger.Category is { } category && category != recipe.Category ||
-            trigger.Subcategory is { } subcategory && subcategory != recipe.Subcategory ||
-            trigger.Conditions?.AreMet == false)
+        if (!Applies(trigger))
             return stats;
         if (!trigger.Enabled || trigger.Chance is not (null or 1) ||
             slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation) ||

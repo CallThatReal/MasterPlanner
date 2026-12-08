@@ -250,11 +250,11 @@ internal sealed partial class MasteryPlan
         var goal = request.Objective.FishingLevel!.Value;
         var activityId = request.SelectedId ?? (result is { Steps.Count: > 0 } ? result.Steps[0].ActivityId : null);
         var activity = request.Choices.FirstOrDefault(choice => choice.Choice.Id == activityId);
-        var route = request.SelectedId is null && result is not null ? ProductionPlanLabels.LevelRouteRows(
+        var route = result is not null ? ProductionPlanLabels.LevelRouteRows(
             result.Steps.Select(step => (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                 (double)step.Actions, step.StartXp, step.EndXp)).ToArray(),
             request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
-            request.Skill.Experience.Table.GetLevelFromXp, request.Level, goal) : null;
+            request.Skill.Experience.Table.GetLevelFromXp, request.Level, goal, result.Steps.Select(step => step.Materials).ToArray()) : null;
         var baitNote = request.Item is { } bait && result?.BaitUsed.GetValueOrDefault(bait.Id) is > 0 and var used
             ? $"Uses {used:N0} {bait.DisplayName.GetPluralText(used == 1 ? 1 : 2)}." : null;
         var partial = request.Choices.Any(choice => (choice.UnlockXp < request.Target || !choice.Locked) &&
@@ -264,7 +264,7 @@ internal sealed partial class MasteryPlan
             [("Recommended Route", null), .. request.Choices.Select(choice =>
                 (choice.Locked ? $"{choice.Choice.Name} (Locked)" : choice.Choice.Name, choice.Choice.Icon))],
             request.Selected, activity?.Choice.Name, activity?.Choice.Icon, result?.Duration, result?.Steps.Sum(step => step.Actions),
-            activity?.Locked == true, activity?.Requirements ?? [], route, baitNote, partial);
+            activity?.Locked == true, activity?.Requirements ?? [], route, route is null ? baitNote : null, partial);
         _window?.SetDetails("");
         _window?.ShowContent();
     }

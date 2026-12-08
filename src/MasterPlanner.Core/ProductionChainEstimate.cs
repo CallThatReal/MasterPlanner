@@ -29,10 +29,12 @@ public sealed record ProductionChainNode(
 {
     /// <summary>Remaining inventory and projected surplus before this dependency's allocation.</summary>
     public decimal? AvailableStock { get; init; }
+    public decimal? StartingStock { get; init; }
     internal decimal? ExpectedCrafts { get; init; }
     public GatheringActivityEstimate? Gathering { get; init; }
     public MiningLogEstimate? MiningLogs { get; init; }
     public MiningLogEstimate? Lockpicks { get; init; }
+    public bool EquippedConsumable { get; init; }
     public long? AgilityStartingCost { get; init; }
     public BrewingEstimate? Brewing { get; init; }
     public ShopPurchaseEstimate? ShopPurchase { get; init; }

@@ -219,6 +219,7 @@ public static partial class ProductionChainCalculator
             if (totalHits is not (> 0 and < (double)long.MaxValue) || milliseconds is not (> 0 and < double.PositiveInfinity))
                 return null;
             var logHits = state.LogHits;
+            ProductionChainNode[] materials = [];
             if (rock.SightingsLogs is { } logs)
             {
                 if (logs.Preservation is not (>= 0 and <= 1))
@@ -226,10 +227,15 @@ public static partial class ProductionChainCalculator
                 var accumulated = logHits.GetValueOrDefault(logs.ItemId) + totalHits;
                 if (accumulated >= (double)long.MaxValue || !assumeUnlocked && Supply(logs, accumulated).NeedsExternalSupply)
                     return null;
+                var prior = Supply(logs, logHits.GetValueOrDefault(logs.ItemId));
+                var full = Supply(logs, accumulated);
+                var stage = new MiningLogEstimate(full.Required - prior.Required,
+                    Math.Max(0, logs.Equipped - prior.EquippedUsed), prior.Bank - prior.BankUsed);
+                materials = [MiningLogNode(logs.ItemId, stage) with { StartingStock = prior.Bank + logs.Equipped }];
                 logHits = new Dictionary<string, double>(logHits) { [logs.ItemId] = accumulated };
             }
             end = Math.Min(cap, end);
-            var step = new TrainingStep<double>(method.ActivityId, breaks, state.Xp, end);
+            var step = new TrainingStep<double>(method.ActivityId, breaks, state.Xp, end) { Materials = materials };
             return new(end, state.Milliseconds + milliseconds, [.. state.Steps, step], logHits, consumableActions);
         }
 

@@ -27,6 +27,12 @@ internal static class ProductionPlanLabels
     internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks. Production time includes failed attempts.";
     internal static decimal? OwnedMaterialShortage(decimal? owned, decimal? required) =>
         owned is { } stock && required is { } amount ? Math.Max(0, amount - stock) : null;
+    internal static (decimal? Available, decimal? Shortage) ChecklistAvailability(decimal? available, decimal? required)
+    {
+        var shortage = OwnedMaterialShortage(available, required);
+        // The required quantity rounds up. A shortage must remain visible in the displayed pair.
+        return (shortage is > 0 && available is { } stock ? decimal.Floor(stock) : available, shortage);
+    }
     internal static string LevelRouteHeading(int count) => $"Recommended Route · {count:N0} {(count == 1 ? "step" : "steps")}";
 
     internal const string LockedPlanAssumption = "This plan assumes you meet the listed requirements.";
@@ -47,10 +53,14 @@ internal static class ProductionPlanLabels
     internal static double BankedProgressFraction(double current, double target, double? banked) =>
         banked is { } xp && target > current ? Math.Clamp((xp - current) / (target - current), 0, 1) : 0;
 
-    internal sealed record LevelRouteRow(string? Range, string Method, double Actions);
+    internal sealed record LevelRouteRow(string? Range, string Method, double Actions)
+    {
+        internal IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
+    }
     internal static IReadOnlyList<LevelRouteRow> LevelRouteRows(
         IReadOnlyList<(string Id, string Method, double Actions, double StartXp, double EndXp)> steps, IReadOnlyList<double> unlocks,
-        Func<double, int> levelAt, int currentLevel, int targetLevel)
+        Func<double, int> levelAt, int currentLevel, int targetLevel,
+        IReadOnlyList<IReadOnlyList<ProductionChainNode>>? materials = null)
     {
         var grouped = new List<(string Id, string Method, double Actions, double StartXp, double EndXp)>();
         foreach (var step in steps)
@@ -64,6 +74,21 @@ internal static class ProductionPlanLabels
                 grouped.Add(step);
         }
         var rows = new List<LevelRouteRow>();
+        if (materials is not null)
+        {
+            var index = 0;
+            foreach (var step in grouped)
+            {
+                var start = index++;
+                while (index < steps.Count && steps[index].Id == steps[start].Id)
+                    index++;
+                var end = Math.Min(targetLevel, levelAt(step.EndXp));
+                rows.Add(new($"{currentLevel} → {end}", step.Method, step.Actions)
+                    { Materials = materials.Skip(start).Take(index - start).SelectMany(stage => stage).ToArray() });
+                currentLevel = end;
+            }
+            return rows;
+        }
         var first = 0;
         for (var index = 0; index < grouped.Count; index++)
         {
@@ -82,6 +107,133 @@ internal static class ProductionPlanLabels
     internal static string? RequiredMaterialsTooltip(bool showCalculationModel, bool usesAverageGatheringYields) =>
         TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null,
             showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null);
+
+    internal static ProductionChainNode[] ConsolidateLevelMaterials(IEnumerable<ProductionChainNode> materials) =>
+        materials.GroupBy(node => (node.Kind, node.Id)).Select(group =>
+        {
+            var first = group.First();
+            if (group.Count() == 1)
+                return first;
+            var routes = group.Where(node => node.CraftsRequired > 0 || node.Gathering is not null ||
+                    node.ShopPurchase is not null || node.Ingredients is { Count: > 0 })
+                .GroupBy(node => (node.RecipeId, node.Gathering?.ActivityId, node.ShopPurchase?.PurchaseId)).ToArray();
+            var multipleRoutes = routes.Length > 1;
+            var summary = routes.Length == 1 ? routes[0].First() : first;
+            return summary with
+            {
+                AvailableStock = first.AvailableStock,
+                RequiredQuantity = Sum(group.Select(node => node.RequiredQuantity)),
+                InventoryUsed = Sum(group.Select(node => node.InventoryUsed)),
+                ShortageQuantity = Sum(group.Select(node => node.ShortageQuantity)),
+                ProjectedSurplusUsed = group.Sum(node => node.ProjectedSurplusUsed),
+                CraftsRequired = multipleRoutes ? null : group.Sum(node => node.CraftsRequired ?? 0),
+                RecipeId = multipleRoutes ? null : summary.RecipeId,
+                Gathering = multipleRoutes ? null : summary.Gathering,
+                ShopPurchase = multipleRoutes ? null : summary.ShopPurchase,
+                MiningLogs = first.MiningLogs is { } logs
+                    ? logs with { Required = group.Sum(node => node.MiningLogs?.Required ?? 0) }
+                    : null,
+                Prerequisites = group.SelectMany(node => node.Prerequisites).Distinct().ToArray(),
+                DataGaps = group.SelectMany(node => node.DataGaps).Distinct().ToArray(),
+                IsLocked = group.Any(node => node.IsLocked),
+                IsAcquisitionBlocked = group.Any(node => node.IsAcquisitionBlocked),
+                Ingredients = multipleRoutes ? routes.Select(route => ConsolidateLevelMaterials(route)[0]).ToArray()
+                    : ConsolidateLevelMaterials(group.SelectMany(node => node.Ingredients ?? []))
+            };
+        }).ToArray();
+
+    internal static ProductionChainNode[] TotalLevelMaterialTree(IReadOnlyList<LevelRouteRow> route) =>
+        TotalLevelMaterials(route.SelectMany(stage => stage.Materials));
+
+    internal static ProductionChainNode[] TotalLevelMaterials(IEnumerable<ProductionChainNode> materials) =>
+        materials.GroupBy(node => (node.Kind, node.Id)).Select(group =>
+        {
+            var rows = group.ToArray();
+            var sources = rows.SelectMany(AcquisitionSteps).GroupBy(node => (node.RecipeId, node.Gathering?.ActivityId,
+                node.ShopPurchase?.PurchaseId, node.PassiveAcquisitionSource, node.UntimedAcquisitionSource, node.SelectedRoute?.Key))
+                .Select(source => source.ToArray()).ToArray();
+            var multipleSources = sources.Length > 1;
+            var merged = MergeTotalMaterial(rows, multipleSources ? [] : sources.SingleOrDefault() ?? []);
+            return merged with
+            {
+                Ingredients = multipleSources ? sources.Select(ChecklistAcquisition).ToArray() : merged.Ingredients
+            };
+        }).ToArray();
+
+    private static ProductionChainNode ChecklistAcquisition(ProductionChainNode[] source)
+    {
+        // Same-product children are acquisition steps. Stock is shown on the parent.
+        var required = Sum(source.Select(node => node.ShortageQuantity));
+        return MergeTotalMaterial(source, source) with
+        {
+            RequiredQuantity = required, ShortageQuantity = required,
+            AvailableStock = 0, InventoryUsed = 0, ProjectedSurplusUsed = 0
+        };
+    }
+
+    private static ProductionChainNode MergeTotalMaterial(ProductionChainNode[] rows, ProductionChainNode[] acquisition)
+    {
+        var first = rows[0];
+        var source = acquisition.FirstOrDefault();
+        var owned = Sum(rows.Select(node => node.InventoryUsed));
+        var required = Sum(rows.Select(node => node.RequiredQuantity - node.ProjectedSurplusUsed));
+        return first with
+        {
+            RequiredQuantity = required,
+            AvailableStock = owned,
+            InventoryUsed = owned,
+            ProjectedSurplusUsed = 0,
+            ShortageQuantity = OwnedMaterialShortage(owned, required),
+            UnresolvedQuantity = Sum(rows.Select(node => node.UnresolvedQuantity)),
+            RecipeId = source?.RecipeId,
+            CraftsRequired = source is null ? null : acquisition.Sum(node => node.CraftsRequired ?? 0),
+            Gathering = source?.Gathering,
+            PassiveAcquisitionSource = source?.PassiveAcquisitionSource,
+            UntimedAcquisitionSource = source?.UntimedAcquisitionSource,
+            SelectedRoute = source?.SelectedRoute,
+            ShopPurchase = source?.ShopPurchase is { } shop ? shop with
+            {
+                Batches = acquisition.All(node => node.ShopPurchase?.Batches is not null)
+                    ? acquisition.Sum(node => node.ShopPurchase?.Batches) : null,
+                GoldCost = acquisition.Sum(node => node.ShopPurchase?.GoldCost)
+            } : null,
+            Brewing = source?.Brewing is { } brewing ? brewing with
+            {
+                Batches = acquisition.All(node => node.Brewing?.Batches is not null)
+                    ? acquisition.Sum(node => node.Brewing?.Batches) : null
+            } : null,
+            UpgradeBatches = source?.UpgradeBatches is not null ? acquisition.Sum(node => node.UpgradeBatches) : null,
+            MiningLogs = first.MiningLogs is { } logs
+                ? logs with { Required = rows.Sum(node => node.MiningLogs?.Required ?? 0) } : null,
+            Ingredients = TotalLevelMaterials(acquisition.SelectMany(node => node.Ingredients ?? [])),
+            Prerequisites = rows.SelectMany(node => node.Prerequisites).Distinct().ToArray(),
+            DataGaps = rows.SelectMany(node => node.DataGaps).Distinct().ToArray(),
+            IsLocked = rows.Any(node => node.IsLocked),
+            IsAcquisitionBlocked = rows.Any(node => node.IsAcquisitionBlocked)
+        };
+    }
+
+    private static IEnumerable<ProductionChainNode> AcquisitionSteps(ProductionChainNode material)
+    {
+        // Mixed acquisitions already account for opening stock on the parent and carry actual costs on their steps.
+        if (material is { RecipeId: null, Gathering: null, Ingredients: { Count: > 0 } children } &&
+            string.IsNullOrEmpty(material.ShopPurchase?.PurchaseId) &&
+            children.All(child => child.Kind == material.Kind && child.Id == material.Id))
+            return children.SelectMany(AcquisitionSteps);
+        return material.ShortageQuantity != 0 || material.Ingredients is { Count: > 0 } ? [material] : [];
+    }
+
+    private static decimal? Sum(IEnumerable<decimal?> quantities)
+    {
+        var total = 0m;
+        foreach (var quantity in quantities)
+        {
+            if (quantity is null)
+                return null;
+            total += quantity.Value;
+        }
+        return total;
+    }
 
     internal static bool UsesAverageGatheringYields(ProductionChainNode node) =>
         node.HasConfidenceFallback && node.Gathering?.CyclesRequired > 0 ||
@@ -155,15 +307,24 @@ internal static class ProductionPlanLabels
         if (hasLockpickSupplies)
             excludedSources.Add("obtaining and equipping additional lockpicks");
         var exclusions = new List<string>();
+        if (root.Gathering?.HuntingPreparationPartial == true && excludedSources.Count == 0 && !hasGoldFundingShortage)
+            exclusions.Add("untimed acquisition");
         if (excludedSources.Count > 0 || root.PreparationDuration is null || root.ShopPurchase is not null)
-            exclusions.Add(excludedSources.Count == 0 ? "untimed acquisition" :
-                $"untimed acquisition, including {string.Join(" and ", excludedSources)}");
+        {
+            if (excludedSources.Count > 0)
+                exclusions.Add($"untimed acquisition, including {string.Join(" and ", excludedSources)}");
+            else if (!exclusions.Contains("untimed acquisition"))
+                exclusions.Add("untimed acquisition");
+        }
         if (excludesUnlocks)
             exclusions.Add("time to meet unlock requirements");
         if (hasGoldFundingShortage)
             exclusions.Add("time to acquire the missing GP");
         var excluded = string.Join(" and ", exclusions);
         var smithing = smithingNotes.Count == 0 ? null : string.Join("\n\n", smithingNotes);
+        if (root.Gathering is { HasHuntingPreparation: true } hunting)
+            return new(root.PreparationDuration, root.TotalDuration, hunting.HuntingPreparationPartial,
+                hunting.HuntingPreparationPartial ? $"Known times exclude {excluded}." : null);
 
         if (root.PreparationDuration is { } preparation && (root.ShopPurchase is null || hasGoldFundingShortage) &&
             (!hasGoldFundingShortage || root.TotalDuration is not null))
@@ -340,20 +501,8 @@ internal static class ProductionPlanLabels
     internal static string HuntingAnimalHeading(string animal, string? location) =>
         string.IsNullOrWhiteSpace(location) ? animal : $"{animal} - {location}";
 
-    internal static string? HuntingCompletionTooltip(bool usesBait, bool failureFree = false, bool hasEstimate = true,
-        bool requiresBait = false)
-    {
-        var statements = new List<string>();
-        if (failureFree)
-            statements.Add("Only clean captures count.");
-        if (requiresBait)
-            statements.Add("Only captures using bait count.");
-        if (hasEstimate)
-            statements.Add("Includes journal bonuses gained while hunting.");
-        if (usesBait)
-            statements.Add("Bait preservation is not included.");
-        return statements.Count > 0 ? string.Join("\n\n", statements) : null;
-    }
+    internal static string? HuntingCompletionTooltip(bool hasEstimate) =>
+        hasEstimate ? "Includes journal bonuses gained while hunting." : null;
 
     internal static string RemainingBurns(long quantity) => $"Remaining {quantity:N0} {(quantity == 1 ? "burn" : "burns")}";
 

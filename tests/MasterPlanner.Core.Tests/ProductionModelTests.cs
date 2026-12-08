@@ -401,15 +401,24 @@ internal static class ProductionModelTests
 
     private static void MasteryCompletionKeepsOneMessageUntilClose()
     {
+        string[] approved =
+        [
+            "Nothing left to plan. A rather inconvenient outcome for a planner.",
+            "Estimated time remaining: Surprisingly, zero.",
+            "Required materials: A sense of accomplishment.",
+            "All requirements satisfied. You may now find something else to obsess over.",
+            "Congratulations. This window is now unemployed.",
+            "The calculations suggest you've already done the thing."
+        ];
         var completion = new MasteryCompletion();
-        var random = new CompletionMessageRandom();
-
-        Equal("Nothing left to plan. A rather inconvenient outcome for a planner.", completion.GetMessage(random));
-        Equal(completion.GetMessage(random), completion.GetMessage(random));
-        Equal(1, random.Calls);
-        completion.Close();
-        Equal("The calculations suggest you've already done the thing.", completion.GetMessage(random));
-        Equal(2, random.Calls);
+        var random = new SixMessageRandom();
+        for (var index = 0; index < approved.Length; index++)
+        {
+            Equal(approved[index], completion.GetMessage(random));
+            Equal(approved[index], completion.GetMessage(random));
+            Equal(index + 1, random.Calls);
+            completion.Close();
+        }
     }
 
     private static void HerbloreManualRecipeSelectionSurvivesReopeningAndReordering()
@@ -573,7 +582,7 @@ internal static class ProductionModelTests
     private static void EquipmentMasteryRefreshReplacesAcquisitionWithOwnedStatusAndNativeCompletion()
     {
         var planner = new EquipmentMastery();
-        var random = new BankMessageRandom();
+        var random = new SixMessageRandom();
         IReadOnlyList<object?>? previous = null;
         var events = new List<string>();
         var acquisitionVisible = false;
@@ -651,7 +660,7 @@ internal static class ProductionModelTests
             "Required materials: One trip to the bank."
         ];
         var planner = new EquipmentMastery();
-        var random = new BankMessageRandom();
+        var random = new SixMessageRandom();
         IReadOnlyList<object?>? previous = null;
         var drawn = new List<string?>();
         for (var index = 0; index < approved.Length; index++)
@@ -851,24 +860,13 @@ internal static class ProductionModelTests
             ProductionPlanLabels.ThievingStageOddsLines(new(0.2m, null), _ => "odds").Single());
     }
 
-    private sealed class BankMessageRandom : Random
+    private sealed class SixMessageRandom : Random
     {
         public int Calls { get; private set; }
         public override int Next(int maxValue)
         {
             Equal(6, maxValue);
             return Calls++;
-        }
-    }
-
-    private sealed class CompletionMessageRandom : Random
-    {
-        public int Calls { get; private set; }
-
-        public override int Next(int maxValue)
-        {
-            Equal(6, maxValue);
-            return Calls++ == 0 ? 0 : maxValue - 1;
         }
     }
 

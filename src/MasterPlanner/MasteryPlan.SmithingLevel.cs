@@ -110,8 +110,6 @@ internal sealed partial class MasteryPlan
                 request.SmithingAnvilMethods.Add(anvil is not null && AnvilAllows(anvil, recipe) && !preservesInput
                     ? method with { Xp = award * expectedMultiplier, Sacrificed = true } : method);
             }
-            else
-                request.MissingCookingMethods = true;
             yield return null;
         }
 

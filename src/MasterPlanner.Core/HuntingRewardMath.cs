@@ -10,7 +10,8 @@ internal sealed class HuntingRewardMath(HuntingRewards rewards, double surveyCha
 {
     internal static bool Valid(HuntingRewards rewards) =>
         rewards.Products.Count > 0 && double.IsFinite(rewards.FailureDoubling) &&
-        rewards.Products.Concat(rewards.Findings).All(row => row.Quantity is >= 0 and <= 100_000 &&
+        rewards.Products.Concat(rewards.Findings).Concat(rewards.Potion?.DepletedProducts ?? [])
+            .Concat(rewards.Potion?.DepletedFindings ?? []).All(row => row.Quantity is >= 0 and <= 100_000 &&
             row.Chance is >= 0 and <= 1 && row.BaseSellValueGp >= 0);
 
     internal static double MeanRoundedQuantity(int quantity, int level)
@@ -27,18 +28,19 @@ internal sealed class HuntingRewardMath(HuntingRewards rewards, double surveyCha
         return mean;
     }
 
-    internal double PrimaryValue(int level) => rewards.Products.Sum(row => (double)row.BaseSellValueGp *
+    internal double PrimaryValue(int level, bool depleted = false) =>
+        (depleted ? rewards.Potion!.DepletedProducts : rewards.Products).Sum(row => (double)row.BaseSellValueGp *
         (conservative
             ? row.Chance == 1 ? Math.Max(1, Math.Floor(row.Quantity * (0.5 + level / 100d))) : 0
             : row.Chance * MeanRoundedQuantity(row.Quantity, level)));
 
-    internal double SurveyValue(HuntingRewardRates rates)
+    internal double SurveyValue(HuntingRewardRates rates, bool depleted = false)
     {
         if (conservative)
             return 0;
         var noFind = 1d;
         var value = 0d;
-        foreach (var reward in rewards.Findings)
+        foreach (var reward in depleted ? rewards.Potion!.DepletedFindings : rewards.Findings)
         {
             value += noFind * reward.Chance * reward.Quantity * (double)reward.BaseSellValueGp;
             noFind *= 1 - reward.Chance;

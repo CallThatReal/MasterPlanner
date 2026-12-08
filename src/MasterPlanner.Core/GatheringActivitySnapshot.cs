@@ -73,6 +73,7 @@ public sealed record HuntingCycle(
     public double? RawTrapPreservation { get; init; } = 0;
     public bool TraplessEnabled { get; init; }
     public HuntingBaitSupply? Bait { get; init; }
+    public string? SelectedBaitItemId { get; init; }
     public HuntingJournalForecast? Journal { get; init; }
     public string? JournalLimitation { get; init; }
     public double ActiveNativeBaitModifier { get; init; }
@@ -88,7 +89,11 @@ public sealed record HuntingRewards(IReadOnlyList<GatheringReward> Products, IRe
     public double? RawRareChance { get; init; }
     public double RareBaseChance { get; init; }
     public bool HasRareSpecies { get; init; }
+    public HuntingPotionSupply? Potion { get; init; }
 }
+
+public sealed record HuntingPotionSupply(string ItemId, long Equipped, double Preservation,
+    IReadOnlyList<GatheringReward> DepletedProducts, IReadOnlyList<GatheringReward> DepletedFindings);
 
 public sealed record HuntingBaitSupply(string ItemId, (double Minimum, double Maximum) BaitedInterval, double IntervalModifier = 0);
 
@@ -99,6 +104,7 @@ public sealed record HuntingJournalTiming(double Experience, (int Minimum, int M
     (double Minimum, double Maximum) TrackingInterval, (double Minimum, double Maximum) TrappingInterval,
     (double Minimum, double Maximum)? BaitedInterval, double TrappingChance)
 {
+    public int Level { get; init; }
     public HuntingRewardRates? Rewards { get; init; }
 }
 
@@ -172,6 +178,8 @@ public sealed record MiningRewardPhases(string ItemId, TimeSpan Equipped, TimeSp
 
 public sealed record GatheringActivityEstimate(string ActivityId, long? CyclesRequired)
 {
+    public bool HasHuntingPreparation { get; init; }
+    public bool HuntingPreparationPartial { get; init; }
     public GatheringSourceIdentity? Identity { get; init; }
     public MiningRewardPhases? MiningPhases { get; init; }
     public bool UsesHuntingBait { get; init; }
@@ -183,6 +191,7 @@ public sealed record GatheringObjectiveTarget(string SkillId, string ActivityId,
 {
     public bool RequireFailureFreeCapture { get; init; }
     public string? RequiredHuntingBaitId { get; init; }
+    public bool BudgetSelectedHuntingBait { get; init; }
     public bool CountWoodcuttingDamage { get; init; }
     public bool CountGoldValue { get; init; }
     public bool AcquisitionOnly { get; init; }

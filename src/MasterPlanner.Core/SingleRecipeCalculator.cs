@@ -36,7 +36,7 @@ public static class SingleRecipeCalculator
     internal static ProductionEstimate Estimate(string itemId, decimal quantity, EffectiveArtisanRecipeSnapshot recipe,
         ProductionInventory? inventory, bool conservative, bool omitDuration = false,
         ProductionTargetUnit unit = ProductionTargetUnit.Items, bool noPreservation = false,
-        SacrificialAnvilValue? sacrificialAnvil = null)
+        SacrificialAnvilValue? sacrificialAnvil = null, int? baseRecipeSteps = null)
     {
         var gaps = new List<ProductionDataGap>();
         if (recipe.Stats is not { } stats)
@@ -70,7 +70,7 @@ public static class SingleRecipeCalculator
             : unit switch
         {
             ProductionTargetUnit.CompletedCrafts => RoundCraftCount(quantity, 1, recipe.RecipeId, gaps),
-            ProductionTargetUnit.CreditedSteps => RequiredCraftsForSteps(quantity, stats.Steps, recipe.RecipeId, gaps),
+            ProductionTargetUnit.CreditedSteps => RequiredCraftsForSteps(quantity, baseRecipeSteps, recipe.RecipeId, gaps),
             _ => RequiredCrafts(itemId, quantity, recipe.RecipeId, yields, conservative, gaps)
         };
         decimal? expectedAttempts = aggregate && crafts is not null ? (decimal?)packAttempts : crafts;

@@ -9,6 +9,7 @@ using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.CategorizedCraftingAction;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
+using GamesByMalcs.Melvor2.Entities.Beastcrafting;
 using GamesByMalcs.Melvor2.Entities.Crafting;
 using GamesByMalcs.Melvor2.Entities.Fletching;
 using GamesByMalcs.Melvor2.Entities.Runecrafting;
@@ -49,13 +50,14 @@ internal sealed partial class MasteryPlan
             CraftingEntity skill => EffectiveArtisanRecipeReader.ReadConsumables(skill.Toolbelt),
             FletchingEntity skill => EffectiveArtisanRecipeReader.ReadConsumables(skill.Toolbelt),
             RunecraftingEntity skill => EffectiveArtisanRecipeReader.ReadConsumables(skill.Toolbelt),
+            BeastcraftingEntity skill => EffectiveArtisanRecipeReader.ReadConsumables(skill.Toolbelt),
             _ => null
         } : null;
 
     private static (string Id, int Quantity, double? Preservation)[]? ReadRankedArtisanSupplies(Game game, string? skillId) =>
         skillId switch
         {
-            "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" => ReadStepArtisanSupplies(game, skillId),
+            "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Beastcrafting" => ReadStepArtisanSupplies(game, skillId),
             "MelvorBase:Smithing" when FindSmithing(game) is { } skill => EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill),
             _ => null
         };
@@ -70,6 +72,7 @@ internal sealed partial class MasteryPlan
             CraftingEntity skill => (skill.Action, skill.MasteryGuild, "Crafting"),
             FletchingEntity skill => (skill.Action, skill.MasteryGuild, "Fletching"),
             RunecraftingEntity skill => (skill.Action, skill.MasteryGuild, "Runecrafting"),
+            BeastcraftingEntity skill => (skill.Action, skill.MasteryGuild, "Beastcrafting"),
             _ => default
         };
         if (settings.Action is not { } action || !ReferenceEquals(level.Component, action.Experience) ||
@@ -103,7 +106,7 @@ internal sealed partial class MasteryPlan
             }
             var wrapper = action.ActiveRecipes.GetValueOrDefault(recipe);
             if (wrapper?.Stats?.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var award &&
-                EffectiveArtisanRecipeReader.ReadStepArtisanStats(wrapper, action, slots) is
+                EffectiveArtisanRecipeReader.ReadStepArtisanStats(wrapper, action, slots, levelForecast: true) is
                     { ItemCosts: not null, CurrencyCosts: not null, Products: not null } stats &&
                 recipe.Products.FirstOrDefault()?.Item.Id is { } item)
             {
@@ -122,14 +125,12 @@ internal sealed partial class MasteryPlan
                     ArtisanRecipeReader.ReadRequirements(groups)?.UnmetConditions ?? [])
                     { StepArtisan = true, OrdinaryXp = award, SmithingSupply = supply });
             }
-            else
-                request.MissingCookingMethods = true;
             yield return null;
         }
 
-        request.MissingCookingMethods |= request.Methods.Any(method => method.Stats.ConsumableTimingLimitation is not null);
         if (request.Methods.FirstOrDefault() is { } first)
-            foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
+            foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1) { SourceSkillId = action.Entity.Id },
+                model: request.Model,
                 additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
                 additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId),
                 levelSupplies: (action.Entity.Id, supplies)))

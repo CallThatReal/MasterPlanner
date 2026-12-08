@@ -3,6 +3,9 @@
 
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using GamesByMalcs.Melvor2.Components.Experience;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Data.Items;
 using GamesByMalcs.Melvor2.Entities.Hunting;
@@ -50,14 +53,59 @@ internal static class HuntingRewardReader
         var hasRareSpecies = animal.Animal.RareSpecies?.Items.Any(entry => entry.Weight > 0 &&
             !IsQuestSpecies(entry.Species) && ArtisanRecipeReader.ReadRequirements(entry.Species.Requirements)?.AreMet != false) == true;
         var rates = new HuntingRewardRates(cycle.JournalLevel.Value, doubling.Fresh, hasRareSpecies ? observed : 0);
+        var productRows = products.Select(node => Row(node.Value)).ToArray();
+        var findingRows = findings.Select(node => Row(node.Value)).ToArray();
+        var slot = animal.Component.Entity is HuntingEntity skill
+            ? EffectiveArtisanRecipeReader.ReadConsumableSlots(skill.Toolbelt)
+                .FirstOrDefault(candidate => candidate.Equipped?.Item.Id == "MelvorBase:HuntingPotionP1A") : null;
+        var potion = slot is null ? null : ReadPotion(slot);
+        if (slot is not null && potion is null)
+            return Unavailable("Hunting Potion P1-A depletion could not be reconciled with native reward modifiers.");
         return cycle with
         {
-            Rewards = new HuntingRewards(products.Select(node => Row(node.Value)).ToArray(),
-                findings.Select(node => Row(node.Value)).ToArray(), rates, doubling.Failure)
+            Rewards = new HuntingRewards(productRows, findingRows, rates, doubling.Failure)
             {
-                HasRareSpecies = hasRareSpecies, RawRareChance = rawRare, RareBaseChance = baseRare
+                HasRareSpecies = hasRareSpecies, RawRareChance = rawRare, RareBaseChance = baseRare, Potion = potion
             }
         };
+
+        HuntingPotionSupply? ReadPotion(IActiveToolbeltSlot active)
+        {
+            if (active is not ActiveToolbeltSlot slot || animal.Component.Entity is not HuntingEntity hunting ||
+                slot.Equipped is not { Item: { } item, Toolbelt.ConsumesOn: [GainExperienceTrigger trigger] } ||
+                !ReferenceEquals(trigger.Component, hunting.Experience) || !trigger.Enabled ||
+                trigger.Conditions?.AreMet == false || trigger.Chance is not (null or 1) ||
+                trigger.MinQuantity is not null || trigger.MaxQuantity is not null ||
+                slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation) ||
+                !HuntingSetupReader.TryReadTotal(stats.FlatProductQuantity, out var flatQuantity) || flatQuantity is not { } flat ||
+                !HuntingSetupReader.TryReadTotal(stats.PercentProductQuantity, out var percentQuantity) || percentQuantity is not { } percent ||
+                stats.PercentProductQuantity?.Sources?.Value is not { } sources)
+                return null;
+            var contribution = sources.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value);
+            if (!Near(contribution, .06) ||
+                Depleted(animal.Animal.Products, productRows) is not { } ordinary ||
+                Depleted(animal.Animal.SurveyingProducts, findingRows) is not { } ordinaryFindings)
+                return null;
+            return new(item.Id, slot.Quantity, preservation, ordinary, ordinaryFindings);
+
+            GatheringReward[]? Depleted(IReadOnlyList<ItemQuantityChance> basis, GatheringReward[] effective)
+            {
+                if (basis.Count != effective.Length)
+                    return null;
+                var result = new GatheringReward[effective.Length];
+                for (var index = 0; index < basis.Count; index++)
+                {
+                    var row = effective[index];
+                    var native = basis[index];
+                    var boosted = Math.Max(1, Math.Truncate((native.Quantity + flat) * (1 + percent)));
+                    var ordinaryQuantity = Math.Max(1, Math.Truncate((native.Quantity + flat) * (1 + (percent - contribution))));
+                    if (row.ItemId != native.Item.Id || row.Quantity != boosted || ordinaryQuantity > int.MaxValue)
+                        return null;
+                    result[index] = row with { Quantity = (int)ordinaryQuantity };
+                }
+                return result;
+            }
+        }
 
         HuntingCycle Unavailable(string reason) => cycle with { RewardLimitation = reason };
         static GatheringReward Row(ItemQuantityChance product) => new(product.Item.Id, GatheringRewardCadence.OnCompletion,

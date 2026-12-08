@@ -238,7 +238,8 @@ public static partial class ProductionChainCalculator
             }
             var supplies = method.Supplies.Count == 0 || count == 0 ? suppliesAfterPrep : block.Supplies;
             return new(new(end, evaluated.Ledger with { EquippedSupplies = supplies }), [.. state.Steps, new(recipe.Id, count, state.Xp, end)],
-                [.. state.Costs, .. evaluated.Costs], production, AddTime(state.Preparation, evaluated.Preparation));
+                [.. state.Costs, .. evaluated.Costs], production, AddTime(state.Preparation, evaluated.Preparation))
+                { StageCosts = [.. state.StageCosts, evaluated.Costs] };
         }
 
         CookingBlock? GetBlock(LevelState state, CookingLevelRecipe method, long count)

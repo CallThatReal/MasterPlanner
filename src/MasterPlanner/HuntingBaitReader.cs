@@ -16,7 +16,10 @@ internal static class HuntingBaitReader
     {
         if (cycle.Limitation is not null || animal.Animal.PreferredBait is not { } preferred)
             return cycle;
-        var activeMayUseBait = animal.BaitConsumed || animal.UseBait && stock != 0;
+        cycle = cycle with { SelectedBaitItemId = useBait ? preferred.Id : null };
+        // The native capture flag can still describe the last attempt after stock has
+        // reached zero and the inventory callback has removed the active bonus.
+        var activeMayUseBait = stock != 0 && (animal.BaitConsumed || animal.UseBait);
         if (!activeMayUseBait && !requireBait && (!useBait || stock == 0))
             return cycle;
         if (!HuntingActionStats.ModifiableStats.TryGetValue("PercentTrappingInterval", out var stat) ||
@@ -47,7 +50,7 @@ internal static class HuntingBaitReader
             if (Math.Abs(activeBait - modifier.Value) > 1e-9)
                 return Unavailable("The native active bait contribution differs from its trapping interval definition.");
         }
-        else if (animal.BaitConsumed || activeMayUseBait && (sourceNode is null ||
+        else if (activeMayUseBait && (animal.BaitConsumed || sourceNode is null ||
             sourceNode.Any(entry => Math.Abs(entry.Value - modifier.Value) <= 1e-9 &&
                 entry.BaseValue is ComponentModifierValue { LocalContext: HuntingActionModifierContext sourceScope } &&
                 sourceScope.RuntimeObject is not null)))

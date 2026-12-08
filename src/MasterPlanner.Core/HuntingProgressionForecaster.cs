@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace MasterPlanner.Core;
 
@@ -11,6 +12,10 @@ internal static class HuntingProgressionForecaster
     internal readonly record struct Forecast(double Milliseconds, double Attempts, double Bait, bool Approximate = false, double Gold = 0)
     {
         internal long Hunts { get; init; }
+        internal long? PotionCharges { get; init; }
+        internal double SkillXp { get; init; }
+        internal double JournalXp { get; init; }
+        internal bool Discovered { get; init; }
         internal Forecast Add(Forecast second, double probability = 1) =>
             new(Milliseconds + second.Milliseconds * probability, Attempts + second.Attempts * probability,
                 Bait + second.Bait * probability, Approximate || second.Approximate, Gold + second.Gold * probability);
@@ -25,7 +30,7 @@ internal static class HuntingProgressionForecaster
 
     internal static Forecast? Calculate(HuntingCycle hunt, HuntingJournalForecast journal, long captures, long bait, bool conservative,
         double? goldTarget = null, bool requireFailureFree = false, bool requireBait = false,
-        System.Threading.CancellationToken cancellationToken = default)
+        System.Threading.CancellationToken cancellationToken = default, double? skillXpTarget = null, double baseAward = 0)
     {
         if (hunt.IsDiscovered is not { } discovered || hunt.RawSurveyInterval is not { } survey ||
             hunt.RawSurveySuccessChance is not { } surveyChance || surveyChance is not (>= 0 and <= 1) ||
@@ -55,7 +60,14 @@ internal static class HuntingProgressionForecaster
                     return null;
             rewards = new HuntingRewardMath(snapshot, surveyChance, conservative);
         }
-        var primaryValues = new Dictionary<int, double>();
+        var potion = goldTarget is not null && hunt.Rewards?.Potion is { Equipped: > 0, Preservation: >= 0 and <= 1 } active
+            ? active : null;
+        var changesRewards = potion is not null && hunt.Rewards is { } nativeRewards &&
+            (!nativeRewards.Products.SequenceEqual(potion.DepletedProducts) ||
+                !nativeRewards.Findings.SequenceEqual(potion.DepletedFindings));
+        var preservation = conservative ? 0 : potion?.Preservation ?? 0;
+        var coverage = potion is null ? null : PotionCoverage(potion.Equipped, preservation, cancellationToken);
+        var primaryValues = new Dictionary<(int Level, bool Depleted), double>();
         var initial = ToTiming(steps, track, trap, hunt.Bait?.BaitedInterval, chance, rewards is null ? null : hunt.Rewards!.Current);
         var levels = journal.FutureLevels;
         // A bait-required plan assumes replenishment before any unbaited attempt.
@@ -70,11 +82,13 @@ internal static class HuntingProgressionForecaster
             bait = 0;
         }
         var lastThreshold = levels.Count == 0 ? journal.Experience : levels[^1].Experience;
+        if (skillXpTarget is { } goal)
+            return Train(goal);
         if (goldTarget is null)
             return Exact(captures, 35_000) ?? (requireFailureFree ? ApproximateFailureFree() : Approximate());
 
         var approximation = Approximate();
-        if (approximation is not { Hunts: <= 32 } plan || levels.Count == 0 && discovered)
+        if (changesRewards || approximation is not { Hunts: <= 32 } plan || levels.Count == 0 && discovered)
             return approximation;
         // Keep the exact search bounded. The fallback uses level batches for both GP and duration.
         var high = Math.Min(32, plan.Hunts + 4);
@@ -94,7 +108,7 @@ internal static class HuntingProgressionForecaster
             else
                 low = mid + 1;
         }
-        return upper;
+        return upper with { PotionCharges = Charges(upper.Hunts) };
 
         Timing ToTiming((int, int) target, (double, double) tracking, (double, double) trapping,
             (double, double)? baited, double probability, HuntingRewardRates? rewardRates) =>
@@ -106,16 +120,16 @@ internal static class HuntingProgressionForecaster
         static bool ValidRewards(HuntingRewardRates? rates) => rates is { Level: >= 1 and <= 256, RareChance: >= 0 and <= 1 } &&
             double.IsFinite(rates.RawDoubling);
 
-        double Primary(HuntingRewardRates rates)
+        double Primary(HuntingRewardRates rates, bool depleted = false)
         {
-            if (!primaryValues.TryGetValue(rates.Level, out var value))
-                primaryValues[rates.Level] = value = rewards!.PrimaryValue(rates.Level);
+            if (!primaryValues.TryGetValue((rates.Level, depleted), out var value))
+                primaryValues[(rates.Level, depleted)] = value = rewards!.PrimaryValue(rates.Level, depleted);
             return value;
         }
 
-        double SurveyGold(Timing stats) => stats.Rewards is { } rates ? rewards!.SurveyValue(rates) : 0;
-        double FixedGold(Timing stats) => stats.Rewards is { } rates
-            ? SurveyGold(stats) + Primary(rates) * (1 + rewards!.MeanCaptureDoubling(rates, stats.Chance, failureBonus)) *
+        double SurveyGold(Timing stats, bool depleted = false) => stats.Rewards is { } rates ? rewards!.SurveyValue(rates, depleted) : 0;
+        double FixedGold(Timing stats, bool depleted = false) => stats.Rewards is { } rates
+            ? SurveyGold(stats, depleted) + Primary(rates, depleted) * (1 + rewards!.MeanCaptureDoubling(rates, stats.Chance, failureBonus)) *
                 (conservative ? 1 : 1 + rates.RareChance)
             : 0;
 
@@ -228,11 +242,57 @@ internal static class HuntingProgressionForecaster
             double Advance(double xp, int amount) => Math.Min(lastThreshold, xp + amount);
         }
 
+        Forecast? Train(double goal)
+        {
+            if (!double.IsFinite(goal) || goal <= 0 || !double.IsFinite(baseAward) || baseAward <= 0)
+                return null;
+            var skillXp = 0d;
+            var journalXp = journal.Experience;
+            var known = discovered;
+            var result = new Forecast(0, 0, 0, true);
+            long hunts = 0;
+            while (skillXp < goal)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var stats = At(journalXp);
+                if (Actions(stats, known) is not { } actions || !double.IsFinite(actions.Tracking))
+                    return null;
+                var journalGain = actions.Tracking * journal.TrackingExperience + journal.CaptureExperience;
+                var level = hunt.JournalLevel ?? 1;
+                double? next = null;
+                foreach (var row in levels)
+                {
+                    if (row.Experience > journalXp)
+                    {
+                        next = row.Experience;
+                        break;
+                    }
+                    level = row.Level;
+                }
+                var award = baseAward * (.9 + level / 100d);
+                var batch = Math.Max(1, Math.Ceiling((goal - skillXp) / award));
+                if (!known)
+                    batch = 1;
+                else if (next is { } threshold && journalGain > 0)
+                    batch = Math.Min(batch, Math.Max(1, Math.Ceiling((threshold - journalXp) / journalGain)));
+                if (batch >= long.MaxValue - hunts)
+                    return null;
+                var lastXp = journalXp + batch * journalGain;
+                var endLevel = levels.LastOrDefault(row => row.Experience <= lastXp)?.Level ?? level;
+                skillXp += (batch - 1) * award + baseAward * (.9 + endLevel / 100d);
+                result = result.Add(HuntCost(stats, actions, batch, 0));
+                hunts += (long)batch;
+                journalXp = lastXp;
+                known = true;
+            }
+            return result with { Hunts = hunts, SkillXp = skillXp, JournalXp = journalXp, Discovered = known };
+        }
+
         Forecast? Approximate()
         {
             // Advance journal XP in capture batches using expected XP at the current level.
             // Targets and intervals within a batch stay fixed; the next batch uses the earned bonuses.
-            var result = new Forecast(0, 0, 0, levels.Count > 0 || !discovered || goldTarget is null);
+            var result = new Forecast(0, 0, 0, levels.Count > 0 || !discovered || goldTarget is null || changesRewards);
             var xp = journal.Experience;
             var remaining = captures;
             var known = discovered;
@@ -256,27 +316,54 @@ internal static class HuntingProgressionForecaster
                         }
                 }
                 var perHunt = FixedGold(stats);
+                var completed = captures - remaining;
+                var depletedGold = changesRewards ? FixedGold(stats, depleted: true) : perHunt;
+                double BatchGold(long count) => (depletedGold * count) +
+                    (coverage!(completed + count) - coverage(completed)) * (perHunt - depletedGold);
                 if (goldTarget is { } target)
                 {
-                    if (perHunt > 0)
+                    if (changesRewards && BatchGold(batch) >= target - result.Gold)
+                    {
+                        var low = 1L;
+                        var high = batch;
+                        while (low < high)
+                        {
+                            var mid = low + (high - low) / 2;
+                            if (BatchGold(mid) >= target - result.Gold)
+                                high = mid;
+                            else
+                                low = mid + 1;
+                        }
+                        batch = low;
+                    }
+                    else if (!changesRewards && perHunt > 0)
                     {
                         var needed = Math.Max(1, Math.Ceiling((target - result.Gold) / perHunt));
                         if (needed < batch)
                             batch = (long)needed;
                     }
-                    else if (xp >= lastThreshold || xpPerCapture <= 0)
+                    else if ((xp >= lastThreshold || xpPerCapture <= 0) &&
+                        (!changesRewards || BatchGold(batch) < target - result.Gold))
                         return null;
                 }
                 var stock = (long)Math.Max(0, bait - Math.Ceiling(result.Bait));
                 if (Fixed(stats, batch, stock, known, 150_000, true) is not { } estimate)
                     return null;
-                result = result.Add(estimate);
+                result = result.Add(changesRewards ? estimate with { Gold = BatchGold(batch) } : estimate);
                 remaining -= batch;
                 xp += batch * xpPerCapture;
                 known = true;
             }
-            return goldTarget is null || result.Gold >= goldTarget.Value ? result with { Hunts = captures - remaining } : null;
+            var hunts = captures - remaining;
+            return goldTarget is null || result.Gold >= goldTarget.Value ? result with
+            {
+                Hunts = hunts,
+                PotionCharges = Charges(hunts)
+            } : null;
         }
+
+        long? Charges(long hunts) => potion is null ? null : (long)Math.Min(potion.Equipped,
+            Math.Ceiling(coverage!(hunts) * (1 - preservation)));
 
         (double Attempts, double Tracking)? Actions(Timing stats, bool known)
         {
@@ -409,5 +496,35 @@ internal static class HuntingProgressionForecaster
             return new(count * (surveyTime + actions.Tracking * stats.Tracking) + attempts * stats.Trapping +
                 covered * (stats.Baited - stats.Trapping), attempts, covered, Gold: count * FixedGold(stats));
         }
+    }
+
+    private static Func<long, double> PotionCoverage(long charges, double preservation, System.Threading.CancellationToken token)
+    {
+        if (preservation == 1)
+            return hunts => hunts;
+        if (preservation == 0)
+            return hunts => Math.Min(hunts, charges);
+        var mean = DiscreteRewardStoppingTime.ExpectedActionsBeforeDepletion(charges, preservation);
+        // The last charge contributes before its spend. Track the probability of opening
+        // each capture with stock when the dose distribution fits the work budget.
+        var horizon = (int)Math.Min(16_000, Math.Ceiling(mean + 10 * Math.Sqrt(mean * preservation / (1 - preservation))));
+        if (charges > 0 && charges * (double)horizon <= 120_000)
+        {
+            var probabilities = new double[(int)charges];
+            probabilities[0] = 1;
+            var prefix = new double[horizon + 1];
+            var active = 1d;
+            for (var capture = 1; capture <= horizon; capture++)
+            {
+                token.ThrowIfCancellationRequested();
+                prefix[capture] = prefix[capture - 1] + active;
+                active = Math.Max(0, active - probabilities[^1] * (1 - preservation));
+                for (var spent = probabilities.Length - 1; spent > 0; spent--)
+                    probabilities[spent] = preservation * probabilities[spent] + (1 - preservation) * probabilities[spent - 1];
+                probabilities[0] *= preservation;
+            }
+            return hunts => hunts <= horizon ? prefix[(int)hunts] : Math.Max(prefix[^1], Math.Min(hunts, mean));
+        }
+        return hunts => Math.Min(hunts, mean);
     }
 }

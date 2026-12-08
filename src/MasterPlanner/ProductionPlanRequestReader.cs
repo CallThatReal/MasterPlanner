@@ -64,7 +64,8 @@ internal static class ProductionPlanRequestReader
         }
 
         var recipes = new List<EffectiveArtisanRecipeSnapshot>();
-        foreach (var recipe in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true).Concat(ReadCooking(game)))
+        foreach (var recipe in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true, levelSkillId: levelSupplies?.SkillId)
+            .Concat(ReadCooking(game)))
         {
             recipes.Add(levelSupplies is { } level && recipe.EntityId == level.SkillId && recipe.Stats is { } stats
                 ? recipe with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe);
@@ -100,7 +101,8 @@ internal static class ProductionPlanRequestReader
         var definitionUnavailable = artisan is null && cooking is null && definitions.Count == 0;
         // Base outputs alone cannot establish the candidate set. Discover effective outputs before narrowing.
         ProductionChainCalculator.ProductionDependencies? dependencies = null;
-        if (!definitionUnavailable && upgrades is null && upgradeRoutes is null && !requireCurrentPassiveAccess &&
+        if (!definitionUnavailable && upgrades is null && upgradeRoutes is null &&
+            (!requireCurrentPassiveAccess || additionalAcquisitionItems is not null) &&
             (objectiveRecipes is null || alternativeTargets is not null))
         {
             foreach (var step in ProductionChainCalculator.ScanDependencies((alternativeTargets ?? []).Prepend(target),
