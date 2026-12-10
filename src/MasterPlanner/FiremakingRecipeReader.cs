@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Entities.Firemaking;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
@@ -57,6 +58,37 @@ internal static class FiremakingRecipeReader
                 yield return (definition, new EffectiveArtisanRecipeSnapshot(skill.Id, recipe.Id,
                     wrapper is not null && ReferenceEquals(wrapper, selected),
                     wrapper is not null && ReferenceEquals(wrapper, running), effective));
+                foreach (var reward in action.Config.Events)
+                {
+                    if (reward.Reward.Item.Id is not ("MelvorBase:MeteoriteSightingsLog" or "MelvorBase:StarfallSightingsLog" or
+                        "MelvorBase:GoldenStarfallSightingsLog" or "MelvorBase:Firefly") ||
+                        reward.Category is { } category && !ReferenceEquals(category, recipe.Category))
+                        continue;
+
+                    var id = $"{recipe.Id}/event/{reward.Id}";
+                    var basis = FiremakingEventYield.Read(recipe.BaseInterval, Constants.TickInterval, reward.Reward.Quantity, reward.Chance);
+                    if (basis is not { } basePayout)
+                        continue;
+                    var eventDefinition = definition with
+                    {
+                        RecipeId = id,
+                        Products = [new(reward.Reward.Item.Id, basePayout.Quantity, reward.Chance)],
+                        RawBaseInterval = (int)Math.Round(basePayout.Milliseconds),
+                        Requirements = ArtisanRecipeReader.ReadRequirements(
+                            [.. ArtisanRecipeReader.RequirementGroups(recipe, display: false), reward.Requirements]),
+                        IsFiremakingEventAcquisition = true
+                    };
+                    var eventStats = effective is { RawInterval: { } interval } &&
+                        FiremakingEventYield.Read(interval, Constants.TickInterval, reward.Reward.Quantity, reward.Chance) is { } payout
+                        ? effective with
+                        {
+                            Products = [new(reward.Reward.Item.Id, payout.Quantity, reward.Chance)],
+                            RawInterval = payout.Milliseconds,
+                            RawDoubling = 0
+                        }
+                        : null;
+                    yield return (eventDefinition, new(skill.Id, id, false, false, eventStats));
+                }
             }
         }
     }

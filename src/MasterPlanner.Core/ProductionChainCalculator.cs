@@ -26,7 +26,8 @@ public static partial class ProductionChainCalculator
                 Bait = fishing.Bait is { } bait ? bait with
                 { UnbaitedRates = bait.UnbaitedRates is { } unbaited ? unbaited with { RawDoubling = 0 } : null } : null
             },
-            ThievingCycle thieving => thieving with { ItemYield = thieving.ItemYieldWithoutDoubling },
+            ThievingCycle thieving => thieving with { ItemYield = thieving.ItemYieldWithoutDoubling,
+                Training = thieving.TrainingWithoutDoubling },
             MiningCycle { Consumable.Depleted: { } tail } rock => rock with
             {
                 Consumable = rock.Consumable! with { Depleted = tail with { Doubling = 0 } }
@@ -55,7 +56,10 @@ public static partial class ProductionChainCalculator
         {
             keys.Add((rewards.OvergrowthStacks, rewards.HasCompleteRewardTable, rewards.Entries.Count));
             keys.AddRange(rewards.Entries);
-            return tree with { Rewards = null };
+            keys.Add((tree.OvergrowthGeneration?.Chance, tree.OvergrowthGeneration?.Recipients.Count));
+            if (tree.OvergrowthGeneration is { } generation)
+                keys.AddRange(generation.Recipients);
+            return tree with { Rewards = null, OvergrowthGeneration = null };
         }
         if (cycle is MiningCycle { Rewards: { } miningRewards } rock)
         {
@@ -108,11 +112,11 @@ public static partial class ProductionChainCalculator
     }
 
     public static GatheringActivitySnapshot? RecommendFishingGold(IEnumerable<GatheringActivitySnapshot> activities, long remaining) =>
-        RecommendGatheringReward(activities, remaining, new ProductionInventory(null), gold: true, fishing: true);
+        RecommendGatheringReward<FishingCycle>(activities, remaining, new ProductionInventory(null), gold: true);
 
     public static GatheringActivitySnapshot? RecommendMiningReward(IEnumerable<GatheringActivitySnapshot> activities, long remaining,
         ProductionInventory inventory, bool gold, CancellationToken token = default) =>
-        RecommendGatheringReward(activities, remaining, inventory, gold, fishing: false, token);
+        RecommendGatheringReward<MiningCycle>(activities, remaining, inventory, gold, token);
 
     public static (GatheringActivitySnapshot? Winner, IReadOnlyList<string> Untimed, MiningGoldRoute? Mixed) RankMiningReward(
         IEnumerable<GatheringActivitySnapshot> activities, long remaining, ProductionInventory inventory, bool gold,
@@ -120,7 +124,7 @@ public static partial class ProductionChainCalculator
     {
         var untimed = new List<string>();
         var candidates = activities.ToArray();
-        var winner = RecommendGatheringReward(candidates, remaining, inventory, gold, fishing: false, token, untimed);
+        var winner = RecommendGatheringReward<MiningCycle>(candidates, remaining, inventory, gold, token, untimed);
         var baseline = winner is null ? null : GatheringCalculator.Calculate(winner, remaining, false,
             countActions: true, countGoldValue: gold, cancellationToken: token).Duration;
         var mixed = gold ? ForecastMixedMiningGold(candidates, remaining, inventory, baseline, token) : null;
@@ -129,19 +133,22 @@ public static partial class ProductionChainCalculator
         return (winner, untimed, mixed);
     }
 
-    private static GatheringActivitySnapshot? RecommendGatheringReward(IEnumerable<GatheringActivitySnapshot> activities,
-        long remaining, ProductionInventory inventory, bool gold, bool fishing, CancellationToken token = default,
-        List<string>? untimed = null)
+    public static GatheringActivitySnapshot? RecommendThievingGold(IEnumerable<GatheringActivitySnapshot> activities, long remaining) =>
+        RecommendGatheringReward<ThievingCycle>(activities, remaining, new ProductionInventory(null), gold: true);
+
+    private static GatheringActivitySnapshot? RecommendGatheringReward<TCycle>(IEnumerable<GatheringActivitySnapshot> activities,
+        long remaining, ProductionInventory inventory, bool gold, CancellationToken token = default,
+        List<string>? untimed = null) where TCycle : GatheringCycle
     {
         GatheringActivitySnapshot? best = null;
         TimeSpan? fastest = null;
         foreach (var activity in activities)
         {
             if (activity is not { IsAvailable: true, HasLiveWrapper: true, IsHidden: false, IsQuestOnly: false, IsIncidental: false,
-                Cycle: not null } || (fishing ? activity.Cycle is not FishingCycle : activity.Cycle is not MiningCycle))
+                Cycle: TCycle })
                 continue;
             token.ThrowIfCancellationRequested();
-            if (!fishing && !gold && MiningPerHitDropChance(activity) is not > 0)
+            if (!gold && activity.Cycle is MiningCycle && MiningPerHitDropChance(activity) is not > 0)
                 continue;
             var estimate = GatheringCalculator.Calculate(activity, remaining, false, countActions: true, countGoldValue: gold,
                 cancellationToken: token);
@@ -217,9 +224,10 @@ public static partial class ProductionChainCalculator
                 supplies.Add(MiningLogNode(logs.ItemId, new(requiredLogs, logs.Equipped, inventory.GetItemQuantity(logs.ItemId))));
             if (activity.Cycle is ThievingCycle { Lockpicks: { } picks } && estimate.Cycles is { } attempts)
             {
-                var stock = new MiningLogEstimate(attempts, picks.Equipped, inventory.GetItemQuantity(picks.ItemId));
+                var stock = new MiningLogEstimate(picks.Required(attempts), picks.Equipped, inventory.GetItemQuantity(picks.ItemId));
                 supplies.Add(MiningLogNode(picks.ItemId, stock) with { MiningLogs = null, Lockpicks = stock });
             }
+            supplies.AddRange(estimate.ThievingSupplies.Select(entry => ThievingEquippedSupply(entry.Supply, entry.Used)));
             if (matches && activity.Cycle is AgilityCycle agility)
             {
                 foreach (var cost in agility.EntryCosts)
@@ -1748,6 +1756,9 @@ public static partial class ProductionChainCalculator
         private GatheringCalculator.Estimate EstimateAcquisition(GatheringActivitySnapshot activity,
             GatheringActivitySnapshot available, decimal shortage)
         {
+            if (!conservative && available.Cycle is WoodcuttingCycle { Rewards: { } wood } tree &&
+                _allocations.ProjectedOvergrowth?.GetValueOrDefault(activity.ActivityId) is > 0 and var generated)
+                available = available with { Cycle = tree with { Rewards = wood with { ProjectedOvergrowth = generated } } };
             var key = new AcquisitionEstimateKey(request.ExcludesDoubling ? WithoutAcquisitionDoubling(available) : available,
                 shortage, activity.Cycle is FishingCycle { Bait: { } fishingBait }
                     ? fishingBait.Stock - Math.Min(fishingBait.Stock, AvailableBait(fishingBait.ItemId) ?? 0) : 0,
@@ -1800,6 +1811,13 @@ public static partial class ProductionChainCalculator
             static bool Overlaps(GatheringCalculator.Estimate first, GatheringCalculator.Estimate second) =>
                 first.FishingMilliseconds is { } a && second.FishingMilliseconds is { } b &&
                 (!a.IsExact || !b.IsExact) && a.Lower <= b.Upper && b.Lower <= a.Upper;
+            ThievingTraining.Method RemainingTraining(ThievingTraining.Method method) => method with
+            {
+                Supplies = method.Supplies.Select(supply => supply with
+                {
+                    Equipped = Math.Max(0, supply.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(supply.Id))
+                }).ToArray()
+            };
             foreach (var activity in request.GatheringSources?[material.Id] ?? [])
             {
                 _allocations = opening;
@@ -1821,6 +1839,11 @@ public static partial class ProductionChainCalculator
 
                 // All forecasts read the current ledger. Reserve supplies only after selecting a route.
                 var available = AvailableMiningEquipment(activity);
+                if (available.Cycle is ThievingCycle { Training: { } training } thieving)
+                    available = available with { Cycle = thieving with { Training = RemainingTraining(training),
+                        TrainingWithoutDoubling = thieving.TrainingWithoutDoubling is { } without
+                            ? RemainingTraining(without) : null } };
+
                 var candidate = activity.Cycle is ThievingCycle { Lockpicks: { } selfSupply } && selfSupply.ItemId == material.Id
                     ? new GatheringCalculator.Estimate(null, null, null,
                         [new(activity.ActivityId, "This Thieving route requires the item it would supply.")])
@@ -1857,7 +1880,7 @@ public static partial class ProductionChainCalculator
                     MiningCycle { SightingsLogs: { } logs } when candidate.MiningHitsRequired is { } hits =>
                         (logs.ItemId, logs.Equipped, Required: hits),
                     ThievingCycle { Lockpicks: { } picks } when candidate.Cycles is { } attempts =>
-                        (picks.ItemId, picks.Equipped, Required: attempts),
+                        (picks.ItemId, picks.Equipped, Required: picks.Required(attempts)),
                     _ => default
                 };
                 MiningLogEstimate? candidateSupply = null;
@@ -1911,7 +1934,10 @@ public static partial class ProductionChainCalculator
                     var timing = GatheringCalculator.Calculate(chosen, floor.Cycles.Value, false, countActions: true);
                     if (timing.Duration.HasValue)
                     {
-                        estimate = floor with { Duration = timing.Duration, Gaps = timing.Gaps };
+                        estimate = estimate.ProjectedOvergrowthSpent > 0
+                            ? estimate with { DependableOutput = shortage, OvergrowthSpent = Math.Max(
+                                estimate.OvergrowthSpent, floor.OvergrowthSpent) }
+                            : floor with { Duration = timing.Duration, Gaps = timing.Gaps };
                         confidenceFallback = false;
                     }
                 }
@@ -1925,6 +1951,27 @@ public static partial class ProductionChainCalculator
             {
                 var spent = _allocations.Overgrowth.GetValueOrDefault(chosen.ActivityId) + estimate.OvergrowthSpent;
                 _allocations = _allocations with { Overgrowth = _allocations.Overgrowth.SetItem(chosen.ActivityId, spent) };
+            }
+            if (!conservative && !locked && estimate is { Duration: not null } routeEstimate)
+            {
+                if (routeEstimate.ProjectedOvergrowthSpent > 0 && _allocations.ProjectedOvergrowth is { } growth)
+                {
+                    var remaining = growth.GetValueOrDefault(chosen.ActivityId) - routeEstimate.ProjectedOvergrowthSpent;
+                    _allocations = _allocations with { ProjectedOvergrowth = remaining > 0
+                        ? growth.SetItem(chosen.ActivityId, remaining) : growth.Remove(chosen.ActivityId) };
+                }
+                if (chosen.Cycle is WoodcuttingCycle { OvergrowthGeneration: { } generation } tree &&
+                    generation.Chance is > 0 and <= 1 && routeEstimate.Cycles is > 0 and var cuts &&
+                    GatheringCalculator.HitsPerTree(tree, false) is > 0 and var hits &&
+                    hits * cuts * generation.Chance is > 0 and < (double)decimal.MaxValue and var expected)
+                {
+                    var recipientGrowth = _allocations.ProjectedOvergrowth ?? ImmutableDictionary<string, decimal>.Empty;
+                    // Every successful roll supplies the same stack to each eligible bush.
+                    foreach (var recipient in generation.Recipients)
+                        recipientGrowth = recipientGrowth.SetItem(recipient,
+                            Math.Min(long.MaxValue, recipientGrowth.GetValueOrDefault(recipient) + (decimal)expected));
+                    _allocations = _allocations with { ProjectedOvergrowth = recipientGrowth };
+                }
             }
             if (chosenTraps is null && estimate is { TrapsRequired: > 0 } &&
                 chosen.Cycle is HuntingCycle { TrapItemId: { } usedTrapId })
@@ -1965,6 +2012,18 @@ public static partial class ProductionChainCalculator
                 var supplyNode = MiningLogNode(supplyId, supplyUse);
                 supplies = [chosen.Cycle is ThievingCycle ? supplyNode with { MiningLogs = null, Lockpicks = supplyUse } : supplyNode];
             }
+            if (estimate is { ThievingSupplies.Count: > 0 })
+            {
+                foreach (var entry in estimate.ThievingSupplies)
+                {
+                    var used = _allocations.EquippedSupplies.GetValueOrDefault(entry.Supply.Id) + entry.Used;
+                    _allocations = _allocations with
+                    {
+                        EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Supply.Id, used)
+                    };
+                }
+                supplies = [.. supplies, .. estimate.ThievingSupplies.Select(entry => ThievingEquippedSupply(entry.Supply, entry.Used))];
+            }
             var canProject = estimate?.Cycles is not null ||
                 chosen.Cycle is MiningCycle { RewardItemId: not null } && estimate?.Duration is not null;
             var node = SchedulePreparation(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
@@ -1986,7 +2045,8 @@ public static partial class ProductionChainCalculator
             if (estimate?.Output is { } output && chosenTraps?.IsResolved != false)
             {
                 var dependable = !confidenceFallback && !locked && !chosen.UsesBaseStats
-                    ? estimate.DependableOutput ?? (HasFixedGatheringLot(chosen) ? output : null)
+                    ? estimate.DependableOutput ??
+                        (estimate.ProjectedOvergrowthSpent == 0 && HasFixedGatheringLot(chosen) ? output : null)
                     : null;
                 CreditSurplus(material, (dependable ?? output) - shortage,
                     dependable.HasValue ? ResourceCredit.DeterministicBatch : ResourceCredit.StatisticalExpected, gaps,
@@ -2114,7 +2174,8 @@ public static partial class ProductionChainCalculator
                     }
                 }
                 if (budget is not null)
-                    estimate = source is not null && request.ExcludesDoubling ||
+                    estimate = recipe.Definition?.IsFiremakingEventAcquisition == true ||
+                        source is not null && request.ExcludesDoubling ||
                         !bankedOnly && _smithingPreparation?.ContainsKey(recipe.Id) == true
                         ? estimate with { Materials = budget.Materials, Outputs = budget.Outputs } : budget;
                 else
@@ -2221,7 +2282,8 @@ public static partial class ProductionChainCalculator
                         ReturnUnconsumedStock(cost, ingredient.Node, gaps);
 
                 // Inputs and external shortages are accounted for before promising any output to later branches.
-                foreach (var output in unit == ProductionTargetUnit.AggregateProductItems ? [] : estimate.Outputs ?? [])
+                foreach (var output in unit == ProductionTargetUnit.AggregateProductItems || recipe.Definition?.IsFiremakingEventAcquisition == true
+                             ? [] : estimate.Outputs ?? [])
                 {
                     var excess = output.Quantity - (unit is ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems &&
                         output.ItemId == material.Id ? shortage : 0);

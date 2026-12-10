@@ -10,7 +10,12 @@ namespace MasterPlanner.Core;
 public sealed record ThievingLootRow(string ItemId, int Weight, int Minimum, int Maximum, decimal SellValue);
 public sealed record ThievingOdds(decimal ConditionalOnSuccess, decimal PerAttempt);
 public sealed record ThievingStageOdds(decimal PerSuccessfulStage, decimal? PerAttempt);
-public sealed record ThievingLockpickSupply(string ItemId, long Equipped);
+public sealed record ThievingLockpickSupply(string ItemId, long Equipped)
+{
+    public double Preservation { get; init; }
+    public long Required(long attempts) => attempts == 0 ? 0 :
+        Math.Max(1, (long)decimal.Ceiling(attempts * (1 - (decimal)Preservation)));
+}
 public sealed record ThievingHeist(int? MaxStages, int CurrentStage, double? SkipChance, decimal? CompletionGold);
 public sealed record ThievingItemYield(decimal? PerSuccess, decimal? PerCompletion)
 {
@@ -21,6 +26,9 @@ public sealed record ThievingCycle(double? Success, double? Interval, double? St
     double? DamageAvoidance, int Damage, decimal? GoldPerSuccess, bool SameAreaRewardsUnresolved,
     string Location, ThievingOdds? RareItemOdds, ThievingLockpickSupply? Lockpicks) : GatheringCycle
 {
+    public ThievingTraining.Method? Training { get; init; }
+    public ThievingTraining.Method? TrainingWithoutDoubling { get; init; }
+    public bool HasSameAreaRewards { get; init; }
     public bool FailureCanDamage => Success != 1 && Damage > 0 && DamageAvoidance is not 1;
     public ThievingHeist? Heist { get; init; }
     public decimal? CompletionItemOdds { get; init; }
@@ -28,8 +36,80 @@ public sealed record ThievingCycle(double? Success, double? Interval, double? St
     public ThievingItemYield? ItemYieldWithoutDoubling { get; init; }
 }
 
+public sealed record ThievingPickpocketRewards(double? Success, double? CurrencyChance, long MinimumGp, long MaximumGp,
+    double? CommonChance, IReadOnlyList<ThievingLootRow> Common, double? RareChance, IReadOnlyList<ThievingLootRow> Rare,
+    double? Fortune, double? Doubling)
+{
+    public decimal? Gold => ThievingRewards.GoldPerSuccess(CurrencyChance, MinimumGp, MaximumGp,
+        CommonChance, Common, RareChance, Rare, Fortune, Doubling);
+
+    public decimal? Quantity(string itemId, bool doubling) =>
+        ThievingRewards.ItemQuantity(itemId, CommonChance, Common, Fortune, doubling ? Doubling : 0) +
+        ThievingRewards.ItemQuantity(itemId, RareChance, Rare, Fortune, doubling ? Doubling : 0);
+
+    public decimal? Receipt(string itemId)
+    {
+        var common = ThievingRewards.ItemReceiptChance(itemId, CommonChance, Common, Fortune);
+        var rare = ThievingRewards.ItemReceiptChance(itemId, RareChance, Rare, Fortune);
+        return common + rare - common * rare;
+    }
+
+    public IEnumerable<string> Items => Common.Concat(Rare).Where(row => row.Maximum > 0).Select(row => row.ItemId);
+}
+
 public static class ThievingRewards
 {
+    public static decimal? WithSecondaryValue(decimal? primary, double? proc,
+        IReadOnlyList<ThievingPickpocketRewards> secondary, Func<ThievingPickpocketRewards, decimal?> value)
+    {
+        if (secondary.Count == 0 || proc == 0)
+            return primary;
+        if (!Probability(proc))
+            return null;
+        decimal extra = 0;
+        foreach (var target in secondary)
+        {
+            if (Weighted(target, value) is not { } contribution)
+                return null;
+            extra += contribution;
+        }
+        return primary + (decimal)proc!.Value * extra;
+    }
+
+    public static decimal? WithSecondaryReceipt(decimal? primary, double? proc,
+        IReadOnlyList<ThievingPickpocketRewards> secondary, string itemId)
+    {
+        if (secondary.Count == 0 || proc == 0)
+            return primary;
+        if (!Probability(proc))
+            return null;
+
+        decimal noSecondaryReceipt = 1;
+        foreach (var target in secondary)
+        {
+            if (Weighted(target, reward => reward.Receipt(itemId)) is not { } hit)
+                return null;
+            noSecondaryReceipt *= 1 - hit;
+        }
+        // The secondary rolls share one proc. The primary receipt is outside that gate.
+        return primary + (1 - primary) * (decimal)proc!.Value * (1 - noSecondaryReceipt);
+    }
+
+    public static ThievingOdds? AttemptOdds(decimal? conditional, double? success) =>
+        conditional is >= 0 and <= 1 && Probability(success)
+            ? new(conditional.Value, conditional.Value * (decimal)success!.Value)
+            : null;
+
+    private static decimal? Weighted(ThievingPickpocketRewards target, Func<ThievingPickpocketRewards, decimal?> value)
+    {
+        if (target.Success == 0)
+            return 0;
+        var reward = value(target);
+        if (reward == 0)
+            return 0;
+        return Probability(target.Success) ? (decimal)target.Success!.Value * reward : null;
+    }
+
     public static bool IsOrdinarySource(int stages, bool questOnly) => stages == 1 && !questOnly;
 
     public static bool IsHeistSource(int stages, bool heistType, bool questOnly) =>

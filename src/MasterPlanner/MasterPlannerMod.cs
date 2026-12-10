@@ -11,12 +11,19 @@ public sealed class MasterPlannerMod : IMod
     public void OnLoad(ModContext context)
     {
         var plan = new MasteryPlan(context);
+        var astrology = new AstrologyNodeTiming(context);
+        astrology.Start();
+        var thieving = new ThievingSessionWindow(context);
+        thieving.Start();
         var monitor = new CharacterMonitor(context, (_, _) =>
         {
             NativeResourceCatalog.Invalidate();
             plan.Clear();
+            thieving.Close();
         }, (game, state) =>
         {
+            astrology.Refresh(state == CharacterState.Loaded);
+            thieving.Refresh(state == CharacterState.Loaded);
             switch (state)
             {
                 case CharacterState.Loaded:

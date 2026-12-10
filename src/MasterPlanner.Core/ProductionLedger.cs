@@ -44,6 +44,7 @@ public static partial class ProductionChainCalculator
         public ImmutableDictionary<string, FarmingHerbSchedule.PatchUse>? FarmPatches { get; init; }
         public ImmutableDictionary<Material, FarmingHerbSchedule.Work>? SupplyWork { get; init; }
         public ImmutableDictionary<string, decimal>? Produced { get; init; }
+        public ImmutableDictionary<string, decimal>? ProjectedOvergrowth { get; init; }
 
         public static Allocations Empty { get; } = new(ImmutableDictionary<Material, Stock>.Empty,
             ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
@@ -59,12 +60,15 @@ public static partial class ProductionChainCalculator
             Same(Ledger.Stock, other.Ledger.Stock) && Same(Ledger.Purchases, other.Ledger.Purchases) &&
             Same(Ledger.Overgrowth, other.Ledger.Overgrowth) && Same(Ledger.EquippedSupplies, other.Ledger.EquippedSupplies) &&
             ReferenceEquals(Ledger.FarmPatches, other.Ledger.FarmPatches) && ReferenceEquals(Ledger.SupplyWork, other.Ledger.SupplyWork) &&
+            (ReferenceEquals(Ledger.ProjectedOvergrowth, other.Ledger.ProjectedOvergrowth) ||
+                Ledger.ProjectedOvergrowth is { } growth && other.Ledger.ProjectedOvergrowth is { } otherGrowth && Same(growth, otherGrowth)) &&
             (ReferenceEquals(Ledger.Produced, other.Ledger.Produced) || Ledger.Produced is { } left &&
                 other.Ledger.Produced is { } right && Same(left, right));
         public override bool Equals(object? obj) => obj is AllocationCheckpointKey other && Equals(other);
         public override int GetHashCode() => HashCode.Combine(Hash(Ledger.Stock), Hash(Ledger.Purchases),
             Hash(Ledger.Overgrowth), Hash(Ledger.EquippedSupplies), Ledger.FarmPatches, Ledger.SupplyWork,
-            Ledger.Produced is { } produced ? Hash(produced) : 0);
+            Ledger.Produced is { } produced ? Hash(produced) : 0,
+            Ledger.ProjectedOvergrowth is { } growth ? Hash(growth) : 0);
 
         private static bool Same<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> left, IReadOnlyDictionary<TKey, TValue> right)
             where TKey : notnull => ReferenceEquals(left, right) || left.Count == right.Count && left.All(entry =>

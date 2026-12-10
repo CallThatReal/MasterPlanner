@@ -57,21 +57,30 @@ try {
     }
     finally { $stream.Dispose() }
 
-    $zip = [IO.Compression.ZipFile]::OpenRead($staged)
+    $verifiedStream = [IO.File]::Open($staged, 'Open', 'Read', 'Read')
     try {
-        if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected archive entry count.' }
-        foreach ($file in $files) {
-            $entry = $zip.GetEntry("mods/$AddonName/$($file.Name)")
-            if ($null -eq $entry) { throw "Archive is missing $($file.Name)." }
-            $entryStream = $entry.Open()
-            try { $hash = (Get-FileHash -InputStream $entryStream -Algorithm SHA256).Hash }
-            finally { $entryStream.Dispose() }
-            if ($hash -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
-                throw "Archive hash mismatch for $($file.Name)."
+        $zip = [IO.Compression.ZipArchive]::new($verifiedStream, [IO.Compression.ZipArchiveMode]::Read, $true)
+        try {
+            if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected archive entry count.' }
+            foreach ($file in $files) {
+                $entry = $zip.GetEntry("mods/$AddonName/$($file.Name)")
+                if ($null -eq $entry) { throw "Archive is missing $($file.Name)." }
+                $entryStream = $entry.Open()
+                try { $hash = (Get-FileHash -InputStream $entryStream -Algorithm SHA256).Hash }
+                finally { $entryStream.Dispose() }
+                if ($hash -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
+                    throw "Archive hash mismatch for $($file.Name)."
+                }
             }
         }
+        finally { $zip.Dispose() }
+
+        if ($Version) {
+            $verifiedStream.Position = 0
+            $digest = (Get-FileHash -InputStream $verifiedStream -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
     }
-    finally { $zip.Dispose() }
+    finally { $verifiedStream.Dispose() }
 
     if ([IO.File]::Exists($destination)) {
         [IO.File]::Replace($staged, $destination, [System.Management.Automation.Language.NullString]::Value)
@@ -80,6 +89,7 @@ try {
         [IO.File]::Move($staged, $destination)
     }
     Write-Output "Packaged and verified artifacts/$AddonName-$suffix.zip"
+    if ($digest) { Write-Output "SHA-256: $digest" }
 }
 finally {
     if ($stagedCreated) { [IO.File]::Delete($staged) }

@@ -14,7 +14,7 @@ using MasterPlanner.Core;
 
 namespace MasterPlanner;
 
-internal static class ThievingReader
+internal static partial class ThievingReader
 {
     internal static IEnumerable<ThievingRecipe> Eligible(ThievingActionComponent action) =>
         action.Config.Recipes.Where(recipe =>
@@ -29,46 +29,84 @@ internal static class ThievingReader
         ThievingRewards.HasRareItem(itemId, (IsHeist(recipe) ? recipe.CompletionDropTable : recipe.RareDropTable)
             .Items.Select(row => (row.Item.Id, row.Weight)));
 
+    internal static bool IsRareItemSource(ThievingActionComponent action, ThievingRecipe recipe, string itemId) =>
+        IsRareItemSource(recipe, itemId) || SecondaryTargets(action, recipe, SameAreaChance(action, recipe)).Any(other =>
+            other.Stats?.SuccessChance?.Value != 0 &&
+            other.Recipe.CommonDropTable.Items.Concat(other.Recipe.RareDropTable.Items)
+                .Any(row => row.Item.Id == itemId && row.Weight > 0 && row.MaxQuantity > 0));
+
+    private static double? SameAreaChance(ThievingActionComponent action, ThievingRecipe recipe) =>
+        recipe.RecipeType.Id == "MelvorBase:NPC"
+            ? FishingBaitReader.Total(action.ActiveRecipes.GetValueOrDefault(recipe)?.Stats?.SameAreaPickpocketChance)
+            : 0;
+
+    private static ThievingPickpocketRewards[] SecondaryRewards(ThievingActionComponent action, ThievingRecipe primary, double? chance) =>
+        SecondaryTargets(action, primary, chance).Select(other => PickpocketRewards(other.Recipe, other.Stats)).ToArray();
+
+    private static IEnumerable<ActiveThievingRecipe> SecondaryTargets(ThievingActionComponent action, ThievingRecipe primary, double? chance)
+    {
+        if (chance is not (> 0 and <= 1) || primary.RecipeType.Id != "MelvorBase:NPC" ||
+            !action.ActiveLocations.TryGetValue(primary.Category, out var location))
+            return [];
+
+        // The native proc iterates this active location and checks these two recipe groups before rolling success.
+        return location.Recipes.Where(other => !ReferenceEquals(other.Recipe, primary) &&
+                ReferenceEquals(other.Recipe.RecipeType, primary.RecipeType) &&
+                other.Recipe.Requirements.AreMet && other.Recipe.DisplayRequirements?.AreMet != false);
+    }
+
+    private static ThievingPickpocketRewards PickpocketRewards(ThievingRecipe recipe, ThievingActionStats? stats)
+    {
+        var currency = stats?.CurrencyReward?.Value;
+        var gp = currency?.Currency.Id == "MelvorBase:GoldPieces";
+        return new(stats?.SuccessChance?.Value,
+            gp ? stats?.CurrencyLootChance?.Value : stats is null ? null : 0,
+            gp ? currency!.MinQuantity : 0, gp ? currency!.MaxQuantity : 0,
+            stats?.CommonLootChance?.Value, Rows(recipe.CommonDropTable.Items),
+            stats?.RareLootChance?.Value, Rows(recipe.RareDropTable.Items),
+            stats?.Fortune?.Value, FishingBaitReader.Total(stats?.DoublingChance));
+    }
+
     private static bool IsHeist(ThievingRecipe recipe) => recipe.RecipeType.Id == "MelvorBase:Heist" && recipe.Stages > 1;
 
     internal static IEnumerable<GatheringActivitySnapshot> ReadAcquisition(ThievingEntity skill)
     {
+        var finiteBoost = HasFiniteBoost(skill);
         foreach (var recipe in Eligible(skill.Action))
         {
             var isHeist = IsHeist(recipe);
-            var common = Rows(recipe.CommonDropTable.Items);
-            var rare = Rows(recipe.RareDropTable.Items);
             var completion = isHeist ? Rows(recipe.CompletionDropTable.Items) : [];
             var requirements = ArtisanRecipeReader.ReadRequirements(Requirements(recipe));
             skill.Action.ActiveRecipes.TryGetValue(recipe, out var wrapper);
             var stats = wrapper?.Stats;
-            var cycle = stats is null ? null : ReadCycle(skill, recipe, stats, null, isHeist, acquisition: true);
-            var fortune = stats?.Fortune?.Value;
-            var doubling = FishingBaitReader.Total(stats?.DoublingChance);
-            foreach (var itemId in common.Concat(rare).Concat(completion).Where(row => row.Maximum > 0)
-                .Select(row => row.ItemId).Distinct(StringComparer.Ordinal))
+            var primary = PickpocketRewards(recipe, stats);
+            var proc = SameAreaChance(skill.Action, recipe);
+            var secondary = SecondaryRewards(skill.Action, recipe, proc);
+            var cycle = stats is null ? null : ReadCycle(skill, recipe, stats, null, isHeist, primary, proc, secondary,
+                acquisition: true);
+            foreach (var itemId in primary.Items.Concat(completion.Where(row => row.Maximum > 0).Select(row => row.ItemId))
+                .Concat(secondary.Where(reward => reward.Success != 0).SelectMany(reward => reward.Items)).Distinct(StringComparer.Ordinal))
             {
-                var yield = cycle is null ? null : new ThievingItemYield(
-                    ThievingRewards.ItemQuantity(itemId, stats?.CommonLootChance?.Value, common, fortune, doubling) +
-                    ThievingRewards.ItemQuantity(itemId, stats?.RareLootChance?.Value, rare, fortune, doubling),
-                    ThievingRewards.ItemQuantity(itemId, 1, completion, fortune, doubling))
-                {
-                    FirstDrop = new(ReceiptOnSuccess(itemId), ThievingRewards.ItemReceiptChance(itemId, 1, completion, fortune))
-                };
-                decimal? ReceiptOnSuccess(string id)
-                {
-                    var commonChance = ThievingRewards.ItemReceiptChance(id, stats?.CommonLootChance?.Value, common, fortune);
-                    var rareChance = ThievingRewards.ItemReceiptChance(id, stats?.RareLootChance?.Value, rare, fortune);
-                    return commonChance + rareChance - commonChance * rareChance;
-                }
+                var firstDrop = new ThievingItemReceipt(
+                    ThievingRewards.WithSecondaryReceipt(primary.Receipt(itemId), proc, secondary, itemId),
+                    ThievingRewards.ItemReceiptChance(itemId, 1, completion, primary.Fortune));
+                ThievingItemYield Yield(bool doubling) => new(
+                    ThievingRewards.WithSecondaryValue(primary.Quantity(itemId, doubling), proc, secondary,
+                        reward => reward.Quantity(itemId, doubling)),
+                    ThievingRewards.ItemQuantity(itemId, 1, completion, primary.Fortune, doubling ? primary.Doubling : 0))
+                    { FirstDrop = firstDrop };
+
                 yield return new(recipe.Id, itemId, requirements?.AreMet != false, null, null, null, null,
                     cycle is null ? null : cycle with
                     {
-                        ItemYield = yield,
-                        ItemYieldWithoutDoubling = new ThievingItemYield(
-                            ThievingRewards.ItemQuantity(itemId, stats?.CommonLootChance?.Value, common, fortune, 0) +
-                            ThievingRewards.ItemQuantity(itemId, stats?.RareLootChance?.Value, rare, fortune, 0),
-                            ThievingRewards.ItemQuantity(itemId, 1, completion, fortune, 0)) { FirstDrop = yield?.FirstDrop },
+                        ItemYield = Yield(true),
+                        ItemYieldWithoutDoubling = Yield(false),
+                        Training = !isHeist && finiteBoost
+                            ? ReadTraining(skill, recipe, stats!, skill.Experience.Level, skill.Experience.Level, null,
+                                cycle.Lockpicks, itemId) : null,
+                        TrainingWithoutDoubling = !isHeist && finiteBoost
+                            ? ReadTraining(skill, recipe, stats!, skill.Experience.Level, skill.Experience.Level, null,
+                                cycle.Lockpicks, itemId, doubling: false) : null,
                         Heist = isHeist ? new(stats?.MaxStages?.Value, 0, FishingBaitReader.Total(stats?.SkipStageChance), null) : null
                     })
                 {
@@ -81,13 +119,13 @@ internal static class ThievingReader
         }
     }
 
-    internal static IEnumerable<GatheringActivitySnapshot> Read(ThievingEntity skill, string? rareItemId, string? selected)
+    internal static IEnumerable<GatheringActivitySnapshot> Read(ThievingEntity skill, string? rareItemId, string? selected, bool evaluateAll = false)
     {
         foreach (var recipe in Eligible(skill.Action))
         {
             var requirements = ArtisanRecipeReader.ReadRequirements(Requirements(recipe));
             skill.Action.ActiveRecipes.TryGetValue(recipe, out var wrapper);
-            var cycle = recipe.Id == selected ? ReadObjectiveCycle(skill, recipe, wrapper, rareItemId) : null;
+            var cycle = evaluateAll || recipe.Id == selected ? ReadObjectiveCycle(skill, recipe, wrapper, rareItemId) : null;
             yield return new(recipe.Id, rareItemId ?? "", requirements?.AreMet != false, null, null, null, null,
                 cycle)
             {
@@ -101,8 +139,8 @@ internal static class ThievingReader
 
     internal sealed record EquipmentOdds(ThievingCycle Cycle, bool IsCommonStage, ThievingStageOdds? StageOdds);
 
-    internal static bool IsEquipmentItemSource(ThievingRecipe recipe, string itemId) =>
-        IsRareItemSource(recipe, itemId) || IsCommonStageSource(recipe, itemId);
+    internal static bool IsEquipmentItemSource(ThievingActionComponent action, ThievingRecipe recipe, string itemId) =>
+        IsRareItemSource(action, recipe, itemId) || IsCommonStageSource(recipe, itemId);
 
     private static bool IsCommonStageSource(ThievingRecipe recipe, string itemId) =>
         IsHeist(recipe) && recipe.CommonDropTable.Items.Any(row =>
@@ -127,7 +165,10 @@ internal static class ThievingReader
         var stats = wrapper?.Stats;
         var isHeist = IsHeist(recipe);
         var completion = isHeist ? Rows(recipe.CompletionDropTable.Items) : [];
-        var cycle = stats is not null ? ReadCycle(skill, recipe, stats, rareItemId, isHeist) :
+        var proc = SameAreaChance(skill.Action, recipe);
+        var secondary = SecondaryRewards(skill.Action, recipe, proc);
+        var cycle = stats is not null ? ReadCycle(skill, recipe, stats, rareItemId, isHeist,
+            PickpocketRewards(recipe, stats), proc, secondary) :
             new ThievingCycle(null, null, null, null, null, recipe.Damage, null, false,
                 recipe.Category.DisplayName.Text, null, null);
         if (isHeist)
@@ -149,25 +190,38 @@ internal static class ThievingReader
             recipe.Category?.DisplayRequirements];
 
     private static ThievingCycle ReadCycle(ThievingEntity skill, ThievingRecipe recipe, ThievingActionStats stats,
-        string? rareItemId, bool isHeist, bool acquisition = false)
+        string? rareItemId, bool isHeist, ThievingPickpocketRewards primary, double? proc,
+        IReadOnlyList<ThievingPickpocketRewards> secondary, bool acquisition = false)
     {
         var access = recipe.AccessRequirements?.Conditions.OfType<ToolbeltItemEquippedCondition>().ToArray() ?? [];
         var lockpick = access.FirstOrDefault(condition => condition.Item.Id == "MelvorBase:Lockpick");
         // Native chest requirements offer lockpicks or a reusable key in the same tool slot.
         var picks = lockpick is not null && !access.Any(condition => condition != lockpick && condition.IsMet)
-            ? new ThievingLockpickSupply(lockpick.Item.Id, skill.Toolbelt.GetEquippedQuantity(lockpick.Item)) : null;
-        var currency = stats.CurrencyReward?.Value;
+            ? LockpickSupply(skill, lockpick.Item) : null;
         var success = stats.SuccessChance?.Value;
-        var sameArea = FishingBaitReader.Total(stats.SameAreaPickpocketChance);
-        return new(success, stats.Interval?.Value, stats.StunInterval?.Value, FishingBaitReader.Total(stats.StunAvoidanceChance),
-            FishingBaitReader.Total(stats.DamageAvoidanceChance), recipe.Damage,
-            !acquisition && rareItemId is null && currency?.Currency.Id == "MelvorBase:GoldPieces" ? ThievingRewards.GoldPerSuccess(
-                stats.CurrencyLootChance?.Value, currency.MinQuantity, currency.MaxQuantity,
-                stats.CommonLootChance?.Value, Rows(recipe.CommonDropTable.Items), stats.RareLootChance?.Value,
-                Rows(recipe.RareDropTable.Items), stats.Fortune?.Value, FishingBaitReader.Total(stats.DoublingChance)) : null,
-            sameArea != 0, recipe.Category.DisplayName.Text,
-            rareItemId is null || isHeist ? null : ThievingRewards.RareOdds(rareItemId, success, stats.RareLootChance?.Value,
-                Rows(recipe.RareDropTable.Items)), picks);
+        var gold = !acquisition && rareItemId is null
+            ? secondary.Count > 0 ? ThievingRewards.WithSecondaryValue(primary.Gold, proc, secondary, reward => reward.Gold)
+                : stats.CurrencyReward?.Value?.Currency.Id == "MelvorBase:GoldPieces" ? primary.Gold : null
+            : null;
+        ThievingOdds? odds = null;
+        if (!isHeist && rareItemId is { } item)
+        {
+            if (secondary.Any(reward => reward.Success != 0 && reward.Items.Contains(item, StringComparer.Ordinal)))
+                odds = ThievingRewards.AttemptOdds(
+                    ThievingRewards.WithSecondaryReceipt(primary.Receipt(item), proc, secondary, item), success);
+            else
+                odds = ThievingRewards.RareOdds(item, success, primary.RareChance, primary.Rare);
+        }
+
+        return new(success, RoundTicks(stats.Interval?.Value), RoundTicks(stats.StunInterval?.Value), FishingBaitReader.Total(stats.StunAvoidanceChance),
+            FishingBaitReader.Total(stats.DamageAvoidanceChance), recipe.Damage, gold,
+            proc is not (>= 0 and <= 1), recipe.Category.DisplayName.Text, odds, picks)
+            {
+                HasSameAreaRewards = secondary.Count > 0,
+                Training = !acquisition && rareItemId is null && HasFiniteBoost(skill)
+                    ? ReadTraining(skill, recipe, stats, skill.Experience.Level, skill.Experience.Level, gold, picks)
+                    : null
+            };
     }
 
     private static ThievingLootRow[] Rows(IEnumerable<WeightedItemDrop> drops) => drops.Where(drop => drop.Weight > 0)

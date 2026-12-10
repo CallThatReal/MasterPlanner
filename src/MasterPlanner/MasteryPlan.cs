@@ -59,12 +59,13 @@ namespace MasterPlanner;
 
 internal sealed partial class MasteryPlan(ModContext context)
 {
+    private const ulong CheckInterval = CharacterMonitor.PlanRefreshIntervalMilliseconds;
     private SceneTree PlannerTree => context.Tree;
     private sealed record Objective(string Title, string? ItemId = null, string? ItemGainedRecipeId = null,
         ICategorizedRecipe<RecipeCategory>[]? Recipes = null, bool ShowRecipeChoice = false,
         GatheringObjective? Gathering = null, AgilityLevelObjective? AgilityLevel = null, EquipmentObjective? Equipment = null,
         int? FiremakingLevel = null, int? CookingLevel = null, bool CookingGold = false, int? SmithingLevel = null, bool SmithingGold = false, bool SmithingCompletion = false, int? StepArtisanLevel = null, bool StepArtisanRanking = false,
-        HuntingDiscoveryObjective? HuntingDiscovery = null, int? HuntingLevel = null);
+        HuntingDiscoveryObjective? HuntingDiscovery = null, int? HuntingLevel = null, int? AstrologyLevel = null, int? ThievingLevel = null);
     private sealed record EquipmentObjective(Item Item, EquipmentMastery.Acquisition Route)
     {
         internal bool ShopOnly => Route == EquipmentMastery.Acquisition.Shop;
@@ -98,7 +99,6 @@ internal sealed partial class MasteryPlan(ModContext context)
     private const string PercentPath = "MainContainer/HBoxContainer2/PercentProgress";
     private const string ObjectivePath = "MainContainer/UpperMargins/HBoxContainer/VBoxContainer/GoalDescription";
     private const string RuneGoalCategoryId = "MelvorBase:RunecraftingRunes";
-    private const ulong CheckInterval = 30_000;
     private static readonly Vector2 ProductionWindowSize = new(450, 650);
 
     private readonly Dictionary<string, PlanButton> _buttons = new(StringComparer.Ordinal);
@@ -362,7 +362,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                         FindFiremakingRecipes(task).Any() || FindValueRecipes(task).Any() || IsGatheringGoal(task) ||
                         ReadThievingObjective(task) is not null || ReadHuntingDiscoveryObjective(task) is not null || ReadAgilityObjective(task) is not null ||
                         ReadWoodcuttingLevelObjective(task) is not null || ReadFiremakingLevelObjective(task) is not null || ReadCookingLevelObjective(task) is not null || ReadSmithingLevelObjective(task) is not null || ReadStepArtisanLevelObjective(task) is not null ||
-                        ReadFishingLevelObjective(task) is not null || ReadHuntingLevelObjective(task) is not null || ReadMiningLevelObjective(task) is not null || ReadMiningGeodeObjective(task) is not null ||
+                        ReadThievingLevelObjective(task) is not null || ReadAstrologyLevelObjective(task) is not null || ReadFishingLevelObjective(task) is not null || ReadHuntingLevelObjective(task) is not null || ReadMiningLevelObjective(task) is not null || ReadMiningGeodeObjective(task) is not null ||
                         ReadWoodcuttingStickObjective(task) is not null ||
                         FindArtisanItemObjective(task) is not null)
                         yield return (id, view, IsComplete(task, equipment));
@@ -718,7 +718,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             }
 
             if ((ReadThievingObjective(task) ?? ReadHuntingDiscoveryObjective(task) ?? ReadAgilityObjective(task) ?? ReadWoodcuttingLevelObjective(task) ?? ReadFiremakingLevelObjective(task) ??
-                 ReadFishingLevelObjective(task) ?? ReadHuntingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadStepArtisanLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
+                 ReadThievingLevelObjective(task) ?? ReadAstrologyLevelObjective(task) ?? ReadFishingLevelObjective(task) ?? ReadHuntingLevelObjective(task) ?? ReadCookingLevelObjective(task) ?? ReadSmithingLevelObjective(task) ?? ReadStepArtisanLevelObjective(task) ?? ReadMiningLevelObjective(task) ?? ReadMiningGeodeObjective(task) ??
                  ReadWoodcuttingStickObjective(task) ??
                  ReadGatheringObjective(task) ?? ReadObjective(task)) is not { } objective)
                 return;
@@ -743,6 +743,16 @@ internal sealed partial class MasteryPlan(ModContext context)
                 _selectedRecipe = Math.Max(0, Array.FindIndex(gathering.Choices,
                     choice => FindGatheringActivity(activities, gathering, choice) is
                         { IsAvailable: true, IsHidden: false, HasLiveWrapper: true }));
+                if (gathering is { SkillId: "MelvorBase:Thieving" } &&
+                    (gathering.Unit == "GP" || gathering.RareItemId is not null) &&
+                    game.Entities.TryGetObjectById(gathering.SkillId, out var thievingEntity) &&
+                    thievingEntity is ThievingEntity thieving)
+                {
+                    var candidates = ThievingReader.Read(thieving, gathering.RareItemId, null, evaluateAll: true).ToArray();
+                    var ranked = RankKoThieving(gathering, task, candidates);
+                    if (ranked >= 0)
+                        _selectedRecipe = ranked;
+                }
                 if (gathering.Unit == "marks" && ReadObjectiveProgress(task) is var (current, required) &&
                     MasteryCompletion.RemainingQuantity(current, required) is > 0 and var remaining)
                 {
@@ -1678,6 +1688,17 @@ internal sealed partial class MasteryPlan(ModContext context)
             _nextCheck = Time.GetTicksMsec() + CheckInterval;
             window.SetRefreshVisible(true);
             window.SetRefreshEnabled(true);
+            if (selection.Objective.ThievingLevel is { } thievingLevel)
+            {
+                RefreshThievingLevel(game, selection.Task, thievingLevel, view);
+                return;
+            }
+
+            if (selection.Objective.AstrologyLevel is { } astrologyLevel)
+            {
+                RefreshAstrologyLevel(game, selection.Task, astrologyLevel, view);
+                return;
+            }
             if (selection.Objective.HuntingLevel is { } huntingLevel)
             {
                 RefreshHuntingLevel(game, selection.Task, huntingLevel);
@@ -2039,7 +2060,7 @@ internal sealed partial class MasteryPlan(ModContext context)
 
         Objective? RareItem(ThievingActionComponent action, Item item, double required) =>
             Make(action, "items", $"Steal {item.DisplayName.GetPluralText(required == 1 ? 1 : 2)}",
-                recipe => ThievingReader.IsRareItemSource(recipe, item.Id), item.Id);
+                recipe => ThievingReader.IsRareItemSource(action, recipe, item.Id), item.Id);
 
         Objective? Make(ThievingActionComponent action, string unit, string title, Func<ThievingRecipe, bool> eligible,
             string? itemId = null)
@@ -2400,7 +2421,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         if (objective.Route is EquipmentMastery.Acquisition.MixedLoot or EquipmentMastery.Acquisition.ThievingLoot)
         {
             foreach (var skill in game.Entities.GetAllObjects().OfType<ThievingEntity>())
-            foreach (var recipe in ThievingReader.Eligible(skill.Action).Where(recipe => ThievingReader.IsEquipmentItemSource(recipe, item.Id)))
+            foreach (var recipe in ThievingReader.Eligible(skill.Action).Where(recipe => ThievingReader.IsEquipmentItemSource(skill.Action, recipe, item.Id)))
             {
                 var requirements = ThievingReader.ReadSourceRequirements(recipe);
                 yield return new(new($"thieving:{recipe.Id}", recipe.DisplayName.Text, recipe.Category.DisplayName.Text,
@@ -2810,6 +2831,12 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private static (double? Current, double? Required) ReadObjectiveProgress(ActiveMasteryGuildTask task)
     {
+        if (task.ConditionGoal is LevelCondition { Component: ExperienceComponent thieving } &&
+            ReadThievingLevelObjective(task)?.ThievingLevel is { } thievingTarget)
+            return (thieving.Level, thievingTarget);
+        if (task.ConditionGoal is LevelCondition { Component: ExperienceComponent astrology } &&
+            ReadAstrologyLevelObjective(task)?.AstrologyLevel is { } astrologyTarget)
+            return (astrology.Level, astrologyTarget);
         if (task.ConditionGoal is LevelCondition { Component.Entity: HuntingEntity hunting } huntingLevel &&
             ReferenceEquals(huntingLevel.Component, hunting.Experience))
             return (hunting.Experience.Level, huntingLevel.Level);

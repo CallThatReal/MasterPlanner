@@ -17,11 +17,13 @@ internal static class GatheringCalculator
         public long BaitRequired { get; init; }
         public long? HuntingPotionCharges { get; init; }
         public long OvergrowthSpent { get; init; }
+        public decimal ProjectedOvergrowthSpent { get; init; }
         public long? MiningHitsRequired { get; init; }
         internal double? MiningExpectedHits { get; init; }
         internal long MiningDosesUsed { get; init; }
         internal MiningRewardPhases? MiningPhases { get; init; }
         public bool IsApproximate { get; init; }
+        internal IReadOnlyList<(ThievingTraining.Supply Supply, long Used)> ThievingSupplies { get; init; } = [];
         internal decimal? DependableOutput { get; init; }
         internal DiscreteRewardStoppingTime.Bounds? FishingMilliseconds { get; init; }
         public double? AgilityPaidEntries { get; init; }
@@ -144,6 +146,10 @@ internal static class GatheringCalculator
             }
             if (firstDropAttempts is not (> 0 and <= long.MaxValue))
                 return Unavailable("Expected attempts for the first Thieving item are unavailable.");
+            if (cycle.Training is { } firstTraining)
+                return ThievingTraining.Complete(firstTraining, target, gp: false, firstDrop: true) is { } firstForecast
+                    ? FromForecast(firstTraining, firstForecast, 1)
+                    : Unavailable("The Thieving drop cannot be fully estimated after supply depletion.");
             var firstDuration = GetDuration(interval, (double)firstDropAttempts.Value, 1);
             if (firstDuration is null)
                 gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
@@ -180,6 +186,9 @@ internal static class GatheringCalculator
             var expectedAttempts = (double)(first + additional * successes) / cycle.Success.Value;
             if (expectedAttempts >= (double)long.MaxValue)
                 return Unavailable("The heist forecast exceeds the supported range.");
+            if (!conservative && cycle.Training is { } heistTraining &&
+                ThievingTraining.Complete(heistTraining, first + additional * successes, gp: false) is { } heistForecast)
+                return FromForecast(heistTraining, heistForecast, firstYield + additional * fullYield);
             var heistDuration = GetDuration(interval, expectedAttempts, 1);
             if (heistDuration is null)
                 gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
@@ -189,10 +198,26 @@ internal static class GatheringCalculator
         var yield = (decimal)cycle.Success.Value * (itemYield is not null ? itemYield.PerSuccess : goldValue ? cycle.GoldPerSuccess : 1m);
         if (yield is not > 0 || GetCycleCount(target, yield.Value) is not { } attempts)
             return Unavailable("Effective Thieving rewards are unavailable for this target.");
-        var duration = GetDuration(interval, 1, attempts);
+        var ordinaryAttempts = target / yield.Value;
+        var duration = interval is >= 0 and < long.MaxValue / (double)TimeSpan.TicksPerMillisecond &&
+            interval.Value * (double)ordinaryAttempts * TimeSpan.TicksPerMillisecond < (double)long.MaxValue &&
+            (decimal)interval.Value * TimeSpan.TicksPerMillisecond * ordinaryAttempts is >= 0 and < long.MaxValue and var ticks
+                ? TimeSpan.FromTicks((long)decimal.Ceiling(ticks)) : (TimeSpan?)null;
+        if (!conservative && cycle.Training is { } training)
+            return ThievingTraining.Complete(training, target, goldValue, item: itemYield is not null) is { } forecast
+                ? FromForecast(training, forecast, target)
+                : Unavailable("Effective Thieving rewards after supply depletion are unavailable.");
         if (duration is null)
             gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
         return new(attempts, yield * attempts, duration, gaps.AsReadOnly());
+
+        Estimate FromForecast(ThievingTraining.Method training, ThievingTraining.Result forecast, decimal? output) =>
+            new((long)Math.Ceiling(forecast.Attempts), output, TimeSpan.FromMilliseconds(forecast.Milliseconds), gaps.AsReadOnly())
+            {
+                ThievingSupplies = training.Supplies.Zip(forecast.Used)
+                    .Where(pair => !pair.First.Required && pair.Second > 0)
+                    .Select(pair => (pair.First, (long)Math.Ceiling(pair.Second))).ToArray()
+            };
 
         Estimate Unavailable(string reason) => new(null, null, null, [.. gaps, new(activity.ActivityId, reason)]);
     }
@@ -229,6 +254,30 @@ internal static class GatheringCalculator
             ? Math.Min(stacks, GetCycleCount(target, boostedYield.Value) ?? long.MaxValue) : 0;
         var boostedOutput = boostedCuts * boostedYield.Value;
         var remaining = target - boostedOutput;
+        if (!conservative && remaining > 0 && rewards.ProjectedOvergrowth > 0 &&
+            Yield(false, projected: true) is > 0 and var projectedYield)
+        {
+            var projectedCuts = Math.Min(rewards.ProjectedOvergrowth, decimal.Ceiling(remaining / projectedYield));
+            var afterBoost = remaining - projectedCuts * projectedYield;
+            if (afterBoost > 0 && depletedYield <= 0)
+                return Missing("The target cannot be reached with the available Woodcutting rewards.");
+            var additional = decimal.Ceiling(projectedCuts + (afterBoost > 0 ? afterBoost / depletedYield.Value : 0));
+            if (additional > long.MaxValue - boostedCuts)
+                return Missing("The gathering quantity exceeds the supported range.");
+
+            // Fractional expected stack coverage can shorten the expected route, which still schedules whole cuts.
+            projectedCuts = Math.Min(rewards.ProjectedOvergrowth, additional);
+            var projectedDuration = GetDuration(activity.RawHitInterval, hits, boostedCuts + (long)additional);
+            return new Estimate(boostedCuts + (long)additional,
+                boostedOutput + projectedCuts * projectedYield + (additional - projectedCuts) * depletedYield.Value,
+                projectedDuration, projectedDuration is null
+                    ? [new(activity.ActivityId, "Effective Woodcutting duration is unavailable.")] : [])
+            {
+                OvergrowthSpent = boostedCuts,
+                ProjectedOvergrowthSpent = projectedCuts,
+                IsApproximate = true
+            };
+        }
         var depletedCuts = remaining <= 0 ? 0 : depletedYield > 0 ? GetCycleCount(remaining, depletedYield.Value) : null;
         if (depletedCuts is null || depletedCuts > long.MaxValue - boostedCuts)
             return Missing(conservative ? "The target cannot be reached with guaranteed Woodcutting rewards."
@@ -243,7 +292,7 @@ internal static class GatheringCalculator
             IsApproximate = !conservative
         };
 
-        decimal? Yield(bool overgrown)
+        decimal? Yield(bool overgrown, bool projected = false)
         {
             decimal total = 0;
             foreach (var row in rows)
@@ -257,7 +306,15 @@ internal static class GatheringCalculator
                 if (!overgrown && (row.OvergrowthQuantity is not >= 0 || row.OvergrowthQuantity > row.Quantity))
                     return null;
                 var quantity = overgrown ? row.Quantity : row.Quantity - row.OvergrowthQuantity!.Value;
+                if (projected)
+                {
+                    if (row.NewOvergrowthQuantity is not >= 0 || row.NewOvergrowthQuantity > int.MaxValue - quantity)
+                        return null;
+                    quantity += row.NewOvergrowthQuantity.Value;
+                }
                 var doublable = row.Cadence == GatheringRewardCadence.PrimaryProduct ? activity.DoublableYield : quantity;
+                if (projected && row.Cadence == GatheringRewardCadence.PrimaryProduct)
+                    doublable += row.NewOvergrowthQuantity;
                 if (doubling > 0 && (doublable is not >= 0 || doublable > quantity))
                     return null;
                 var opportunities = row.Cadence == GatheringRewardCadence.OnHit ? (decimal)hits!.Value : 1m;

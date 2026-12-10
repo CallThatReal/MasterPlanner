@@ -103,8 +103,27 @@ internal static partial class GatheringSourceReader
             DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
             RawDoubling = stats.DoublingChance?.Total?.Value,
             Cycle = new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
-                stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value) { Rewards = rewards }
+                stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value)
+            {
+                Rewards = rewards,
+                OvergrowthGeneration = includeRewards && tree is not null ? ReadOvergrowthGeneration(tree) : null
+            }
         };
+    }
+
+    private static WoodcuttingOvergrowthGeneration? ReadOvergrowthGeneration(WoodcuttingTree tree)
+    {
+        var application = tree.Stats.OvergrowthStats?.List.FirstOrDefault(entry =>
+            entry.Effect?.Value?.Id == "MelvorBase:BushOvergrowth");
+        if (application?.Effect?.Value is not { AppliesToCategory: { } category } ||
+            application.ApplicationChance?.Total?.Value is not (> 0 and <= 1 and var chance))
+            return null;
+
+        var recipients = tree.Component.Trees.Values.Where(recipient =>
+                ReferenceEquals(recipient.Category, category) && recipient.Recipe.Requirements.AreMet &&
+                recipient.Recipe.DisplayRequirements?.AreMet != false)
+            .Select(recipient => recipient.Recipe.Id).ToArray();
+        return recipients.Length == 0 ? null : new(chance, Array.AsReadOnly(recipients));
     }
 
     private static WoodcuttingRewards ReadWoodcuttingRewards(WoodcuttingRecipe recipe, WoodcuttingTree? tree,
@@ -113,6 +132,9 @@ internal static partial class GatheringSourceReader
         var effect = tree?.ActiveEffects.Values.FirstOrDefault(active =>
             active.Effect.Id == "MelvorBase:BushOvergrowth" && active.StacksLeft > 0);
         var stacks = stats is null ? 0 : effect?.StacksLeft ?? 0;
+        var definition = tree?.Component.Config.OvergrowthEffects.FirstOrDefault(candidate =>
+            candidate.Id == "MelvorBase:BushOvergrowth" && ReferenceEquals(candidate.AppliesToCategory, tree.Category));
+        var futureBonuses = effect?.Bonuses ?? definition?.Bonuses?.CreateModifiers(recipe);
         var primaryQuantity = stats is null ? recipe.Product.Quantity : stats.ProductQuantity?.Value;
         var onHit = stats?.OnHitItemChances;
         var onCut = stats?.OnCutItemChances;
@@ -130,14 +152,14 @@ internal static partial class GatheringSourceReader
 
         void Add(Item item, GatheringRewardCadence cadence, int quantity, double chance, string stat)
         {
-            rows.Add(new(item.Id, cadence, quantity, chance, GoldValue(item), OvergrowthQuantity(item, stat)));
+            var newBonus = ReadBonus(item, stat);
+            rows.Add(new(item.Id, cadence, quantity, chance, GoldValue(item), stacks == 0 ? 0 : newBonus)
+                { NewOvergrowthQuantity = newBonus });
         }
 
-        int? OvergrowthQuantity(Item item, string stat)
+        int? ReadBonus(Item item, string stat)
         {
-            if (stacks == 0)
-                return 0;
-            if (effect?.Bonuses is not { } bonuses)
+            if (futureBonuses is not { } bonuses)
                 return null;
             if (!WoodcuttingActionStats.ModifiableStats.TryGetValue(stat, out var registered))
                 return null;

@@ -77,5 +77,6 @@ public sealed record ArtisanRecipeSnapshot(
     public string? PassiveAcquisitionSource { get; init; }
     public string? SkillId { get; init; }
     public bool IsCookingRecipe { get; init; }
+    public bool IsFiremakingEventAcquisition { get; init; }
     public HerbloreBrewingSnapshot? BaseBrewing { get; init; }
 }

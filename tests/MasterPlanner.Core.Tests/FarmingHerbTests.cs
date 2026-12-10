@@ -285,7 +285,8 @@ internal static partial class ProductionChainTests
         Equal<decimal?>(404, seed.ShortageQuantity);
         Equal("Herbalist", seed.Gathering?.ActivityId);
         Equal<long?>(14_009, seed.Gathering?.CyclesRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(39_925.65), seed.TotalDuration);
+        var seedTicks = (long)decimal.Ceiling(404m * 2_850 * TimeSpan.TicksPerMillisecond / .02884m);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(seedTicks), seed.TotalDuration);
         var previousPolicy = farm with { Patches = patches.Select(patch => patch with { CanHarvestToRelease = false }).ToArray() };
         Equal(Harvest(oxilyme, 18_715, 6, .02884m, previousPolicy).TotalDuration, ox.TotalDuration);
 

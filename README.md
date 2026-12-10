@@ -6,13 +6,14 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.7 supports 1,605 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.34%).
+MasterPlanner V0.4.8 directly supports 1,617 of 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting, Beastcrafting and Herblore skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
 - **Firemaking:** 62 of 63 objectives, including completed burns, item rewards and all six skill-level objectives.
 - **Gold-value objectives:** Supported artisan, gathering and Thieving activities, including automatic Mining, Smithing, Fishing and Cooking recommendations.
-- **Thieving:** Ordinary targets, heists and rare-item acquisition.
+- **Thieving:** Ordinary targets, heists, rare-item acquisition and all six skill-level objectives. The clock beside Loot History opens Thieving Session for eligible NPCs, stalls and chests.
+- **Astrology:** All six skill-level objectives and an estimate for the next minor slot in the native constellation panel.
 - **Agility:** Course completions, Arena tokens, Marks, individual techniques and overall skill levels.
 - **Equipment and toolbelt:** Exact-item acquisition, crafting, purchases, native upgrades, enemy drops and dungeon reward chest contents.
 

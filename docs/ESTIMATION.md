@@ -1,6 +1,6 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.7, which supports 1,605 of 3,253 assigned mastery objectives (49.34%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.8, which directly supports 1,617 of 3,253 assigned mastery objectives (49.71%). An additional 96 Astrology objectives are indirectly supported, for 1,713 combined (52.66%).
 
 ## Contents
 
@@ -26,6 +26,12 @@ Level plans cover 10, 30, 60, 80, 92 and 99. They compare training routes with p
 Supported equipped potions retain their effect on the final dose. Depletion time is estimated, and material budgets use ordinary output. Estimates do not assume unverified Geode Dust benefits. Herblore preparation can include traps for supported Hunting ingredients. Missing timed dependencies or unavailable prerequisites can leave a partial estimate.
 
 Existing Herblore plans can estimate acquisition of eight ordinary herbs using owned patches. They use frozen harvest amounts for ready crops, allow growing crops to finish, and account for manual watering and each patch's selected compost on future plantings. Passive growth can overlap other preparation when supplies and dependencies allow. Required Materials shows harvest, seed and compost needs. Known totals exclude untimed supply acquisition and training needed to unlock crops. Other Farming products and Ranching remain outside this forecast.
+
+## Astrology
+
+The selected constellation's Minor Nodes panel can estimate time to the next Knowledge threshold. The estimate uses effective Knowledge per study, native tick-rounded timing and the remaining time on the active study when applicable. It stays visible while a threshold remains, including when a slot is unspent. Players still unlock nodes manually.
+
+Six Astrology level plans compare eligible constellations by effective XP rate and can switch when Astrology levels open another constellation. Secondary requirements and optional node bonuses use current values. The forecast can account for supported equipped Super Astrology Potion P2-B until its charges run out. Global node, event and pet objectives remain outside direct planner support.
 
 ## General assumptions
 
@@ -96,6 +102,8 @@ Estimated Smithing time accounts for eligible step skips. Supported equipped pot
 
 ## Firemaking
 
+Eligible ordinary Firemaking can supply Fireflies and the three Sightings Logs after the relevant Ameria unlock. These are separate rewards per eligible completed burn. Their lots depend on the native burn interval and are unaffected by ordinary item doubling. Preparation includes known log acquisition and applicable preservation. The forecast does not credit uncertain event rewards as dependable surplus or add support for event-observation objectives.
+
 Firemaking supports 62 of 63 assigned objectives. Exact-burn plans keep the named log and count ordinary and preserved burns once. Item-reward goals use current mastery progress and count actual rewards, including eligible doubling. Recommended Route compares eligible, currently unlocked burn recipes using total estimated time, including acquiring missing logs. Manual choices and locked alternatives remain available. Bonfires are outside supported planning.
 
 Level plans cover 10, 30, 60, 80, 92 and 99. They use current XP, native level thresholds and cap, effective XP per completed action, and whole actions. Excess XP carries across thresholds. The planner can compare fixed recipes with a stock-aware route that switches at eligible unlocks or when stock runs out. It includes eligible ordinary log, lantern and Prayer recipes when effective stats are readable. Unrelated prerequisites retain their current state. The search is bounded and may leave faster routes unexplored.
@@ -105,6 +113,8 @@ The banked-material forecast estimates how high you can level using current supp
 Live Willow burns confirmed fractional XP and equal XP on preserved burns. An observed Mithril Lantern unlocked with unchanged effective stats. Lantern and Prayer XP forecasts use the native calculated award. XP on those actions and during doubled rewards was not independently measured in the diagnostic capture.
 
 ## Woodcutting
+
+With Deedree Major 1, expected Overgrowth from Tree work already in a preparation route can shorten later eligible Bush acquisition. This adds no Tree detour and no dependable material credit.
 
 Woodcutting estimates use the live wrapper's effective maximum tree health, hit interval, primary log yield and modifier chances. The model starts each tree at full health and credits one primary reward per completed cut. Primary log acquisition excludes incidental rewards and starts from full tree health. Gold-value objectives include applicable incidental rewards as described below.
 
@@ -264,15 +274,21 @@ The initial recommendation compares eligible unlocked animals, compatible traps 
 
 The planner covers 58 ordinary target-type objectives, 16 heist-count objectives, six GP objectives with ordinary and heist routes, ordinary rare-item objectives and 20 heist completion-item objectives in v0.11.8. Target-type goals apply both native location and target-type filters. Item goals use the exact reward ID and native progress. Quest-only routes are excluded. Locked routes retain native recipe, location and access requirements, including the lockpick-or-key alternatives.
 
-Timed plans use effective success chance and attempt interval from the live wrapper. Failed attempts add effective stun time weighted by failure chance and stun avoidance. Each ordinary primary success earns one target-count credit. The forecast uses current effective stats, including native distractions, and holds temporary modifiers fixed. It assumes uninterrupted play and does not forecast food, survival, recovery or death.
+Timed plans use effective success chance and attempt interval from the live wrapper. Failed attempts add effective stun time weighted by failure chance and stun avoidance. Each ordinary primary success earns one target-count credit. Native tick rounding applies to attempts and stun. Duration uses unrounded expected attempts. Supported equipped potion and Grappling Hook effects continue through the final charge, then estimates use ordinary rates.
 
 ### Rewards
 
 Currency, common loot and rare loot use independent gates. Each item table selects one weighted row. The model averages the inclusive quantity range after flooring each quantity with Fortune, then applies ordinary item doubling once. Currency uses its effective payout range and does not double. GP mastery credits awarded currency and the base sell value of awarded items.
 
-Ko Major 2 does not add target-count credit. All secondary loot counts for GP, and secondary-item credit is assumed. The available public data does not resolve whether the selected primary target can be rolled again or how secondary success checks work. GP estimates therefore include only the primary target's rewards when Ko may apply, with a visible exclusion. Rare-item odds likewise cover the selected target only.
+Ko Major 2 can add secondary NPC rewards after a successful primary pickpocket. One shared proc gates all other eligible NPCs in the same location and recipe type. Each uses its own success and reward rates. The planner includes these rewards in GP estimates, rare-item odds and recursive acquisition. Secondary-only sources can change recommendations. Secondary attempts add no target completions, XP, damage or stun.
 
 Rare-item plans show source, location, remaining progress, the chance on a successful pickpocket and the chance per attempt. They have no completion timer.
+
+### Skill levels and Thieving Session
+
+Level routes at 10, 30, 60, 80, 92 and 99 reevaluate projected unlocks, Stealth and finite supplies. A bounded expected-food pass carries HP, selected food and equipped charges across stages, reranks after Sushi depletion and identifies supply transitions. Level timing assumes survival and flags conditional lethal hits. Heist XP uses complete-heist averages.
+
+The clock beside Loot History opens Thieving Session for eligible NPCs, stalls and chests at the current location. It shows native opening success chance and estimates XP, Gold Pieces, failures, required supplies and separate preparation. Full-duration Lockpick budgets use manual refills and recognize matching reusable keys. Active time can be shorter than the requested duration when equipped Lockpicks run out or a lethal hit ends the forecast. Food shortages can use recursive preparation. The 95% and 99% food budgets estimate demand. They do not establish survival confidence. Heists, automatic food selection and automatic consumable acquisition are outside Session scope.
 
 ### Lockpicks
 
@@ -292,7 +308,7 @@ Ordinary and heist loot can supply production shortages as incidental sources. E
 
 Recursive branches share equipped and bank Lockpick balances. Each route budgets one pick per expected attempt, rounded up, including failed attempts. Banked picks require manual replenishment and actual usage can exceed the estimate. The planner keeps native access alternatives, including equipped reusable keys. It excludes time spent obtaining or equipping additional picks and leaves missing picks as external supplies.
 
-Only excess of the requested item is credited for later branches. The planner does not plan acquiring Lockpicks as a route prerequisite, assembling or equipping keys, hypothetical equipment bonuses, projected byproduct reuse, new stage reductions or Ko secondary rewards. Standalone mastery item views still show odds without a timer.
+Only excess of the requested item is credited for later branches. The planner does not plan acquiring Lockpicks as a route prerequisite, assembling or equipping keys, hypothetical equipment bonuses, projected byproduct reuse or new stage reductions. Standalone mastery item views still show odds without a timer.
 
 ## Agility
 
