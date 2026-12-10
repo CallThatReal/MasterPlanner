@@ -19,6 +19,8 @@ internal static class Program
         var tests = ProductionModelTests.Cases.Select(test => ($"{typeof(ProductionModelTests).FullName}.{test.Name}", test.Run))
             .Concat(ProductionChainTests.Cases.Select(test => ($"{typeof(ProductionChainTests).FullName}.{test.Name}", test.Run)))
             .Concat(PlanButtonLayoutTests.Cases.Select(test => ($"{typeof(PlanButtonLayoutTests).FullName}.{test.Name}", test.Run)))
+            .Concat(AstrologyStudyTimingTests.Cases.Select(test => ($"{typeof(AstrologyStudyTimingTests).FullName}.{test.Name}", test.Run)))
+            .Concat(ThievingTrainingTests.Cases.Select(test => ($"{typeof(ThievingTrainingTests).FullName}.{test.Name}", test.Run)))
             .Concat(StoppingTimeTests.Cases.Select(test => ($"{typeof(StoppingTimeTests).FullName}.{test.Name}", test.Run)))
             .Where(test =>
         {

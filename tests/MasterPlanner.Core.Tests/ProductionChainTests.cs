@@ -90,6 +90,8 @@ internal static partial class ProductionChainTests
         (nameof(ThievingHeistCountsCompletionsWithPartialProgressSkipsAndStuns), ThievingHeistCountsCompletionsWithPartialProgressSkipsAndStuns),
         (nameof(ThievingHeistValuesOrdinaryAndCompletionLootSeparately), ThievingHeistValuesOrdinaryAndCompletionLootSeparately),
         (nameof(ThievingHeistCompletionItemShowsWeightedOddsWithoutTiming), ThievingHeistCompletionItemShowsWeightedOddsWithoutTiming),
+        (nameof(ThievingKoSharesOneProcAndUsesEachSecondaryRewardProfile), ThievingKoSharesOneProcAndUsesEachSecondaryRewardProfile),
+        (nameof(ThievingKoSecondaryOnlySourceCompetesInRecursiveRanking), ThievingKoSecondaryOnlySourceCompetesInRecursiveRanking),
         (nameof(RecursiveThievingYieldsUseWeightedStageAndCompletionRewards), RecursiveThievingYieldsUseWeightedStageAndCompletionRewards),
         (nameof(RecursiveThievingPreservesAccessAlternativesAndFiniteSupplies), RecursiveThievingPreservesAccessAlternativesAndFiniteSupplies),
         (nameof(RecursiveThievingRollsBackSharedPicksAndRejectsCircularSupply), RecursiveThievingRollsBackSharedPicksAndRejectsCircularSupply),
@@ -148,6 +150,7 @@ internal static partial class ProductionChainTests
         (nameof(GatheringMasteryFishingCountsAnyCatchAndBudgetsBait), GatheringMasteryFishingCountsAnyCatchAndBudgetsBait),
         (nameof(GatheringMasteryHuntingUsesCapturesAndFiniteTraps), GatheringMasteryHuntingUsesCapturesAndFiniteTraps),
         (nameof(FiremakingItemGainedUsesEffectiveChanceOnce), FiremakingItemGainedUsesEffectiveChanceOnce),
+        (nameof(FiremakingEventAcquisitionUsesNativeLotsAndDoesNotCreditSurplus), FiremakingEventAcquisitionUsesNativeLotsAndDoesNotCreditSurplus),
         (nameof(FiremakingRewardTimingStopsOnWholeLots), FiremakingRewardTimingStopsOnWholeLots),
         (nameof(FiremakingLevelCarriesXpAndCraftsFromSharedBankedInputs), FiremakingLevelCarriesXpAndCraftsFromSharedBankedInputs),
         (nameof(FiremakingLevelBankedForecastExcludesShopsAndExternalSources), FiremakingLevelBankedForecastExcludesShopsAndExternalSources),
@@ -183,6 +186,8 @@ internal static partial class ProductionChainTests
         (nameof(WoodcuttingLevelGatesRespectNativeAlternatives), WoodcuttingLevelGatesRespectNativeAlternatives),
         (nameof(WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut), WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut),
         (nameof(WoodcuttingOvergrowthIsPerBushAndSharedAcrossDependencies), WoodcuttingOvergrowthIsPerBushAndSharedAcrossDependencies),
+        (nameof(WoodcuttingFutureOvergrowthFollowsScheduledTreeWork), WoodcuttingFutureOvergrowthFollowsScheduledTreeWork),
+        (nameof(WoodcuttingRejectedTreeWorkDoesNotGenerateOvergrowth), WoodcuttingRejectedTreeWorkDoesNotGenerateOvergrowth),
         (nameof(WoodcuttingRejectedDependencyRouteRestoresOvergrowth), WoodcuttingRejectedDependencyRouteRestoresOvergrowth),
         (nameof(WoodcuttingWeakSpotUsesRoundedDownTotalDamage), WoodcuttingWeakSpotUsesRoundedDownTotalDamage),
         (nameof(WoodcuttingCreditsOnlyTheStrongestStandaloneModifier), WoodcuttingCreditsOnlyTheStrongestStandaloneModifier),
@@ -1411,6 +1416,56 @@ internal static partial class ProductionChainTests
         Equal<long?>(1, Child(plan, "Flax").Gathering!.CyclesRequired);
         Equal<long?>(2, Child(plan, "Stick").Gathering!.CyclesRequired);
         Equal<long?>(1, Child(plan, "Leaf").Gathering!.CyclesRequired);
+    }
+
+    private static GatheringActivitySnapshot OvergrowthTree() =>
+        new("Tree", "Log", true, 1_000, 1, 1, 0, new WoodcuttingCycle(2, 0, 0, 0)
+        {
+            Rewards = new(0, [new("Log", GatheringRewardCadence.PrimaryProduct, 1, 1, 1)]),
+            OvergrowthGeneration = new(.1, ["Bush", "OtherBush"])
+        });
+
+    private static GatheringActivitySnapshot OvergrowthBush(string activity, string item, int opening = 0) =>
+        new(activity, item, true, 1_000, 1 + opening, 1, 0, new WoodcuttingCycle(1, 0, 0, 0)
+        {
+            Rewards = new(opening, [new(item, GatheringRewardCadence.PrimaryProduct, 1 + opening, 1, 1, opening)
+                { NewOvergrowthQuantity = 1 },
+                new("Stick", GatheringRewardCadence.OnHit, 1 + opening, 1, 1, opening) { NewOvergrowthQuantity = 1 }])
+        });
+
+    private static void WoodcuttingFutureOvergrowthFollowsScheduledTreeWork()
+    {
+        var bush = OvergrowthBush("Bush", "Flax", opening: 1);
+        var other = OvergrowthBush("OtherBush", "Leaf");
+        var third = OvergrowthBush("IneligibleBush", "Herb");
+        var recipe = Recipe("Kit", "Kit", 1, [new("Log", 10), new("Flax", 6), new("Stick", 2),
+            new("Leaf", 4), new("Herb", 2)]);
+        var plan = CalculateWithGathering("Kit", 1, Inventory(),
+            [OvergrowthTree(), bush, bush with { ItemId = "Stick", IsIncidental = true }, other, third], recipe);
+        Equal<long?>(10, Child(plan.Expected, "Log").Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(20), Child(plan.Expected, "Log").TotalDuration);
+        Equal<long?>(3, Child(plan.Expected, "Flax").Gathering!.CyclesRequired);
+        Equal<long?>(2, Child(plan.Expected, "Stick").Gathering!.CyclesRequired);
+        Equal<long?>(2, Child(plan.Expected, "Leaf").Gathering!.CyclesRequired);
+        Equal<long?>(2, Child(plan.Expected, "Herb").Gathering!.CyclesRequired);
+        Equal<long?>(5, Child(plan.Conservative, "Flax").Gathering!.CyclesRequired);
+        Equal<long?>(4, Child(plan.Conservative, "Leaf").Gathering!.CyclesRequired);
+
+        var request = new ProductionPlanRequest(new("Kit", 1), Inventory(), [recipe.Wrapper], [recipe.Definition],
+            [OvergrowthTree(), bush, bush with { ItemId = "Stick", IsIncidental = true }, other, third])
+            { Model = CalculationModel.Expected };
+        Equal<long?>(3, Child(ProductionChainCalculator.Calculate(request).Expected, "Flax").Gathering!.CyclesRequired);
+    }
+
+    private static void WoodcuttingRejectedTreeWorkDoesNotGenerateOvergrowth()
+    {
+        var plan = CalculateWithGathering("Kit", 1, Inventory(),
+            [OvergrowthTree(), OvergrowthBush("OtherBush", "Leaf")],
+            Recipe("Kit", "Kit", 1, [new("Part", 1), new("Leaf", 4)]),
+            Recipe("ATreeAttempt", "Part", 1, [new("Log", 10), new("Unavailable", 1)]),
+            Recipe("BFallback", "Part", 1, [])).Expected;
+        Equal("BFallback", Child(plan, "Part").RecipeId);
+        Equal<long?>(4, Child(plan, "Leaf").Gathering!.CyclesRequired);
     }
 
     private static void WoodcuttingRejectedDependencyRouteRestoresOvergrowth()
@@ -5296,6 +5351,32 @@ internal static partial class ProductionChainTests
         Equal(true, Child(rare, "Input").RequiredQuantity >= 459);
     }
 
+    private static void FiremakingEventAcquisitionUsesNativeLotsAndDoesNotCreditSurplus()
+    {
+        Equal(16, FiremakingEventYield.Read(8000, 1000d / 60, 2, .5)!.Value.Quantity);
+        Equal<(int, double)?>((691, 166 * (1000d / 60)), FiremakingEventYield.Read(2760, 1000d / 60, 250, .00025));
+        Equal<(int, double)?>((1, 500), FiremakingEventYield.Read(500, 50, 1, .5));
+        Equal<(int, double)?>(null, FiremakingEventYield.Read(double.NaN, 50, 1, .5));
+
+        var fireflies = Recipe("Willow/event/Fireflies", "Firefly", 16, [new("Willow Log", 1)],
+            interval: 8000, chance: .5, preservation: .25);
+        fireflies = (fireflies.Definition with { IsFiremakingEventAcquisition = true }, fireflies.Wrapper);
+        var first = Recipe("A", "A", 1, [new("Firefly", 1)]);
+        var second = Recipe("B", "B", 1, [new("Firefly", 17)]);
+        var kit = Recipe("Kit", "Kit", 1, [new("A", 1), new("B", 1)]);
+        var plan = Budget(new("Kit", 1), CalculationModel.Expected, Inventory(("Willow Log", 1000)), kit, first, second, fireflies);
+        var firefly = Child(Child(plan, "B"), "Firefly");
+        Equal<decimal?>(17, firefly.ShortageQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(32), firefly.ProductionDuration);
+        Equal<decimal?>(0, firefly.ProjectedSurplusUsed);
+        Equal(true, Child(firefly, "Willow Log").RequiredQuantity > 0);
+
+        var locked = fireflies.Definition with { Requirements = new(false, [new("Ameria Major 4", false, false)]) };
+        var conditional = Calculate("Firefly", 1, Inventory(("Willow Log", 1000)), (locked, fireflies.Wrapper)).Expected;
+        Equal(true, conditional.IsLocked);
+        Equal(true, conditional.Prerequisites.Any(requirement => requirement.Description == "Ameria Major 4"));
+    }
+
     private static void FiremakingRewardTimingStopsOnWholeLots()
     {
         var magic = Recipe("Magic Log", "Cinder", 18, [new("Magic Log", 1)], interval: 18_000, chance: .01);
@@ -6090,6 +6171,58 @@ internal static partial class ProductionChainTests
         var plan = ProductionChainCalculator.Calculate(target, activity, Inventory(("GoldQuiver", 12))).Expected;
         Equal<decimal?>(1, plan.RequiredQuantity);
         Equal<TimeSpan?>(null, plan.TotalDuration);
+    }
+
+    private static ThievingPickpocketRewards[] KoSecondaries() =>
+    [
+        new(.5, .5, 20, 20, .5, [new("Loot", 1, 2, 2, 4)], 0, [], 50, 1),
+        new(.25, 0, 0, 0, 0, [], 1, [new("Loot", 1, 1, 1, 4)], 0, 0),
+        new(0, null, 0, 0, null, [new("Loot", 1, 100, 100, 4)], null, [], null, null)
+    ];
+
+    private static void ThievingKoSharesOneProcAndUsesEachSecondaryRewardProfile()
+    {
+        var targets = KoSecondaries();
+        var gold = ThievingRewards.WithSecondaryValue(10, .1, targets, reward => reward.Gold);
+        Equal<decimal?>(11.2m, gold);
+        Equal<decimal?>(.175m, ThievingRewards.WithSecondaryValue(0, .1, targets, reward => reward.Quantity("Loot", true)));
+        Equal<decimal?>(.1m, ThievingRewards.WithSecondaryValue(0, .1, targets, reward => reward.Quantity("Loot", false)));
+        var receipt = ThievingRewards.WithSecondaryReceipt(.2m, .1, targets, "Loot");
+        Equal(new ThievingOdds(.235m, .1175m), ThievingRewards.AttemptOdds(receipt, .5));
+        Equal<decimal?>(.2m, ThievingRewards.WithSecondaryReceipt(.2m, 0, targets, "Loot"));
+        Equal<decimal?>(10m, ThievingRewards.WithSecondaryValue(10, 0, targets, reward => reward.Gold));
+
+        var primary = ThievingItemSource("Primary", "Loot", null, null) with { IsIncidental = false };
+        var cycle = (ThievingCycle)primary.Cycle! with { GoldPerSuccess = gold, ItemYield = null };
+        var target = new GatheringObjectiveTarget("Thieving", "Primary", 5);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(20),
+            ProductionChainCalculator.Calculate(target, primary with { Cycle = cycle }, Inventory()).Expected.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(39_285_715),
+            ProductionChainCalculator.Calculate(target with { Remaining = 11, CountGoldValue = true },
+                primary with { Cycle = cycle }, Inventory()).Expected.TotalDuration);
+        var ordinary = primary with { Cycle = cycle with { GoldPerSuccess = 10 } };
+        var alternative = ordinary with { ActivityId = "Alternative", Cycle = cycle with { GoldPerSuccess = 10.5m } };
+        Equal("Alternative", ProductionChainCalculator.RecommendThievingGold([ordinary, alternative], 1000)!.ActivityId);
+        Equal("Primary", ProductionChainCalculator.RecommendThievingGold([primary with { Cycle = cycle }, alternative], 1000)!.ActivityId);
+    }
+
+    private static void ThievingKoSecondaryOnlySourceCompetesInRecursiveRanking()
+    {
+        var targets = KoSecondaries();
+        var receipt = ThievingRewards.WithSecondaryReceipt(0, .1, targets, "Loot");
+        Equal<decimal?>(.04375m, receipt);
+        var primary = ThievingItemSource("Indirect", "Loot", null, null);
+        var indirect = primary with { Cycle = (ThievingCycle)primary.Cycle! with
+        {
+            ItemYield = new(ThievingRewards.WithSecondaryValue(0, .1, targets, reward => reward.Quantity("Loot", true)), 0)
+                { FirstDrop = new(receipt, 0) }
+        } };
+        var direct = ThievingItemSource("Direct", "Loot", .04m, null);
+        direct = direct with { Cycle = (ThievingCycle)direct.Cycle! with { ItemYield = new(.04m, 0) { FirstDrop = new(.04m, 0) } } };
+        var route = Child(CalculateWithGathering("Kit", 1, Inventory(), [direct, indirect],
+            Recipe("Kit", "Kit", 1, [new("Loot", 1)])).Expected, "Loot");
+        Equal("Indirect", route.Gathering!.ActivityId);
+        Equal<long?>(46, route.Gathering.CyclesRequired);
     }
 
     private static void RecursiveThievingYieldsUseWeightedStageAndCompletionRewards()

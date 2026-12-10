@@ -13,10 +13,16 @@ public sealed record WoodcuttingCycle(int? Health, double? RawDoubleDamage, doub
     : GatheringCycle
 {
     public WoodcuttingRewards? Rewards { get; init; }
+    public WoodcuttingOvergrowthGeneration? OvergrowthGeneration { get; init; }
 }
 
 public sealed record WoodcuttingRewards(int OvergrowthStacks, IReadOnlyList<GatheringReward> Entries,
-    bool HasCompleteRewardTable = true);
+    bool HasCompleteRewardTable = true)
+{
+    public decimal ProjectedOvergrowth { get; init; }
+}
+
+public sealed record WoodcuttingOvergrowthGeneration(double Chance, IReadOnlyList<string> Recipients);
 
 public enum GatheringRewardCadence { PrimaryProduct, OnHit, OnCompletion }
 
@@ -24,6 +30,7 @@ public sealed record GatheringReward(string ItemId, GatheringRewardCadence Caden
     double Chance, decimal BaseSellValueGp, int? OvergrowthQuantity = 0)
 {
     public bool EligibleForDoubling { get; init; } = true;
+    public int? NewOvergrowthQuantity { get; init; }
 }
 
 public sealed record MiningCycle(double? RawBreakChance, double? RawMinimumProspecting,

@@ -13,6 +13,8 @@ internal enum CharacterState { Loaded, Unloaded, Offline, Unavailable }
 internal sealed class CharacterMonitor(ModContext context, Action<Game?, Game?> onChange,
     Action<Game?, CharacterState> onRefresh)
 {
+    internal const ulong PlanRefreshIntervalMilliseconds = 30_000;
+
     private Game? _loadedGame;
     private bool _accessFailureLogged;
 

@@ -55,8 +55,13 @@ internal static class ProductionPlanLabels
 
     internal sealed record LevelRouteRow(string? Range, string Method, double Actions)
     {
+        internal TimeSpan? Duration { get; init; }
+        internal string? ExpansionId { get; init; }
+        internal string? Detail { get; init; }
         internal IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
     }
+    internal static string LevelRouteRange(int start, int end) => $"{start} → {end}";
+
     internal static IReadOnlyList<LevelRouteRow> LevelRouteRows(
         IReadOnlyList<(string Id, string Method, double Actions, double StartXp, double EndXp)> steps, IReadOnlyList<double> unlocks,
         Func<double, int> levelAt, int currentLevel, int targetLevel,
@@ -83,7 +88,7 @@ internal static class ProductionPlanLabels
                 while (index < steps.Count && steps[index].Id == steps[start].Id)
                     index++;
                 var end = Math.Min(targetLevel, levelAt(step.EndXp));
-                rows.Add(new($"{currentLevel} → {end}", step.Method, step.Actions)
+                rows.Add(new(LevelRouteRange(currentLevel, end), step.Method, step.Actions)
                     { Materials = materials.Skip(start).Take(index - start).SelectMany(stage => stage).ToArray() });
                 currentLevel = end;
             }
@@ -97,7 +102,7 @@ internal static class ProductionPlanLabels
                 continue;
             var end = Math.Min(targetLevel, levelAt(step.EndXp));
             for (var row = first; row <= index; row++)
-                rows.Add(new(row == first ? $"{currentLevel} → {end}" : null, grouped[row].Method, grouped[row].Actions));
+                rows.Add(new(row == first ? LevelRouteRange(currentLevel, end) : null, grouped[row].Method, grouped[row].Actions));
             first = index + 1;
             currentLevel = end;
         }
@@ -256,6 +261,17 @@ internal static class ProductionPlanLabels
     {
         var notes = paragraphs.OfType<string>().ToArray();
         return notes.Length == 0 ? null : string.Join("\n\n", notes);
+    }
+
+    internal static int ThievingSessionTargetIndex(IReadOnlyList<string> eligible, string? remembered, string? active)
+    {
+        for (var index = 0; index < eligible.Count; index++)
+            if (eligible[index] == remembered)
+                return index;
+        for (var index = 0; index < eligible.Count; index++)
+            if (eligible[index] == active)
+                return index;
+        return eligible.Count == 0 ? -1 : 0;
     }
 
     internal static string WrapTooltip(string text, Func<string, bool> fits)

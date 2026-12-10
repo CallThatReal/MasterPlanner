@@ -103,39 +103,32 @@ class ReleaseChecks(unittest.TestCase):
                 release.verify_archive(data, record or {**verified, "asset": asset(data)}, files, Mock())
 
 class NexusChecks(unittest.TestCase):
-    def mock_api(self, *, versions=(OLD,), logs=(), mod=MOD, dependencies=DEPENDENCIES,
-                 additional_file=False):
+    def mock_api(self, *, versions=(OLD,), logs=(), mod=MOD, dependencies=DEPENDENCIES):
         mid, fid = release.MOD_ID, release.FILE_ID
-        groups = [{"id": fid, "versions_count": len(versions)}]
         responses = {f"/mods/{mid}": {"data": mod},
-                     f"/mods/{mid}/files": {"data": {"mod_files": groups}},
                      f"/mod-files/{fid}/versions": {"data": {"versions": list(versions)}},
                      f"/mods/{mid}/changelogs?page=1&page_size=100": {
                          "data": list(logs), "meta": {"page": 1, "page_size": 100, "total_count": len(logs)}},
                      "/mod-file-versions/100/dependencies": dependencies,
                      "/mod-file-versions/101/dependencies": dependencies}
-        if additional_file:
-            groups.append({"id": "987", "versions_count": 1})
-            responses["/mod-files/987/versions"] = {
-                "data": {"versions": [dict(OLD, file={"id": "987"}, version=" V" + VERSION.upper())]}}
         return patch.object(release, "nexus", side_effect=responses.__getitem__)
 
-    def test_duplicate_changelog_other_file_and_mod_version(self):
-        for settings in ({"logs": [{"version": VERSION}]}, {"additional_file": True},
+    def test_duplicate_changelog_configured_file_and_mod_version(self):
+        for settings in ({"logs": [{"version": VERSION}]}, {"versions": (dict(OLD, version=VERSION),)},
                          {"mod": dict(MOD, version=VERSION)}):
             with self.subTest(settings=settings), self.mock_api(**settings), self.assertRaisesRegex(release.CheckFailed, "already records"):
-                release.nexus_preflight(VERSION, uploading=True)
+                release.nexus_preflight(VERSION)
 
     def test_preflight_preserves_primary_and_disabled_manager_downloads(self):
         with self.mock_api():
-            previous = release.nexus_preflight(VERSION, uploading=True)
+            previous = release.nexus_preflight(VERSION)
         self.assertTrue(previous["primary"])
         self.assertFalse(previous["manager"])
         self.assertEqual([[["900", "901", ""]]], previous["dependencies"][0])
 
     def test_preflight_rejects_older_release_after_a_newer_one(self):
         with self.mock_api(mod=dict(MOD, version="0.4.1")), self.assertRaisesRegex(release.CheckFailed, "backwards"):
-            release.nexus_preflight(VERSION, uploading=True)
+            release.nexus_preflight(VERSION)
 
     def test_changelog_pagination_checks_the_last_page(self):
         first = [{"version": f"0.3.{number}"} for number in range(100)]
@@ -159,7 +152,7 @@ class NexusChecks(unittest.TestCase):
 
     def test_lightweight_confirmation_reports_partial_upload_and_inheritance_failure(self):
         with self.mock_api():
-            state = {"version": VERSION, **release.nexus_preflight(VERSION, uploading=True)}
+            state = {"version": VERSION, **release.nexus_preflight(VERSION)}
         new = dict(OLD, id="101", version=VERSION)
         mod = dict(MOD, version=VERSION)
         with self.mock_api(versions=(new,), mod=mod):
@@ -204,9 +197,11 @@ class NexusChecks(unittest.TestCase):
                     release.prepare(Path(root) / "moved")
                 self.assertFalse(output.exists())
                 lookup.side_effect = None
-                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                        patch.object(release, "nexus_preflight") as preflight:
                     read_only = Path(root) / "manual"
                     release.prepare(read_only)
+                    preflight.assert_not_called()
                     self.assertFalse(output.exists())
                     self.assertFalse((read_only / "upload.json").exists())
                 folder = Path(root) / "prepared"

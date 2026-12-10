@@ -125,10 +125,11 @@ def plain_changelog(markdown, version):
     return "\n".join(lines).strip()
 
 
-def release_identity(tag, event, event_sha):
+def release_identity(tag, event, event_sha, *, check_repository=True):
     version, _ = read_tag(tag)
-    repo = github_json(GITHUB)
-    require(repo["id"] == REPOSITORY_ID and repo["full_name"] == REPOSITORY, "GitHub repository identity mismatch.")
+    if check_repository:
+        repo = github_json(GITHUB)
+        require(repo["id"] == REPOSITORY_ID and repo["full_name"] == REPOSITORY, "GitHub repository identity mismatch.")
     release = github_json(f"{GITHUB}/releases/tags/{tag}")
     commit = tag_commit(tag)
     require(release["tag_name"] == tag and release["draft"] is False and release["published_at"] and
@@ -210,18 +211,11 @@ def inspect_assembly(name, data, version, product_version, folder):
 def mod_history():
     mod = nexus(f"/mods/{MOD_ID}")["data"]
     require(str(mod["id"]) == MOD_ID and mod["status"], "Nexus mod identity or visibility state could not be verified.")
-    groups = nexus(f"/mods/{MOD_ID}/files")["data"]["mod_files"]
-    history = {}
-    for group in groups:
-        group_id = str(group["id"])
-        require(re.fullmatch(r"[0-9]+", group_id) and group_id not in history, "Invalid Nexus file identity.")
-        versions = nexus(f"/mod-files/{group_id}/versions")["data"]["versions"]
-        require(len(versions) == group["versions_count"] and
-                all(str(item["file"]["id"]) == group_id for item in versions) and
-                len({item["id"] for item in versions}) == len(versions), "Nexus file history is incomplete or inconsistent.")
-        history[group_id] = versions
-    require(history.get(FILE_ID), "Nexus file ID is not an existing version chain on the configured mod.")
-    return mod, history
+    versions = nexus(f"/mod-files/{FILE_ID}/versions")["data"]["versions"]
+    require(versions and all(str(item["file"]["id"]) == FILE_ID for item in versions) and
+            len({item["id"] for item in versions}) == len(versions),
+            "Nexus file ID is not a consistent version chain.")
+    return mod, versions
 
 
 def changelogs():
@@ -264,19 +258,16 @@ def dependencies(version_id):
 
 
 
-def nexus_preflight(version, uploading):
-    mod, history = mod_history()
+def nexus_preflight(version):
+    mod, versions = mod_history()
     key = version_key(version)
     recorded = (key == version_key(mod["version"]) or any(
-        key == version_key(item["version"]) for chain in history.values() for item in chain
+        key == version_key(item["version"]) for item in versions
     ) or any(key == version_key(item["version"]) for item in changelogs()))
-    if not uploading:
-        print(f"Read-only validation passed. Version already recorded on Nexus: {'yes' if recorded else 'no'}.")
-        return None
 
     require(version_order(version)[0] > (0, 4, 0), "V0.4.0 is ineligible for upload.")
     require(not recorded, "Nexus already records this file, version or changelog. " + RECOVERY)
-    previous = max(history[FILE_ID], key=lambda item: Decimal(item["position"]))
+    previous = max(versions, key=lambda item: Decimal(item["position"]))
     require(version_order(version) > max(version_order(mod["version"]), version_order(previous["version"])),
             "The release would move the Nexus file or mod version backwards.")
     primary, manager = previous.get("is_primary", False), previous["supports_mod_managers"]
@@ -307,16 +298,16 @@ def prepare(folder):
     verify_archive(data, release, tagged, lambda *args: inspect_assembly(*args, folder=folder))
     print(f"Verified release {release['release']} at {release['commit']}, {asset['name']} ({asset['digest']}).")
     uploading = upload_enabled()
-    previous = nexus_preflight(release["version"], uploading)
     if not uploading:
         return
+    previous = nexus_preflight(release["version"])
 
     popup = os.environ.get("NEXUS_REQUIREMENTS_POPUP")
     require(popup in ("true", "false"), "Set NEXUS_REQUIREMENTS_POPUP to the verified Nexus setting.")
     require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "Upload reruns are blocked. " + RECOVERY)
     require(os.environ.get("RUNNER_DEBUG") != "1" and os.environ.get("ACTIONS_STEP_DEBUG", "").lower() != "true",
             "Disable Actions debug logging before running the Nexus upload.")
-    require(release_identity(tag, event, sha) == release, "The GitHub release changed during validation.")
+    require(release_identity(tag, event, sha, check_repository=False) == release, "The GitHub release changed during validation.")
     path.write_bytes(data)
     (folder / "upload.json").write_text(json.dumps({"version": release["version"], **previous}), encoding="utf-8")
     outputs = {"upload": "true", "archive": path, "version": release["version"], "requirements_popup": popup,

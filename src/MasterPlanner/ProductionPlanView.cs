@@ -21,7 +21,7 @@ using MasterPlanner.GameIntegration;
 namespace MasterPlanner;
 
 /// <summary>Shared presentation for a production target, its inventory and its calculated dependency tree.</summary>
-internal sealed class ProductionPlanView
+internal sealed partial class ProductionPlanView
 {
     private bool _recommendedRouteExpanded;
     private readonly HashSet<string> _expandedMaterialBranches = new(StringComparer.Ordinal);
@@ -653,10 +653,24 @@ internal sealed class ProductionPlanView
             _breakdown.AddChild(WrappedText("Some fishing spots could not be estimated."));
     }
 
+    internal void RenderAstrologyLevelRoute(Game game, string skill, Texture2D? icon, string progress,
+        TimeSpan? duration, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, bool incomplete)
+    {
+        RenderGatheringRoute(game, skill, icon, progress, [], 0, null, null, duration,
+            null, false, [], "study",
+            "Uses current bonuses and accounts for eligible constellations unlocked by Astrology levels. Supported equipped potion charges are finite.",
+            "Effective Astrology XP or study timing is unavailable.", route, "studies", showMaterials: false);
+        if (duration is null)
+            _breakdown.AddChild(WrappedText("No complete study route available."));
+        else if (incomplete)
+            _breakdown.AddChild(WrappedText("Some constellation or equipped potion timing could not be fully estimated."));
+    }
+
     private void RenderGatheringRoute(Game game, string skill, Texture2D? skillIcon, string progress,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? activity, Texture2D? activityIcon,
         TimeSpan? duration, long? actions, bool locked, IReadOnlyList<RecipeRequirement> prerequisites,
-        string action, string tooltip, string unavailable, IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route)
+        string action, string tooltip, string unavailable, IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route,
+        string? plural = null, bool showMaterials = true)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -669,8 +683,8 @@ internal sealed class ProductionPlanView
         Summary.AddChild(skillRow);
         AddTimings(new(null, null, false, null), duration, gathering: true, completionTooltip: tooltip);
         if (route is { Count: > 0 })
-            AddLevelRoute(game, route, action, $"{action}s");
-        else
+            AddLevelRoute(game, route, action, plural ?? $"{action}s", showMaterials: showMaterials);
+        else if (showMaterials || activity is not null)
         {
             var activityRow = RowWithIcon(activityIcon, 36);
             var activityLabels = RowLabels(activityRow);
@@ -1140,7 +1154,7 @@ internal sealed class ProductionPlanView
                 quantities.TooltipText += "\n" +
                 (node.MiningLogs is not null
                     ? "One log is used per hit. Mining stops when equipped logs run out, and the rock keeps its progress."
-                    : node.Lockpicks is not null ? "One lockpick is used per attempt, including failures."
+                    : node.Lockpicks is not null ? "Lockpicks can be used on successful and failed attempts."
                     : "Available stock reflects earlier allocations and applicable surplus from preparation.");
             quantities.MouseFilter = Control.MouseFilterEnum.Pass;
             var quantityRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End, MouseFilter = Control.MouseFilterEnum.Pass };
@@ -1534,7 +1548,7 @@ internal sealed class ProductionPlanView
     }
 
     private void AddLevelRoute(Game game, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route,
-        string singular = "action", string plural = "actions", bool showBankExclusion = true)
+        string singular = "action", string plural = "actions", bool showBankExclusion = true, bool showMaterials = true)
     {
         _breakdown.AddChild(InformationHeading("Suggested Route", null, fontSize: 14, bold: true, parchment: true));
         for (var index = 0; index < route.Count; index++)
@@ -1546,14 +1560,19 @@ internal sealed class ProductionPlanView
             var summary = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             summary.AddChild(WrappedText(title));
             summary.AddChild(Text($"Est. {stage.Actions:N0} {(stage.Actions == 1 ? singular : plural)}", 12));
-            var key = $"level:{index}:{stage.Method}";
-            AddCard(title, key, summary, () => ProductionPlanLabels.ConsolidateLevelMaterials(stage.Materials));
+            var key = $"level:{index}:{stage.ExpansionId ?? stage.Method}";
+            AddCard(title, key, summary, () => ProductionPlanLabels.ConsolidateLevelMaterials(stage.Materials),
+                duration: stage.Duration, detail: stage.Detail);
         }
-        if (route.Count > 0)
-            _breakdown.AddChild(MaterialBranchDivider(_breakdown));
-        AddCard("Total Materials", "level:total", null, () => ProductionPlanLabels.TotalLevelMaterialTree(route), wholeRoute: true);
+        if (showMaterials)
+        {
+            if (route.Count > 0)
+                _breakdown.AddChild(MaterialBranchDivider(_breakdown));
+            AddCard("Total Materials", "level:total", null, () => ProductionPlanLabels.TotalLevelMaterialTree(route), wholeRoute: true);
+        }
 
-        void AddCard(string title, string key, Control? header, Func<ProductionChainNode[]> materials, bool wholeRoute = false)
+        void AddCard(string title, string key, Control? header, Func<ProductionChainNode[]> materials, bool wholeRoute = false,
+            TimeSpan? duration = null, string? detail = null)
         {
             var expanded = _expandedMaterialBranches.Contains(key);
             VBoxContainer? body = null;
@@ -1584,8 +1603,14 @@ internal sealed class ProductionPlanView
                 rows.AddThemeConstantOverride("separation", RowGap);
                 indent.AddChild(rows);
                 body!.AddChild(indent);
-                RenderMaterialRows(game, rows, materials(), true, !UseBankedMaterials, key, wholeRoute: wholeRoute,
-                    showBankExclusion: showBankExclusion);
+                if (detail is not null)
+                    rows.AddChild(WrappedText(detail));
+                var entries = showMaterials ? materials() : [];
+                if (entries.Length > 0)
+                    RenderMaterialRows(game, rows, entries, true, !UseBankedMaterials, key, wholeRoute: wholeRoute,
+                        showBankExclusion: showBankExclusion);
+                else if (duration is { } time)
+                    rows.AddChild(WrappedText($"Est. time: {ProductionPlanLabels.Duration(time)}"));
             }
         }
     }
