@@ -33,6 +33,10 @@ public sealed record EffectiveArtisanRecipeStats(
     public string? ConsumableTimingLimitation { get; init; }
     public CookingOutcomeSnapshot? Cooking { get; init; }
     public HerbloreBrewingSnapshot? Herblore { get; init; }
+    public HerblorePotionSupply? HerbloreSupply { get; init; }
 }
+
+public sealed record HerblorePotionSupply(string Id, int Quantity, double Preservation,
+    RecipeProduct OrdinaryProduct, double OrdinaryDoubling, double OrdinaryPreparingInterval);
 
 public sealed record RuneOutputSupply(string Id, long Quantity, double Preservation, RecipeProduct OrdinaryProduct, int BoostedQuantity);

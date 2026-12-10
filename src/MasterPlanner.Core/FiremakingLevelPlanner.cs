@@ -19,7 +19,9 @@ public static partial class ProductionChainCalculator
         public bool Sacrificed { get; init; }
         public double OrdinaryXp { get; init; }
         public SmithingStepSupply? SmithingSupply { get; init; }
+        public IReadOnlyList<ProducedGate> ProducedGates { get; init; } = [];
     }
+    public sealed record ProducedGate(string ItemId, long Quantity);
     public sealed record SmithingStepSupply(string Id, long Quantity, double Preservation, double SkipBonus,
         double DoublingBonus = 0, double MaterialPreservationBonus = 0);
     public sealed record LevelStep(string RecipeId, long Actions)
@@ -27,6 +29,8 @@ public static partial class ProductionChainCalculator
         public double StartXp { get; init; }
         public double EndXp { get; init; }
         public IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public HerbloreConsumablePhase? BrewingSupply { get; init; }
         public bool Equals(LevelStep? other) => other is not null && RecipeId == other.RecipeId &&
             Actions == other.Actions && StartXp.Equals(other.StartXp) && EndXp.Equals(other.EndXp);
         public override int GetHashCode() => HashCode.Combine(RecipeId, Actions, StartXp, EndXp);
@@ -49,9 +53,11 @@ public static partial class ProductionChainCalculator
         public IReadOnlyList<ProductionChainNode[]> StageCosts { get; init; } = [];
         public LevelState? Previous { get; init; }
         public bool BankFunded { get; init; }
+        public bool Partial { get; init; }
+        public IReadOnlyList<HerbloreConsumablePhase?> BrewingSupplies { get; init; } = [];
     }
     private sealed record LevelBudget(TimeSpan Production, IReadOnlyList<ProductionMaterialEstimate> Materials);
-    private sealed record LevelEvaluation(Allocations Ledger, ProductionChainNode[] Costs, TimeSpan? Preparation);
+    private sealed record LevelEvaluation(Allocations Ledger, ProductionChainNode[] Costs, TimeSpan? Preparation, bool Partial = false);
 
     public static LevelForecast? ForecastLevel(ProductionPlanRequest request, IReadOnlyList<LevelRecipe> recipes,
         double current, double target, double cap, string? fixedRecipe = null, CancellationToken token = default,
@@ -69,6 +75,10 @@ public static partial class ProductionChainCalculator
         var catalog = GetCatalog(request);
         var timed = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBankedMaterials);
         var bank = useBankedMaterials ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true) : null;
+        var gatheringCache = request.Target.SourceSkillId == "MelvorBase:Herblore"
+            ? new Dictionary<Scenario.AcquisitionEstimateKey, GatheringCalculator.Estimate>() : null;
+        if (gatheringCache is not null)
+            timed.ShareHerbloreAcquisitionEstimates(gatheringCache);
         var quantiles = new Dictionary<(int Attempts, double Chance, double Confidence), int>();
         timed.CacheLevelProductionBudgets(quantiles);
         bank?.CacheLevelProductionBudgets(quantiles);
@@ -78,6 +88,8 @@ public static partial class ProductionChainCalculator
         var budgets = new Dictionary<(string Recipe, long Count), LevelBudget?>();
         var evaluations = new Dictionary<(Scenario Scenario, AllocationCheckpointKey Ledger, string Recipe, long Count, double Xp), LevelEvaluation>();
         var beastcrafting = request.Target.SourceSkillId == "MelvorBase:Beastcrafting";
+        var herbloreUnlocks = gatheringCache is null ? [] : smithing.Values.Select(method => method.UnlockXp)
+            .OfType<double>().Distinct().Order().ToArray();
         LevelState? banked = null;
         if (bank is not null)
             banked = Search(bank, Start(bank), cap, true, bank, out _);
@@ -87,22 +99,24 @@ public static partial class ProductionChainCalculator
         {
             // Stock breakpoints can crowd earlier unlock routes out of the bounded search.
             var independent = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: true);
+            if (gatheringCache is not null)
+                independent.ShareHerbloreAcquisitionEstimates(gatheringCache);
             independent.CacheLevelProductionBudgets(quantiles);
             if (Search(independent, Start(independent), target, false, null, out _) is { } baseline &&
                 AddTime(baseline.Production, baseline.Preparation).HasValue)
             {
                 var repriced = EvaluateRoute(baseline.Steps);
-                if (repriced is not null && (result is null || Elapsed(repriced) < Elapsed(result)))
+                if (repriced is not null && Better(repriced, result))
                     result = repriced;
                 // If using stock changes acquisition choices, the original acquisition plan is still an option.
-                if (result is null || Elapsed(baseline) < Elapsed(result))
+                if (Better(baseline, result))
                 {
                     result = baseline;
                     resultScenario = independent;
                 }
             }
         }
-        if (result is not null && smithing.Count > 0 && fixedRecipe is null)
+        if (result is not null && smithing.Count > 0 && fixedRecipe is null && request.Target.SourceSkillId != "MelvorBase:Herblore")
             result = CompareLaterUnlocks(result, resultScenario);
         result ??= fallback;
         if (result is null && fixedRecipe is not null)
@@ -111,18 +125,21 @@ public static partial class ProductionChainCalculator
         var costs = result?.Costs ?? [];
         var production = result?.Production;
         var preparation = result?.Preparation;
-        var locked = first.UnlockXp is null || first.UnlockXp > current;
+        var locked = !LevelEligible(first, current, start.Ledger);
         var plan = new ProductionChainNode(ProductionMaterialKind.Item, first.ItemId, null, null, 0, null,
-            null, first.Id, result?.Steps.Sum(step => step.Actions), [], production, preparation, AddTime(preparation, production), costs, [])
+            null, first.Id, result?.Steps.Sum(step => step.Actions), [], production, result?.Partial == true ? null : preparation,
+            result?.Partial == true ? null : AddTime(preparation, production), costs, [])
         {
             IsLocked = locked,
             Prerequisites = locked ? first.Prerequisites : [],
-            HasConfidenceFallback = costs.Any(HasBudgetGap)
+            HasConfidenceFallback = costs.Any(HasBudgetGap),
+            ScheduledPreparation = request.Target.SourceSkillId == "MelvorBase:Herblore" ? preparation : null
         };
         return new(RouteSteps(result), plan, banked?.Xp, RouteSteps(banked));
 
         static LevelStep[] RouteSteps(LevelState? state) => state?.Steps.Select((step, index) =>
-            new LevelStep(step.ActivityId, step.Actions) { StartXp = step.StartXp, EndXp = step.EndXp, Materials = state.StageCosts.ElementAtOrDefault(index) ?? [] }).ToArray() ?? [];
+            new LevelStep(step.ActivityId, step.Actions) { StartXp = step.StartXp, EndXp = step.EndXp,
+                Materials = state.StageCosts.ElementAtOrDefault(index) ?? [], BrewingSupply = state.BrewingSupplies.ElementAtOrDefault(index) }).ToArray() ?? [];
 
         LevelState Start(Scenario scenario) => new(new(current, scenario.LevelLedger), [], [], TimeSpan.Zero, TimeSpan.Zero);
 
@@ -133,7 +150,7 @@ public static partial class ProductionChainCalculator
             {
                 token.ThrowIfCancellationRequested();
                 var method = methods.FirstOrDefault(method => method.Id == step.ActivityId);
-                if (method?.UnlockXp is not { } unlock || unlock > state.Xp ||
+                if (method is null || !LevelEligible(method, state.Xp, state.Ledger) ||
                     Advance(timed, state, method, method.TracksPreparationXp ? Actions(state.Xp, step.EndXp, method.Xp) : step.Actions,
                         step.EndXp) is not { Preparation: not null } next)
                     return null;
@@ -255,7 +272,7 @@ public static partial class ProductionChainCalculator
                 foreach (var method in methods)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (method.UnlockXp is not { } unlock || unlock > state.Xp ||
+                    if (!LevelEligible(method, state.Xp, state.Ledger) ||
                         state.Steps.Length >= LevelStageLimit ||
                         !state.BankFunded && state.Steps.LastOrDefault().ActivityId == method.Id ||
                         probes >= LevelProbeLimit || timedProbes >= timedLimit)
@@ -263,7 +280,14 @@ public static partial class ProductionChainCalculator
                     var finish = Actions(state.Xp, goal, method.Xp);
                     var nextUnlock = Progression.NextBoundary(unlocks, state.Xp, goal);
                     var threshold = nextUnlock is { } boundary ? Actions(state.Xp, boundary, method.Xp) : 0;
-                    foreach (var count in new[] { finish, threshold }.Where(count => count > 0).Distinct())
+                    var productionThresholds = method.Stats.Herblore is not null && method.Stats.Products?.FirstOrDefault() is
+                        { Quantity: > 0, RawChance: 1 } potion
+                        ? methods.Where(candidate => candidate.UnlockXp is not null).SelectMany(candidate => candidate.ProducedGates)
+                            .Where(gate => gate.ItemId == potion.ItemId)
+                            .Select(gate => (long)Math.Ceiling((gate.Quantity -
+                                (state.Ledger.Produced?.GetValueOrDefault(gate.ItemId) ?? 0)) / potion.Quantity)).Where(count => count < finish)
+                        : [];
+                    foreach (var count in new[] { finish, threshold }.Concat(productionThresholds).Where(count => count > 0).Distinct())
                     {
                         if (beastcrafting && !onlyBank && timedProbes >= timedLimit)
                             break;
@@ -274,7 +298,8 @@ public static partial class ProductionChainCalculator
                             Budget(method, count) is { } candidateBudget &&
                             AddTime(Elapsed(state), candidateBudget.Production) >= Elapsed(best))
                             continue;
-                        if (Advance(scenario, state, method, count, count == finish ? goal : nextUnlock) is not { } candidate)
+                        var stageTarget = count == finish ? goal : count == threshold && !productionThresholds.Contains(count) ? nextUnlock : null;
+                        if (Advance(scenario, state, method, count, stageTarget) is not { } candidate)
                             continue;
                         if (candidate.Preparation.HasValue)
                             Consider(candidate);
@@ -334,9 +359,9 @@ public static partial class ProductionChainCalculator
                 void Consider(LevelState candidate)
                 {
                     if (onlyBank ? best is null || candidate.Xp > best.Xp || candidate.Xp == best.Xp && Elapsed(candidate) < Elapsed(best)
-                        : candidate.Xp >= goal && (best is null || Elapsed(candidate) < Elapsed(best)))
+                        : candidate.Xp >= goal && Better(candidate, best))
                         best = candidate;
-                    if (candidate.Xp < goal && fixedRecipe is null && (onlyBank || best is null || Elapsed(candidate) < Elapsed(best)))
+                    if (candidate.Xp < goal && fixedRecipe is null && (onlyBank || Better(candidate, best)))
                         next.Add(candidate);
                 }
             }
@@ -345,17 +370,19 @@ public static partial class ProductionChainCalculator
 
         LevelState? Advance(Scenario scenario, LevelState state, LevelRecipe method, long count, double? goalXp = null)
         {
-            if (count <= 0 || Budget(method, count) is not { } budget ||
+            if (count <= 0 || method.Stats.Herblore is not null && !LevelEligible(method, state.Xp, state.Ledger) ||
+                Budget(method, count) is not { } budget ||
                 AddTime(state.Production, budget.Production) is not { } duration)
                 return null;
             var stage = Evaluate(scenario, state, method, count, budget);
             var ledger = stage.Ledger;
+            HerbloreConsumablePhase? brewingSupply = null;
             var startXp = state.Xp;
             if (method.TracksPreparationXp && stage.Preparation is not null)
             {
                 var goal = goalXp ?? Progression.CarryXp(state.Xp, method.Xp, count, cap);
                 startXp = Math.Min(cap, state.Xp + PreparationXp(stage.Costs, scenario.UsesExpectedPreparationXp, ref ledger));
-                if (startXp > state.Xp)
+                if (startXp > state.Xp && (method.Stats.Herblore is null || goalXp is not null))
                 {
                     // Keep a funded upper bound. A smaller batch must earn its own
                     // preparation XP, using precisely the stock and time it requires.
@@ -394,11 +421,17 @@ public static partial class ProductionChainCalculator
                     return null;
                 ledger = produced.Value.Ledger;
                 duration = adjusted;
+                brewingSupply = produced.Value.BrewingSupply;
             }
             var end = Progression.CarryXp(startXp, method.Xp, count, cap);
+            var allCosts = new[] { state.Costs, stage.Costs }.SelectMany(nodes => nodes).ToArray();
+            var preparation = AddTime(state.Preparation, stage.Preparation);
+            if (method.Stats.Herblore is not null && preparation.HasValue)
+                preparation = scenario.LevelHerblorePreparation(allCosts) ?? preparation;
             return new(new(end, ledger),
-                [.. state.Steps, new TrainingStep<long>(method.Id, count, state.Xp, end)], [.. state.Costs, .. stage.Costs], duration,
-                AddTime(state.Preparation, stage.Preparation)) { Previous = state, StageCosts = [.. state.StageCosts, stage.Costs] };
+                [.. state.Steps, new TrainingStep<long>(method.Id, count, state.Xp, end)], allCosts, duration,
+                preparation) { Previous = state, StageCosts = [.. state.StageCosts, stage.Costs], Partial = state.Partial || stage.Partial,
+                    BrewingSupplies = method.Stats.Herblore is not null ? [.. state.BrewingSupplies, brewingSupply] : [] };
         }
 
         double PreparationXp(IReadOnlyList<ProductionChainNode> nodes, bool expected, ref Allocations ledger)
@@ -444,10 +477,18 @@ public static partial class ProductionChainCalculator
 
         LevelEvaluation Evaluate(Scenario scenario, LevelState state, LevelRecipe method, long count, LevelBudget budget)
         {
-            var key = (scenario, new AllocationCheckpointKey(state.Ledger), method.Id, count, method.TracksPreparationXp ? state.Xp : 0);
+            var xp = method.TracksPreparationXp ? state.Xp : 0;
+            if (gatheringCache is not null)
+            {
+                var index = Array.BinarySearch(herbloreUnlocks, xp);
+                if (index < 0)
+                    index = ~index - 1;
+                xp = index < 0 ? 0 : herbloreUnlocks[index];
+            }
+            var key = (scenario, new AllocationCheckpointKey(state.Ledger), method.Id, count, xp);
             if (!evaluations.TryGetValue(key, out var result))
                 evaluations[key] = result = scenario.LevelAction(state.Ledger, budget, risk,
-                    method.TracksPreparationXp ? smithing : null, state.Xp);
+                    method.TracksPreparationXp ? smithing : null, gatheringCache is not null ? xp : state.Xp);
             return result;
         }
     }
@@ -455,7 +496,13 @@ public static partial class ProductionChainCalculator
     private static bool HasBudgetGap(ProductionChainNode node) => node.HasConfidenceFallback ||
         node.IsLocked || (node.UnresolvedQuantity != 0 && !node.IsGoldFundingShortage) || node.Ingredients?.Any(HasBudgetGap) == true;
 
+    private static bool LevelEligible(LevelRecipe method, double xp, Allocations ledger) =>
+        method.UnlockXp is { } unlock && unlock <= xp && method.ProducedGates.All(gate =>
+            (ledger.Produced?.GetValueOrDefault(gate.ItemId) ?? 0) >= gate.Quantity);
+
     private static TimeSpan Elapsed(LevelState state) => AddTime(state.Production, state.Preparation) ?? TimeSpan.MaxValue;
+    private static bool Better(LevelState candidate, LevelState? current) => current is null ||
+        !candidate.Partial && current.Partial || candidate.Partial == current.Partial && Elapsed(candidate) < Elapsed(current);
 
     private static TimeSpan? AddTime(TimeSpan? left, TimeSpan? right) => left is { } a && right is { } b &&
         a.Ticks <= long.MaxValue - b.Ticks ? a + b : null;
@@ -480,7 +527,7 @@ public static partial class ProductionChainCalculator
         public LevelBudget? ReadLevelBudget(LevelRecipe method, long count, double risk)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var wrapper = new EffectiveArtisanRecipeSnapshot("", method.Id, false, false, method.Stats);
+            var wrapper = new EffectiveArtisanRecipeSnapshot("", method.Id, false, false, WithoutHerbloreSupply(method.Stats));
             var unit = ProductionTargetUnit.CompletedCrafts;
             // XP credit is per action. Output doubling never changes this burn count.
             var full = SingleRecipeCalculator.Estimate(method.ItemId, count, wrapper, null, false, unit: unit, noPreservation: true);
@@ -488,16 +535,27 @@ public static partial class ProductionChainCalculator
                 method.Stats.ItemCosts?.Any(cost => cost.Quantity < 0) != false)
                 return null;
             var budget = request.UsesFullInputCosts ? full : ProductionConfidenceBudget.Calculate(method.ItemId, count,
-                method.Stats, full, unit, risk / 2, true, false, method.Id, false, _levelQuantiles) ?? full;
+                wrapper.Stats!, full, unit, risk / 2, true, false, method.Id, false, _levelQuantiles) ?? full;
             return new(duration, budget.Materials!);
         }
 
-        public (Allocations Ledger, TimeSpan Duration)? SmithingStage(Allocations start, LevelRecipe method, long count)
+        public (Allocations Ledger, TimeSpan Duration, HerbloreConsumablePhase? BrewingSupply)? SmithingStage(Allocations start, LevelRecipe method, long count)
         {
             _allocations = start;
             if (count == 0)
-                return (_allocations, TimeSpan.Zero);
+                return (_allocations, TimeSpan.Zero, null);
+            HerbloreConsumablePhase? brewingSupply = null;
             var duration = SingleRecipeCalculator.Duration(method.Stats, method.Id, count, false, []);
+            if (method.Stats.Herblore is { } brewing)
+                duration = SingleRecipeCalculator.ReadBrewingEstimate(brewing, method.Id, count, []) is { } batches
+                    ? SingleRecipeCalculator.BrewingDuration(brewing, method.Id, batches, []) : null;
+            if (method.Stats.HerbloreSupply is { } potion)
+            {
+                var phase = HerblorePhase(method.Stats, count, 0, fixedCount: true);
+                duration = phase.Duration;
+                brewingSupply = phase.Phase;
+                SpendHerbloreSupply(potion, phase.Phase.EstimatedChargesUsed);
+            }
             if (method.SmithingSupply is { } supply && method.Stats.RawInterval is > 0 and var interval &&
                 method.Stats.Steps is > 0 and var steps && method.Stats.RawStepSkipping is >= 0 and <= 1 and var skip)
             {
@@ -511,13 +569,17 @@ public static partial class ProductionChainCalculator
                 };
             }
             if (!method.Sacrificed)
-                foreach (var product in method.Stats.Products ?? [])
+                foreach (var product in WithoutHerbloreSupply(method.Stats).Products ?? [])
                     if (product.RawChance == 1 && product.Quantity > 0)
+                    {
                         CreditSurplus(new Material(ProductionMaterialKind.Item, product.ItemId),
                             (decimal)product.Quantity * count, ResourceCredit.DeterministicBatch, []);
+                        if (method.Stats.Herblore is not null)
+                            RecordProduced(product.ItemId, (decimal)product.Quantity * count);
+                    }
             if (method.Stats.RuneSupply is { } rune)
                 ReserveRuneSupply(rune, count);
-            return duration is { } time ? (_allocations, time) : null;
+            return duration is { } time ? (_allocations, time, brewingSupply) : null;
         }
         public bool? DirectLevelAffordability(Allocations start, IReadOnlyList<ProductionMaterialEstimate> materials)
         {
@@ -539,6 +601,8 @@ public static partial class ProductionChainCalculator
 
         private IReadOnlyDictionary<string, LevelRecipe>? _smithingPreparation;
         private double _smithingPreparationXp;
+        private Dictionary<(Material Material, decimal? Quantity, double Risk, double Unlock, AllocationCheckpointKey Opening),
+            (Resolution Result, Allocations After)>? _herbloreDependencies;
 
         public LevelEvaluation LevelAction(Allocations start, LevelBudget budget, double risk,
             IReadOnlyDictionary<string, LevelRecipe>? smithingPreparation = null, double xp = 0)
@@ -548,23 +612,57 @@ public static partial class ProductionChainCalculator
             _smithingPreparation = smithingPreparation;
             _smithingPreparationXp = xp;
             var materials = budget.Materials;
-            var costs = materials.Select(cost => Resolve(new Material(cost.Kind, cost.Id), cost.RequiredQuantity,
-                confidenceRisk: risk / (2 * materials.Count))).ToArray();
+            var herblore = request.Target.SourceSkillId == "MelvorBase:Herblore";
+            var chance = risk / (2 * materials.Count);
+            var costs = materials.Select(cost => ReadCost(cost, chance)).ToArray();
             var nodes = costs.Select(cost => cost.Node).ToArray();
-            var complete = costs.All(cost => cost.IsResolved) && (!bankedOnly || !nodes.Any(HasBudgetGap));
+            var complete = costs.All(cost => cost.IsResolved) && (!bankedOnly || !nodes.Any(HasBudgetGap)) &&
+                (!herblore || !nodes.Any(HasFundingGap));
             var preparation = complete ? SumDurations(nodes.Select(node => node.TotalDuration), request.Target.ItemId, []) : null;
-            return new(_allocations, nodes, preparation);
+            if (herblore && (complete || !BankOnly))
+                preparation = LevelHerblorePreparation(nodes);
+            return new(_allocations, nodes, preparation, herblore && !complete);
+
+            Resolution ReadCost(ProductionMaterialEstimate cost, double confidence)
+            {
+                var material = new Material(cost.Kind, cost.Id);
+                if (!herblore)
+                    return Resolve(material, cost.RequiredQuantity, confidenceRisk: confidence);
+                var key = (material, cost.RequiredQuantity, confidence, xp, new AllocationCheckpointKey(_allocations));
+                var cache = _herbloreDependencies ??= new();
+                if (cache.TryGetValue(key, out var hit))
+                {
+                    _allocations = hit.After;
+                    return hit.Result;
+                }
+                var resolved = Resolve(material, cost.RequiredQuantity, confidenceRisk: confidence);
+                if (cache.Count < 2048)
+                    cache.Add(key, (resolved, _allocations));
+                return resolved;
+            }
+        }
+
+        public TimeSpan? LevelHerblorePreparation(IReadOnlyList<ProductionChainNode> costs)
+        {
+            var work = new FarmingHerbSchedule.Work(TimeSpan.Zero, false, costs.Select(WorkFor).Distinct().ToArray());
+            return FarmingHerbSchedule.Finish(work, cancellationToken);
         }
         private Recipe WithSmithingPreparationProfile(Recipe recipe)
         {
-            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Beastcrafting" } definition ||
+            if (_smithingPreparation is null || recipe.Definition is not { SkillId: "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Herblore" } definition ||
                 !_smithingPreparation.TryGetValue(recipe.Id, out var method) || recipe.Wrapper is not { Stats: { } stats } wrapper)
                 return recipe;
             if (method.Smithing && method.SmithingSupply is { } supply)
                 wrapper = wrapper with { Stats = WithoutSmithingSupply(stats, supply) };
-            if (recipe.IsLocked && method.UnlockXp is { } unlock && unlock <= _smithingPreparationXp)
+            if (recipe.IsLocked && LevelEligible(method, _smithingPreparationXp, _allocations))
                 definition = definition with { Requirements = null, DisplayRequirements = null };
             return recipe with { Definition = definition, Wrapper = wrapper };
+        }
+
+        private void RecordProduced(string item, decimal quantity)
+        {
+            var produced = _allocations.Produced ?? System.Collections.Immutable.ImmutableDictionary<string, decimal>.Empty;
+            _allocations = _allocations with { Produced = produced.SetItem(item, produced.GetValueOrDefault(item) + quantity) };
         }
     }
 }

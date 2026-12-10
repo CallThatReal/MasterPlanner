@@ -15,6 +15,7 @@ using GamesByMalcs.Melvor2.Entities.Crafting;
 using GamesByMalcs.Melvor2.Entities.Fletching;
 using GamesByMalcs.Melvor2.Entities.Runecrafting;
 using GamesByMalcs.Melvor2.Entities.Beastcrafting;
+using GamesByMalcs.Melvor2.Entities.Herblore;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
 using MelvorModLoader;
@@ -58,7 +59,7 @@ internal sealed partial class MasteryPlan
     private void RefreshFiremakingLevel(Game game, ActiveMasteryGuildTask task, Objective objective)
     {
         if (_firemakingLevelRequest is not null || _productionView is not { } view ||
-            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity or SmithingEntity or CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity } level)
+            task.ConditionGoal is not LevelCondition { Component.Entity: FiremakingEntity or CookingEntity or SmithingEntity or CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity or HerbloreEntity } level)
             return;
         SetArtisanOptions(view, objective);
         view.ShowBankedMaterialsOption(_recipeSelection.UseBankedMaterials);
@@ -84,6 +85,7 @@ internal sealed partial class MasteryPlan
             FletchingEntity fletching => CaptureStepArtisanLevel(request, fletching.Action, fletching.Toolbelt),
             RunecraftingEntity rune => CaptureStepArtisanLevel(request, rune.Action, rune.Toolbelt),
             BeastcraftingEntity beast => CaptureStepArtisanLevel(request, beast.Action, beast.Toolbelt),
+            HerbloreEntity herblore => CaptureHerbloreLevel(request, herblore),
             FiremakingEntity firemaking => CaptureFiremakingLevel(request, firemaking),
             _ => throw new InvalidOperationException("Unknown artisan level objective.")
         }).GetEnumerator();
@@ -224,6 +226,9 @@ internal sealed partial class MasteryPlan
                     inputs.AddRange(method.Stats.ItemCosts!);
                     inputs.AddRange(method.Stats.CurrencyCosts!);
                     inputs.AddRange(method.Prerequisites);
+                    inputs.Add(method.Stats.Herblore);
+                    inputs.Add(method.Stats.HerbloreSupply);
+                    inputs.AddRange(method.ProducedGates);
                     if (request.UseBankedMaterials)
                         foreach (var cost in method.Stats.ItemCosts!)
                             inputs.Add(snapshot.Inventory.GetItemQuantity(cost.ItemId));

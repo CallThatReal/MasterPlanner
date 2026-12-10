@@ -75,14 +75,16 @@ internal static class ProductionPlanRequestReader
         foreach (var recipe in ReadMilling(game))
         {
             definitions.Add(recipe.Definition);
-            recipes.Add(recipe.Effective);
+            recipes.Add(levelSupplies is { } level && recipe.Effective.EntityId == level.SkillId && recipe.Effective.Stats is { } stats
+                ? recipe.Effective with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe.Effective);
             millingProducts.UnionWith(recipe.Definition.Products.Select(product => product.ItemId));
             yield return null;
         }
         foreach (var recipe in ReadHerblore(game).Concat(FiremakingRecipeReader.Read(game)))
         {
             definitions.Add(recipe.Definition);
-            recipes.Add(recipe.Effective);
+            recipes.Add(levelSupplies is { } level && recipe.Effective.EntityId == level.SkillId && recipe.Effective.Stats is { } stats
+                ? recipe.Effective with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe.Effective);
             yield return null;
         }
         var gathering = new List<GatheringActivitySnapshot>();
@@ -99,6 +101,7 @@ internal static class ProductionPlanRequestReader
             yield return null;
         }
         var definitionUnavailable = artisan is null && cooking is null && definitions.Count == 0;
+        var farmingHerbs = target.SourceSkillId == "MelvorBase:Herblore" ? FarmingHerbReader.Read(game) : null;
         // Base outputs alone cannot establish the candidate set. Discover effective outputs before narrowing.
         ProductionChainCalculator.ProductionDependencies? dependencies = null;
         if (!definitionUnavailable && upgrades is null && upgradeRoutes is null &&
@@ -106,7 +109,7 @@ internal static class ProductionPlanRequestReader
             (objectiveRecipes is null || alternativeTargets is not null))
         {
             foreach (var step in ProductionChainCalculator.ScanDependencies((alternativeTargets ?? []).Prepend(target),
-                additionalAcquisitionItems ?? [], additionalCurrencies ?? [], definitions, recipes, gathering, shop))
+                additionalAcquisitionItems ?? [], additionalCurrencies ?? [], definitions, recipes, gathering, shop, farmingHerbs))
             {
                 dependencies = step;
                 yield return null;
@@ -130,7 +133,8 @@ internal static class ProductionPlanRequestReader
                 var currencyBalances = new Dictionary<string, long>(StringComparer.Ordinal);
                 var items = game.Data.GetDataRegistryOutput<Item>();
                 var currencies = game.Data.GetDataRegistryOutput<Currency>();
-                foreach (var id in dependencies.Items)
+                var compostItems = farmingHerbs?.Patches.Select(patch => patch.SelectedCompostItemId).OfType<string>() ?? [];
+                foreach (var id in dependencies.Items.Concat(farmingHerbs?.SeedItems ?? []).Concat(compostItems).Distinct(StringComparer.Ordinal))
                 {
                     if (items?.TryGetObjectById(id, out var item) == true)
                         itemBalances.Add(id, bank.Inventory.GetQuantity(item));
@@ -156,7 +160,8 @@ internal static class ProductionPlanRequestReader
             var relevant = definitions.SelectMany(recipe => recipe.ItemIngredients).Select(cost => cost.ItemId)
                 .Concat(recipes.SelectMany(recipe => recipe.Stats?.ItemCosts ?? []).Select(cost => cost.ItemId))
                 .Concat(shop.SelectMany(purchase => purchase.ItemCosts).Select(cost => cost.ItemId))
-                .Concat(additionalAcquisitionItems ?? []).Append(target.ItemId)
+                .Concat(additionalAcquisitionItems ?? []).Concat(farmingHerbs?.Plantings.Select(planting => planting.SeedId) ?? [])
+                .Append(target.ItemId)
                 .Where(item => dependencies is null || dependencies.Items.Contains(item)).Distinct(StringComparer.Ordinal);
             foreach (var item in relevant)
             {
@@ -179,10 +184,10 @@ internal static class ProductionPlanRequestReader
         }
         yield return new ProductionPlanRequest(target, inventory, recipes, definitionUnavailable ? null : definitions,
             gathering, passive, shop, upgradeRoutes, untimed)
-        { Model = model, FishingUnlockTraining = fishingTraining };
+        { Model = model, FishingUnlockTraining = fishingTraining, FarmingHerbs = farmingHerbs };
     }
 
-    private static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadHerblore(
+    internal static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadHerblore(
         Game game)
     {
         foreach (var entity in game.Entities.GetAllObjects())
@@ -224,6 +229,8 @@ internal static class ProductionPlanRequestReader
                             stats.PreparingInterval?.Value, stats.HeatingInterval?.Value, stats.StirringInterval?.Value,
                             stats.BottlingInterval?.Value)
                     };
+                    if (entity is HerbloreEntity skill)
+                        effective = HerblorePotionReader.Read(skill, recipe, stats, effective);
                 }
 
                 yield return (definition, new EffectiveArtisanRecipeSnapshot(entity.Id, recipe.Id,

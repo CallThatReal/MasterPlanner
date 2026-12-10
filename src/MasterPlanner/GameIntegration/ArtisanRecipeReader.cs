@@ -9,6 +9,7 @@ using GamesByMalcs.Melvor2.Components;
 using GamesByMalcs.Melvor2.Components.Actions.Conditions;
 using GamesByMalcs.Melvor2.Components.Equipment.Conditions;
 using GamesByMalcs.Melvor2.Components.Statistics;
+using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.CategorizedCraftingAction;
@@ -137,6 +138,7 @@ internal static class ArtisanRecipeReader
             QuestActiveTaskGoalCondition { Quest.Id: { } id, GoalId: not null } value =>
                 Key(value.Component, id, value.GoalId, step: value.Step, task: value.Task),
             LevelCondition value => Key(value.Component, number: value.Level),
+            ShopPurchaseCondition { ShopPurchase.Id: { } id } value => Key(value.Component, id, number: value.Amount),
             MasteryGuildRankCondition { Rank.Id: { } id } value => Key(value.Component, id),
             MajorNodeUnlockedCondition { MajorNode.Id: { } id } value => Key(value.Component, id),
             MajorNodeUnlockCountCondition { Constellation.Id: { } id } value => Key(value.Component, id, number: value.Count),

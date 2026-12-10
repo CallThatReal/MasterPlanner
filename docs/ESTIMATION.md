@@ -1,9 +1,10 @@
 # Estimation
 
-Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.6, which supports 1,599 of 3,253 assigned mastery objectives (49.15%).
+Master Planner uses current character progress, inventory and effective game statistics to estimate requirements and completion times. Completion times are expected estimates; actual results vary with random outcomes, progression and changing bonuses. This guide covers MasterPlanner V0.4.7, which supports 1,605 of 3,253 assigned mastery objectives (49.34%).
 
 ## Contents
 
+- [Herblore and herb acquisition](#herblore-and-herb-acquisition)
 - [General assumptions](#general-assumptions)
 - [Production calculations](#production-calculations)
 - [Fletching, Crafting and Runecrafting](#fletching-crafting-and-runecrafting)
@@ -18,11 +19,19 @@ Master Planner uses current character progress, inventory and effective game sta
 - [Thieving](#thieving)
 - [Agility](#agility)
 
+## Herblore and herb acquisition
+
+Level plans cover 10, 30, 60, 80, 92 and 99. They compare training routes with preparation, estimate bank-only progress and account for qualifying preparation XP and projected Herblore level or potion-produced unlocks. Research requirements use current native access. Gold Pieces and generic potion objectives recommend eligible recipes with complete preparation and brewing estimates when available. Specific potion groups retain manual selection. The search is bounded and complex forecasts can take longer to calculate.
+
+Supported equipped potions retain their effect on the final dose. Depletion time is estimated, and material budgets use ordinary output. Estimates do not assume unverified Geode Dust benefits. Herblore preparation can include traps for supported Hunting ingredients. Missing timed dependencies or unavailable prerequisites can leave a partial estimate.
+
+Existing Herblore plans can estimate acquisition of eight ordinary herbs using owned patches. They use frozen harvest amounts for ready crops, allow growing crops to finish, and account for manual watering and each patch's selected compost on future plantings. Passive growth can overlap other preparation when supplies and dependencies allow. Required Materials shows harvest, seed and compost needs. Known totals exclude untimed supply acquisition and training needed to unlock crops. Other Farming products and Ranching remain outside this forecast.
+
 ## General assumptions
 
 Plans use remaining mastery progress. Existing finished items do not reduce objectives requiring new production or activity completions. Inventory is shared across preparation branches to avoid allocating the same supplies twice. Production material budgeting uses the selected calculation model described below. Where supported, the budget jointly models the stopping point for doubled output and whole-set preservation. Confidence targets and the requirement to fund the final craft are unchanged. Large or unsupported cases use bounded fallbacks. Expected preparation XP affects the timing forecast separately from confidence-based material requirements. Standalone gathering and other skill-specific estimates retain their own calculation methods; their conservative scenarios do not imply the production confidence targets.
 
-Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, manual shop transactions and passive Farming and Ranching, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
+Quest-only activities are excluded; ordinary locked alternatives retain their prerequisites. Missing effective statistics can make an estimate unavailable. Untimed acquisition, including combat, manual shop transactions and unsupported passive acquisition, is excluded from known durations. Food, survival and AFK safety are not forecast. Temporary modifiers generally remain fixed unless a specific finite-supply model applies.
 
 The mechanical references from [MI2 Calculator](https://mi2.ziboune.com/#home) inform parts of the model. Estimates use native effective statistics where available and retain assumptions where interactions cannot be verified.
 

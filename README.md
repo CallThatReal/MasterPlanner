@@ -6,9 +6,9 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.6 supports 1,599 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.15%).
+MasterPlanner V0.4.7 supports 1,605 of the 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.34%).
 
-- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting and Beastcrafting skill-level objectives.
+- **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting, Beastcrafting and Herblore skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
 - **Firemaking:** 62 of 63 objectives, including completed burns, item rewards and all six skill-level objectives.
 - **Gold-value objectives:** Supported artisan, gathering and Thieving activities, including automatic Mining, Smithing, Fishing and Cooking recommendations.
@@ -24,7 +24,7 @@ MasterPlanner V0.4.6 supports 1,599 of the 3,253 assigned mastery objectives in 
 - Four material-budget options: Expected (95%), Conservative (99%), No Preservation, and No Preservation or Doubling.
 - Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including recursive use of banked ingredients before acquiring the remaining shortage. Supported equipped consumables can be forecast through depletion. Shop routes can show GP funding shortages alongside materials.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
-- Progression-aware Hunting, Agility, Woodcutting, Firemaking, Fishing, Cooking, Mining and Smithing forecasts. Firemaking, Cooking and Smithing level plans can show how far banked materials will take you. Hunting and Beastcrafting level plans also show how far banked supplies can take you. Skill-level plans show expandable training stages and a consolidated Total Materials list. Hunting plans cover rare-species and collectable discoveries and can include preparation for traps and bait.
+- Progression-aware Hunting, Agility, Woodcutting, Firemaking, Fishing, Cooking, Mining and Smithing forecasts. Firemaking, Cooking and Smithing level plans can show how far banked materials will take you. Hunting, Beastcrafting and Herblore level plans also show how far banked supplies can take you. Herblore can estimate Farming preparation for eight ordinary herbs using owned patches, watering and selected compost. Skill-level plans show expandable training stages and a consolidated Total Materials list. Hunting plans cover rare-species and collectable discoveries and can include preparation for traps and bait.
 - Material availability indicators show whether stock covers the displayed requirement without relying on color. Expandable preparation branches show requirements and availability. Firemaking, Cooking and Smithing level plans show actual owned quantities when banked materials are excluded.
 - Verified acquisition sources and drop probabilities for supported rare-item and equipment objectives.
 - Independent planner selections for applicable recipes, activities, traps and bait.
@@ -35,7 +35,7 @@ MasterPlanner V0.4.6 supports 1,599 of the 3,253 assigned mastery objectives in 
 
 Master Planner estimates completion times. Production material budgets target 95% or 99% completion confidence where supported. No Preservation budgets full input costs. No Preservation or Doubling also excludes output doubling for material budgeting. Random outcomes, changing modifiers and progression can affect actual results. Material confidence describes the estimated supplies needed and does not give a completion-time probability.
 
-Combat acquisition, fixed upgrade transactions, manual shop transactions and passive Farming and Ranching are untimed. Preparation for shop item costs can still be included. Partial estimates identify known preparation and production time.
+Combat acquisition, fixed upgrade transactions, manual shop transactions and Ranching are untimed. Farming timing applies to supported Herblore herb preparation. Preparation for shop item costs can still be included. Partial estimates identify known preparation and production time.
 
 Food consumption, survival and AFK safety are not estimated. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
 

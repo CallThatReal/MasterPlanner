@@ -52,6 +52,8 @@ internal sealed class LevelSupplySnapshot(IReadOnlyList<(string Id, int Quantity
             stats = stats with { SmithingSupply = step with { Quantity = steps } };
         if (stats.RuneSupply is { } rune && Quantity(rune.Id) is { } runes)
             stats = stats with { RuneSupply = rune with { Quantity = runes } };
+        if (stats.HerbloreSupply is { } brew && Quantity(brew.Id) is { } charges)
+            stats = stats with { HerbloreSupply = brew with { Quantity = charges } };
         return stats;
     }
 

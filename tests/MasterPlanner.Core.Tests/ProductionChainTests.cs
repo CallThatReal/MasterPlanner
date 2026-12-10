@@ -12,7 +12,7 @@ using MasterPlanner.Core;
 
 namespace MasterPlanner.Core.Tests;
 
-internal static class ProductionChainTests
+internal static partial class ProductionChainTests
 {
     internal static readonly (string Name, Action Run)[] Cases =
     [
@@ -34,6 +34,21 @@ internal static class ProductionChainTests
         (nameof(FishingLevelsFindAdaptiveFallbackAndKeepStableTies), FishingLevelsFindAdaptiveFallbackAndKeepStableTies),
         (nameof(RequestCatalogReuseKeepsStockAllocationsIndependent), RequestCatalogReuseKeepsStockAllocationsIndependent),
         (nameof(DependencyCollectionRetainsEffectiveAndRecursiveAlternatives), DependencyCollectionRetainsEffectiveAndRecursiveAlternatives),
+        (nameof(FarmingHerbFoundationReplaysCapturedOxilymeLots), FarmingHerbFoundationReplaysCapturedOxilymeLots),
+        (nameof(FarmingHerbFoundationUsesMatchingAndOccupiedPatchesTogether), FarmingHerbFoundationUsesMatchingAndOccupiedPatchesTogether),
+        (nameof(FarmingHerbIntegrationSchedulesExpertShortagesAboveTheOldLimit), FarmingHerbIntegrationSchedulesExpertShortagesAboveTheOldLimit),
+        (nameof(FarmingHerbFoundationWateringAndCoalmpostUseNativeModifiers), FarmingHerbFoundationWateringAndCoalmpostUseNativeModifiers),
+        (nameof(FarmingHerbIntegrationBudgetsMixedCompostAndSharesStock), FarmingHerbIntegrationBudgetsMixedCompostAndSharesStock),
+        (nameof(FarmingHerbFoundationSchedulesConcurrentGrowthAndSeedDependencies), FarmingHerbFoundationSchedulesConcurrentGrowthAndSeedDependencies),
+        (nameof(FarmingHerbFoundationAllocatesMixedHerbsWithoutClearingUnrelatedCrops), FarmingHerbFoundationAllocatesMixedHerbsWithoutClearingUnrelatedCrops),
+        (nameof(FarmingHerbIntegrationGrowsWithBankedSeedsDuringRemainingPreparation), FarmingHerbIntegrationGrowsWithBankedSeedsDuringRemainingPreparation),
+        (nameof(FarmingHerbIntegrationSharesSurplusAcrossRecursiveIngredients), FarmingHerbIntegrationSharesSurplusAcrossRecursiveIngredients),
+        (nameof(FarmingHerbIntegrationRanksAlternativesAndRollsBackSeedStock), FarmingHerbIntegrationRanksAlternativesAndRollsBackSeedStock),
+        (nameof(FarmingHerbIntegrationPreservesPartialAndUnavailableSeedRoutes), FarmingHerbIntegrationPreservesPartialAndUnavailableSeedRoutes),
+        (nameof(FarmingHerbIntegrationSharesShopLimitsAndWallet), FarmingHerbIntegrationSharesShopLimitsAndWallet),
+        (nameof(FarmingHerbIntegrationReconstructsPenrilSourweedAndOxilyme), FarmingHerbIntegrationReconstructsPenrilSourweedAndOxilyme),
+        (nameof(FarmingHerbIntegrationRetainsSeedNeedsForAllEightNativeDefinitions), FarmingHerbIntegrationRetainsSeedNeedsForAllEightNativeDefinitions),
+        (nameof(FarmingHerbIntegrationPlansLockedPlantingsConditionally), FarmingHerbIntegrationPlansLockedPlantingsConditionally),
         (nameof(RecipeRankingAndProductionExcludeQuestGatheringRoutes), RecipeRankingAndProductionExcludeQuestGatheringRoutes),
         (nameof(RecipeRankingUsesCompleteRecursiveTimeAndNativeTieOrder), RecipeRankingUsesCompleteRecursiveTimeAndNativeTieOrder),
         (nameof(RecipeRankingIncludesFundedAstralStardust), RecipeRankingIncludesFundedAstralStardust),
@@ -269,6 +284,10 @@ internal static class ProductionChainTests
         (nameof(GlowfinMasteryTargetsCookedOutputAndUsesFishingForShortages), GlowfinMasteryTargetsCookedOutputAndUsesFishingForShortages),
         (nameof(CookingCategoryPlansUseSelectedRecipeAndKeepLockedChoices), CookingCategoryPlansUseSelectedRecipeAndKeepLockedChoices),
         (nameof(HerblorePlansPartialBatchesAndRecursivePerBottleCosts), HerblorePlansPartialBatchesAndRecursivePerBottleCosts),
+        (nameof(HerbloreLevelUsesProducedGatesAndCarriesFinalDose), HerbloreLevelUsesProducedGatesAndCarriesFinalDose),
+        (nameof(HerbloreRankingPrefersCompletePreparationAndFiniteBrewing), HerbloreRankingPrefersCompletePreparationAndFiniteBrewing),
+        (nameof(HerblorePreparationTimesCapturedDawnsteelBarRoute), HerblorePreparationTimesCapturedDawnsteelBarRoute),
+        (nameof(HerblorePreparationAcquiresRabbitTraps), HerblorePreparationAcquiresRabbitTraps),
         (nameof(HerbloreUsesKnownInputsWithoutInventingBatchTiming), HerbloreUsesKnownInputsWithoutInventingBatchTiming),
         (nameof(HerbloreRecipeEligibilityMatchesCategoryGroupAndPotency), HerbloreRecipeEligibilityMatchesCategoryGroupAndPotency),
         (nameof(EquipmentMasteryPlansOneCraftOrShopPurchase), EquipmentMasteryPlansOneCraftOrShopPurchase),
