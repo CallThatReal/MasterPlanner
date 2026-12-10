@@ -6,4 +6,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MasterPlanner.Core.Tests" />
+  </ItemGroup>
 </Project>

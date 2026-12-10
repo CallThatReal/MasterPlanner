@@ -176,7 +176,11 @@ internal static partial class GatheringSourceReader
             foreach (var itemId in incidental.Where(id => id != source.ItemId).Distinct(StringComparer.Ordinal))
                 yield return Incidental(source, itemId, "Effective Mining bonus reward timing is unavailable.") with
                 {
-                    Cycle = source.Cycle is MiningCycle cycle ? cycle with { RewardItemId = itemId } : null
+                    Cycle = source.Cycle is MiningCycle cycle ? cycle with { RewardItemId = itemId } : null,
+                    TimingLimitation = source.RawHitInterval is > 0 &&
+                        source.Cycle is MiningCycle { RawBreakChance: > 0 and <= 1, RawMinimumProspecting: not null,
+                            Rewards.Limitation: null, Rewards.Entries: not null } ? null :
+                        "Effective Mining bonus reward timing is unavailable."
                 };
         }
     }

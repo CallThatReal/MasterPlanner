@@ -150,6 +150,7 @@ public sealed class ProductionPlanRequest
     /// <summary>The player's model. Internal acquisition checks can use null for the mean forecast.</summary>
     public CalculationModel? Model { get; init; }
     public IReadOnlyList<FishingTrainingMethod> FishingUnlockTraining { get; init; } = [];
+    public FarmingHerbSnapshot? FarmingHerbs { get; init; }
     internal bool UsesFullInputCosts => NoPreservation || Model is CalculationModel.NoPreservation or CalculationModel.NoPreservationOrDoubling;
     internal bool ExcludesDoubling => Model == CalculationModel.NoPreservationOrDoubling;
 

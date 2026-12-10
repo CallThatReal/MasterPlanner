@@ -104,9 +104,10 @@ internal static class ProductionPlanLabels
         return rows;
     }
 
-    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, bool usesAverageGatheringYields) =>
+    internal static string? RequiredMaterialsTooltip(bool showCalculationModel, bool usesAverageGatheringYields, bool farmsHerbs = false) =>
         TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null,
-            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null);
+            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null,
+            farmsHerbs ? "Farming budgets full seed costs and undoubled harvests." : null);
 
     internal static ProductionChainNode[] ConsolidateLevelMaterials(IEnumerable<ProductionChainNode> materials) =>
         materials.GroupBy(node => (node.Kind, node.Id)).Select(group =>
@@ -239,6 +240,9 @@ internal static class ProductionPlanLabels
         node.HasConfidenceFallback && node.Gathering?.CyclesRequired > 0 ||
         node.Ingredients?.Any(UsesAverageGatheringYields) == true;
 
+    internal static bool IncludesHerbFarming(ProductionChainNode node) =>
+        node.FarmingHerbs is not null || node.Ingredients?.Any(IncludesHerbFarming) == true;
+
     internal const string SurvivalDisclaimer = "Food and survival are not estimated.";
     internal const string ThievingDamageGap = "Failed attempts can deal damage. " + SurvivalDisclaimer;
 
@@ -290,6 +294,10 @@ internal static class ProductionPlanLabels
         var hasLockpickSupplies = false;
         var hasUntimedSource = false;
         var hasGoldFundingShortage = root.IsGoldFundingShortage;
+        var requiresPlanting = false;
+        var excludesSeedAcquisition = false;
+        var excludesCompostAcquisition = false;
+        var excludesOtherAcquisition = false;
         var excludesUnlocks = root.UnlockTimingExclusion is not null;
         var smithingNotes = new List<string>();
         AddSmithingNote(root);
@@ -313,13 +321,20 @@ internal static class ProductionPlanLabels
         {
             if (excludedSources.Count > 0)
                 exclusions.Add($"untimed acquisition, including {string.Join(" and ", excludedSources)}");
-            else if (!exclusions.Contains("untimed acquisition"))
+            else if ((!excludesSeedAcquisition && !excludesCompostAcquisition || excludesOtherAcquisition) &&
+                !exclusions.Contains("untimed acquisition"))
                 exclusions.Add("untimed acquisition");
         }
+        if (excludesSeedAcquisition)
+            exclusions.Add("time to obtain missing seeds");
+        if (excludesCompostAcquisition)
+            exclusions.Add("time to obtain missing compost");
         if (excludesUnlocks)
             exclusions.Add("time to meet unlock requirements");
         if (hasGoldFundingShortage)
             exclusions.Add("time to acquire the missing GP");
+        if (root.ScheduledPreparation is not null && IncludesHerbFarming(root))
+            exclusions.Add(requiresPlanting ? "manual planting and harvesting" : "manual harvesting");
         var excluded = string.Join(" and ", exclusions);
         var smithing = smithingNotes.Count == 0 ? null : string.Join("\n\n", smithingNotes);
         if (root.Gathering is { HasHuntingPreparation: true } hunting)
@@ -334,16 +349,17 @@ internal static class ProductionPlanLabels
         if (ticks is null && hasUntimedSource && root.ProductionDuration is { } knownProduction)
             return new TimingSummary(null, knownProduction, Partial: true,
                 TooltipParagraphs($"Known times exclude {excluded}.", smithing));
-        if (ticks is not { } knownTicks || knownTicks > long.MaxValue)
+        if ((root.ScheduledPreparation?.Ticks ?? ticks) is not { } knownTicks || knownTicks > long.MaxValue)
             return new TimingSummary(null, null, Partial: false,
                 TooltipParagraphs($"Preparation time is unavailable. Production excludes {excluded}.", smithing));
 
-        var knownTotal = knownTicks + root.ProductionDuration?.Ticks;
-        return new TimingSummary(TimeSpan.FromTicks((long)knownTicks),
+        var knownPreparation = root.ScheduledPreparation ?? TimeSpan.FromTicks((long)knownTicks);
+        var knownTotal = knownPreparation.Ticks + (decimal?)root.ProductionDuration?.Ticks;
+        return new TimingSummary(knownPreparation,
             knownTotal is { } total && total <= long.MaxValue ? TimeSpan.FromTicks((long)total) : null,
             Partial: true, TooltipParagraphs($"Known times exclude {excluded}.", smithing));
 
-        void Visit(ProductionChainNode node)
+        void Visit(ProductionChainNode node, bool withinFarm = false)
         {
             hasPassive |= node.PassiveAcquisitionSource is not null;
             hasShop |= node.ShopPurchase is not null;
@@ -356,8 +372,23 @@ internal static class ProductionPlanLabels
             // Stock-only rows have zero duration but do not establish a known preparation step.
             if ((node.RecipeId is not null || node.Gathering is not null) && node.ProductionDuration is { } duration)
                 ticks = ticks.GetValueOrDefault() + duration.Ticks;
+            if (node.FarmingHerbs is not null)
+            {
+                ticks ??= 0;
+                requiresPlanting |= node.FarmingHerbs.NewPlantings > 0;
+                foreach (var supply in node.Ingredients ?? [])
+                    if (supply.TotalDuration is null)
+                    {
+                        if (supply.UntimedAcquisitionSource == "Farming compost bins")
+                            excludesCompostAcquisition = true;
+                        else
+                            excludesSeedAcquisition = true;
+                    }
+            }
+            else if (!withinFarm && node.TotalDuration is null && node.Ingredients is not { Count: > 0 })
+                excludesOtherAcquisition = true;
             foreach (var child in node.Ingredients ?? [])
-                Visit(child);
+                Visit(child, withinFarm || node.FarmingHerbs is not null);
         }
 
         void AddSmithingNote(ProductionChainNode node)

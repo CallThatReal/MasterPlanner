@@ -155,7 +155,12 @@ internal sealed class ProductionPlanView
 
     public VBoxContainer Root { get; } = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
     public VBoxContainer Summary { get; } = new();
-    public void SetFindingBestMethod(bool finding) => _huntingRanking.Visible = finding;
+    public void SetFindingBestMethod(bool finding, bool selectedRecipe = false)
+    {
+        if (finding)
+            _huntingRanking.Text = selectedRecipe ? "Calculating plan..." : "Finding best method...";
+        _huntingRanking.Visible = finding;
+    }
     public CalculationModel Model => (CalculationModel)_calculationModel.GetSelectedId();
     internal bool UseBankedMaterials => _useBankedMaterials.ButtonPressed;
     internal void ShowBankedMaterialsOption(bool enabled)
@@ -960,8 +965,8 @@ internal sealed class ProductionPlanView
             if (!UseBankedMaterials && levelProgress.Skill != "Beastcrafting")
                 _breakdown.AddChild(WrappedText(ProductionPlanLabels.BankedMaterialsExcluded));
             if (levelProgress.Route is { Count: > 0 } route)
-            AddLevelRoute(game, route, levelProgress.Skill switch { "Hunting" => "capture", "Cooking" => "cook", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "craft", _ => "action" },
-                levelProgress.Skill switch { "Hunting" => "captures", "Cooking" => "cooks", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "crafts", _ => "actions" },
+            AddLevelRoute(game, route, levelProgress.Skill switch { "Herblore" => "bottling action", "Hunting" => "capture", "Cooking" => "cook", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "craft", _ => "action" },
+                levelProgress.Skill switch { "Herblore" => "bottling actions", "Hunting" => "captures", "Cooking" => "cooks", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "crafts", _ => "actions" },
                 showBankExclusion: levelProgress.Skill != "Beastcrafting");
             return;
         }
@@ -970,7 +975,7 @@ internal sealed class ProductionPlanView
             return;
 
         var materialsTooltip = ProductionPlanLabels.RequiredMaterialsTooltip(_calculationOptions.Visible,
-            ProductionPlanLabels.UsesAverageGatheringYields(expected));
+            ProductionPlanLabels.UsesAverageGatheringYields(expected), ProductionPlanLabels.IncludesHerbFarming(expected));
         _breakdown.AddChild(InformationHeading("Required Materials", materialsTooltip,
             fontSize: 14, bold: true, parchment: true));
         if (expected.Ingredients is not { Count: > 0 } materials)
@@ -1058,6 +1063,7 @@ internal sealed class ProductionPlanView
             var note = (node.MiningLogs ?? node.Lockpicks) is { } logs ? $"Equipped {logs.Equipped:N0}  ·  Bank {Quantity(logs.Bank)}"
                 : node.EquippedConsumable ? $"Equipped {Quantity(node.AvailableStock)}"
                 : node.AgilityStartingCost is { } entryCost ? $"Starting cost {entryCost:N0}"
+                : node.FarmingHerbs is { } farm ? $"Farming  ·  {farm.Harvests:N0} {(farm.Harvests == 1 ? "harvest" : "harvests")}"
                 : node.ShopPurchase is { } shop ? ProductionPlanLabels.Shop(shop) : node.Brewing is { } brewing
                 ? ProductionPlanLabels.BrewingBatches(brewing.Batches)
                 : node.UpgradeBatches is { } upgrades ? $"Upgrades {upgrades:N0}"

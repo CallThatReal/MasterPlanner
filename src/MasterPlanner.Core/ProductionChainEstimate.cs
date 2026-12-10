@@ -32,11 +32,16 @@ public sealed record ProductionChainNode(
     public decimal? StartingStock { get; init; }
     internal decimal? ExpectedCrafts { get; init; }
     public GatheringActivityEstimate? Gathering { get; init; }
+    public FarmingHerbEstimate? FarmingHerbs { get; init; }
+    public TimeSpan? ScheduledPreparation { get; init; }
+    internal FarmingHerbSchedule.Work? PreparationWork { get; init; }
     public MiningLogEstimate? MiningLogs { get; init; }
     public MiningLogEstimate? Lockpicks { get; init; }
     public bool EquippedConsumable { get; init; }
     public long? AgilityStartingCost { get; init; }
     public BrewingEstimate? Brewing { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HerbloreConsumablePhase? BrewingSupply { get; init; }
     public ShopPurchaseEstimate? ShopPurchase { get; init; }
     public long? UpgradeBatches { get; init; }
     public string? DependencyPath { get; init; }
@@ -57,7 +62,7 @@ public sealed record ProductionChainNode(
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     internal bool HasPreservableCosts { get; init; }
     public bool CanUsePreservation => HasPreservableCosts || Ingredients?.Any(child => child.CanUsePreservation) == true;
-    public bool HasProductionEstimate => CraftsRequired > 0 || Gathering?.CyclesRequired > 0 ||
+    public bool HasProductionEstimate => CraftsRequired > 0 || Gathering?.CyclesRequired > 0 || FarmingHerbs is not null ||
         Ingredients?.Any(child => child.HasProductionEstimate) == true;
 }
 

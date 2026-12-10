@@ -13,6 +13,7 @@ using GamesByMalcs.Melvor2.Entities.Beastcrafting;
 using GamesByMalcs.Melvor2.Entities.Crafting;
 using GamesByMalcs.Melvor2.Entities.Fletching;
 using GamesByMalcs.Melvor2.Entities.Runecrafting;
+using GamesByMalcs.Melvor2.Entities.Herblore;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Data.Recipes;
 using MasterPlanner.Core;
@@ -67,6 +68,16 @@ internal sealed partial class MasteryPlan
         if (task.Task is not { Goal: null, TriggerGoal: null } definition ||
             task.ConditionGoal is not LevelCondition { Level: 10 or 30 or 60 or 80 or 92 or 99 } level)
             return null;
+        if (level.Component.Entity is HerbloreEntity herblore)
+        {
+            if (!ReferenceEquals(level.Component, herblore.Experience) ||
+                !herblore.MasteryGuild.ActiveTasks.TryGetValue(definition, out var assignedHerblore) ||
+                !ReferenceEquals(assignedHerblore, task))
+                return null;
+            var brewing = herblore.Action.Config.Recipes.Where(recipe => !ArtisanRecipeReader.HasQuestRequirements(recipe)).ToArray();
+            return brewing.Length == 0 ? null : new($"Reach Herblore Level {level.Level}", Recipes: brewing,
+                ShowRecipeChoice: true, StepArtisanLevel: level.Level);
+        }
         var settings = level.Component.Entity switch
         {
             CraftingEntity skill => (skill.Action, skill.MasteryGuild, "Crafting"),

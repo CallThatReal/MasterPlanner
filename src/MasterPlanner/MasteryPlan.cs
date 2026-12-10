@@ -169,6 +169,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         public CalculationModel Model { get; } = model;
         public ProductionChainCalculator.RecipeCandidate Fallback { get; } = fallback;
         public bool CompareCompleteRoutes { get; } = compareCompleteRoutes;
+        public bool SelectedHerblore => !CompareCompleteRoutes && Fallback.Target.SourceSkillId == "MelvorBase:Herblore";
         public bool? AnvilOverride { get; } = anvilOverride;
         public List<ProductionChainCalculator.RecipeCandidate> Candidates { get; } = [];
         public IEnumerator<ProductionPlanRequest?>? Capture { get; set; }
@@ -815,7 +816,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             _window.ScrollToTop();
             if (RanksHunting(objective.Gathering) && !task.IsComplete && objective.Gathering is { } hunting)
                 PrepareHuntingRanking(game, task, id, hunting, initialHuntingActivities);
-            else if (!OffersRecommendedRecipe(objective))
+            else if (!OffersRecommendedRecipe(objective) && objective.Recipes?.FirstOrDefault() is not HerbloreRecipe)
                 PrepareRecipeRanking(game, task, id, objective);
             RefreshPlan(game);
         }
@@ -1190,13 +1191,17 @@ internal sealed partial class MasteryPlan(ModContext context)
     private bool PrepareRecipeRanking(Game game, ActiveMasteryGuildTask task, string id, Objective objective)
     {
         var compareCompleteRoutes = UsesRecommendedRecipe(id, objective);
-        if (task.IsComplete || !objective.ShowRecipeChoice || objective.Recipes is not { Length: > 0 } recipes ||
+        if (task.IsComplete || objective.Recipes is not { Length: > 0 } recipes ||
+            ReadTarget(task, objective, recipes[_selectedRecipe]) is not { Quantity: > 0 } target ||
+            _productionView is not { } view)
+            return false;
+        var selectedHerblore = !compareCompleteRoutes && target.SourceSkillId == "MelvorBase:Herblore";
+        if (!selectedHerblore && (!objective.ShowRecipeChoice ||
             (recipes.Length < 2 && !objective.CookingGold && !objective.SmithingGold && !objective.StepArtisanRanking) ||
             _recipeSelection.Restore(id, recipes.Select(recipe => recipe.Id).ToArray(), -1) >= 0 ||
             (!compareCompleteRoutes && task.Task.Goal is not (CookRecipeGoal or CreateRecipeGoal or CreateRecipeGoalCategoryGoal or CompleteStepGoal or GainItemGoal)) ||
-            ReadTarget(task, objective, recipes[_selectedRecipe]) is not { Quantity: > 0 } target ||
             (!compareCompleteRoutes && target.SourceSkillId is not ("MelvorBase:Cooking" or "MelvorBase:Crafting" or "MelvorBase:Runecrafting" or
-                "MelvorBase:Smithing" or "MelvorBase:Beastcrafting")) || _productionView is not { } view)
+                "MelvorBase:Smithing" or "MelvorBase:Beastcrafting"))))
             return false;
 
         var request = new RecipeRankingRequest(game, task, objective, ReadObjectiveProgress(task), view.Model,
@@ -1204,7 +1209,8 @@ internal sealed partial class MasteryPlan(ModContext context)
         request.Capture = CaptureRecipeRanking(request, recipes).GetEnumerator();
         _recipeRanking = request;
         SetArtisanOptions(view, objective);
-        view.SetFindingBestMethod(!compareCompleteRoutes || _lastRecommendedRecipeInputs is null);
+        view.SetFindingBestMethod(selectedHerblore ? _lastInputs is null : !compareCompleteRoutes ||
+            _lastRecommendedRecipeInputs is null, selectedRecipe: selectedHerblore);
         context.Tree.ProcessFrame += PollRecipeRanking;
         return true;
     }
@@ -1212,6 +1218,12 @@ internal sealed partial class MasteryPlan(ModContext context)
     private static IEnumerable<ProductionPlanRequest?> CaptureRecipeRanking(RecipeRankingRequest request,
         ICategorizedRecipe<RecipeCategory>[] recipes)
     {
+        if (request.SelectedHerblore)
+        {
+            foreach (var step in ProductionPlanRequestReader.Capture(request.Game, request.Fallback.Target, model: request.Model))
+                yield return step;
+            yield break;
+        }
         request.SmithingEquipped = ReadRankedArtisanSupplies(request.Game, request.Fallback.Target.SourceSkillId);
 
         for (var index = 0; index < recipes.Length; index++)
@@ -1247,8 +1259,10 @@ internal sealed partial class MasteryPlan(ModContext context)
         _window?.Visible == true && request.Game.IsSaveLoaded && ReferenceEquals(GameAccess.CurrentGame, request.Game) &&
         _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
         ReferenceEquals(selection.Game, request.Game) && !request.Task.IsComplete &&
+        (!request.SelectedHerblore || _selectedRecipe == request.Fallback.Index) &&
         (!request.CompareCompleteRoutes || UsesRecommendedRecipe(selection.Id, selection.Objective)) &&
-        ReadObjectiveProgress(request.Task) == request.Progress && _productionView?.Model == request.Model;
+        (request.SelectedHerblore || ReadObjectiveProgress(request.Task) == request.Progress) &&
+        _productionView?.Model == request.Model;
 
     private void PollRecipeRanking()
     {
@@ -1278,7 +1292,7 @@ internal sealed partial class MasteryPlan(ModContext context)
                             result.Candidate.Index == request.Fallback.Index && (!request.CompareCompleteRoutes || request.Candidates.Count == 0)))
                     {
                         _selectedRecipe = result.Candidate.Index;
-                        _lastInputs = null;
+                        _lastInputs = request.SelectedHerblore ? evaluation?.Inputs : null;
                         if (request.CompareCompleteRoutes)
                             _lastRecommendedRecipeInputs = evaluation!.Inputs;
                         SetArtisanOptions(view, request.Objective);
@@ -1323,11 +1337,18 @@ internal sealed partial class MasteryPlan(ModContext context)
             var candidates = pending.Candidates.ToArray();
             var automatic = pending.CompareCompleteRoutes;
             var fallback = automatic ? candidates.FirstOrDefault() ?? pending.Fallback : pending.Fallback;
-            var previous = _lastRecommendedRecipeInputs;
+            var previous = pending.SelectedHerblore ? _lastInputs : _lastRecommendedRecipeInputs;
             if (pending.SmithingEquipped is { } equipped)
                 pending.SmithingStock = new(snapshot.Inventory, equipped);
             _recipeWork = StartOpeningRanking(pending, token =>
             {
+                if (pending.SelectedHerblore)
+                {
+                    var captured = ProductionChainCalculator.CaptureInputs(snapshot, cancellationToken: token);
+                    if (previous?.SequenceEqual(captured) == true)
+                        return new RecipeRankingResult(null, captured, Unchanged: true);
+                    return new RecipeRankingResult(ProductionChainCalculator.RankRecipes(snapshot, [], token, fallback), captured);
+                }
                 var inputs = automatic ? ProductionChainCalculator.CaptureInputs(snapshot,
                     candidates.Length > 0 ? candidates.Select(candidate => candidate.Target).ToArray() : [fallback.Target], token) : null;
                 if (inputs is not null)
@@ -1678,7 +1699,8 @@ internal sealed partial class MasteryPlan(ModContext context)
                 window.ShowContent();
                 return;
             }
-            if (allowFiremakingRanking && UsesRecommendedRecipe(selection.Id, selection.Objective) &&
+            if (allowFiremakingRanking && (UsesRecommendedRecipe(selection.Id, selection.Objective) ||
+                    selection.Objective.Recipes?.FirstOrDefault() is HerbloreRecipe) &&
                 PrepareRecipeRanking(game, selection.Task, selection.Id, selection.Objective))
             {
                 window.ShowContent();
@@ -1861,6 +1883,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         var note = task.ActiveGoal switch
         {
             _ when target.SourceSkillId == "MelvorBase:Beastcrafting" => null,
+            _ when showFallback && target.SourceSkillId == "MelvorBase:Herblore" => "No complete recommendation available.",
             _ when task.Task.Goal is GainItemValueGoal => remainingSmithingGp is null
                 ? "Uses base sell value and includes doubled items." : null,
             _ when showFallback && recipe is not null => $"Fallback recipe · {recipe.DisplayName.Text}",
@@ -2411,7 +2434,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         {
             var cookingGold = task.Task.Goal is GainItemValueGoal { Component: CookingActionComponent };
             var smithingGold = task.Task.Goal is GainItemValueGoal { Component.Entity: SmithingEntity };
-            var stepArtisanGold = task.Task.Goal is GainItemValueGoal { Component.Entity: CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity };
+            var stepArtisanGold = task.Task.Goal is GainItemValueGoal { Component.Entity: CraftingEntity or FletchingEntity or RunecraftingEntity or BeastcraftingEntity or HerbloreEntity };
             return new Objective("Create products worth GP", Recipes: valueRecipes,
                 ShowRecipeChoice: cookingGold || smithingGold || stepArtisanGold || valueRecipes.Length > 1,
                 CookingGold: cookingGold, SmithingGold: smithingGold, StepArtisanRanking: stepArtisanGold);
@@ -2466,7 +2489,11 @@ internal sealed partial class MasteryPlan(ModContext context)
                 BrewPotionGroupGoal group => ProductionPlanLabels.BrewTitle(group.PotionGroup.DisplayName.Text, group.Potency?.Tier, potionGroup: true),
                 _ => "Brew potions"
             };
-            return new Objective(title, Recipes: brewingRecipes, ShowRecipeChoice: brewingRecipes.Length > 1);
+            var ranked = task.Task.Goal is BrewPotionCategoryGoal
+                { Category.Id: "MelvorBase:NonCombatPotions" or "MelvorBase:CombatPotions" or
+                    "MelvorBase:SuperNonCombatPotions" or "MelvorBase:SuperCombatPotions" };
+            return new Objective(title, Recipes: brewingRecipes, ShowRecipeChoice: ranked || brewingRecipes.Length > 1,
+                StepArtisanRanking: ranked);
         }
 
         var firemakingRecipes = FindFiremakingRecipes(task).ToArray();
