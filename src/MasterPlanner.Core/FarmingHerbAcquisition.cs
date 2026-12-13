@@ -27,9 +27,10 @@ public static partial class ProductionChainCalculator
         {
             if (request.FarmingHerbs is null || node.Ingredients is not { Count: > 0 })
                 return node;
-            var preparation = new Work(TimeSpan.Zero, false, node.Ingredients.Select(WorkFor).Distinct().ToArray());
+            var children = node.Ingredients.Select(WorkFor).Distinct().ToArray();
+            var preparation = new Work(TimeSpan.Zero, false, children);
             if (!preparation.IncludesFarming)
-                return node with { PreparationWork = WorkFor(node) };
+                return node with { PreparationWork = node.PreparationWork ?? new(node.ProductionDuration ?? TimeSpan.Zero, false, children) };
             var elapsed = FarmingHerbSchedule.Finish(preparation, cancellationToken);
             var total = elapsed is { } known && node.ProductionDuration is { } production
                 ? FarmingHerbSchedule.Add(known, production) : elapsed;

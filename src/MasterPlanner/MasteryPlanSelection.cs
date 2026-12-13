@@ -33,6 +33,14 @@ internal sealed class MasteryRecipeSelection
     }
 }
 
+internal static class FishingLevelCaptureProfile
+{
+    internal static bool CanContinue(bool samePlan, (int Level, long NativeBait) captured,
+        (int Level, long NativeBait)? liveCaptureProfile) =>
+        samePlan && (liveCaptureProfile is not { } live ||
+            captured.Level == live.Level && (captured.NativeBait > 0) == (live.NativeBait > 0));
+}
+
 internal sealed class LevelSupplySnapshot(IReadOnlyList<(string Id, int Quantity, double? Preservation)> supplies)
 {
     internal bool MatchesProfile(IReadOnlyList<(string Id, int Quantity, double? Preservation)> current) =>

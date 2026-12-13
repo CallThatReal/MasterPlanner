@@ -150,16 +150,23 @@ internal sealed partial class MasteryPlan
         return threshold;
     }
 
-    private bool IsCurrentFishingLevel(FishingLevelRequest request) =>
-        !GameAccess.IsComputingOffline && !_complete && _window is { Visible: true } &&
-        request.Game.IsSaveLoaded && ReferenceEquals(request.Game, GameAccess.CurrentGame) &&
-        _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
-        ReferenceEquals(selection.Objective.Gathering, request.Objective) &&
-        request.Selected == _selectedRecipe && !request.Task.IsComplete &&
-        request.Xp == request.Skill.Experience.Xp && request.LevelCap == request.Skill.Experience.LevelCap &&
-        ReferenceEquals(request.NativeBait, request.Bait?.SelectedBait) &&
-        (request.NativeBait is null || (request.NativeStock > 0) == (request.Bait!.Inventory.GetQuantity(request.NativeBait) > 0)) &&
-        (request.Item is null || request.Stock == request.Bait!.Inventory.GetQuantity(request.Item));
+    private bool IsCurrentFishingLevel(FishingLevelRequest request)
+    {
+        var samePlan = !GameAccess.IsComputingOffline && !_complete && _window is { Visible: true } &&
+            request.Game.IsSaveLoaded && ReferenceEquals(request.Game, GameAccess.CurrentGame) &&
+            _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
+            ReferenceEquals(selection.Objective.Gathering, request.Objective) &&
+            request.Selected == _selectedRecipe && !request.Task.IsComplete &&
+            request.LevelCap == request.Skill.Experience.LevelCap &&
+            ReferenceEquals(request.NativeBait, request.Bait?.SelectedBait);
+        // Level changes and native bait depletion can alter stats between slices.
+        // Once captured, XP and stock changes belong to the next refresh.
+        (int Level, long NativeBait)? liveProfile = samePlan && request.Capture is not null
+            ? (request.Skill.Experience.Level, request.NativeBait is { } native
+                ? request.Bait!.Inventory.GetQuantity(native) : 0)
+            : null;
+        return FishingLevelCaptureProfile.CanContinue(samePlan, (request.Level, request.NativeStock), liveProfile);
+    }
 
     private void PollFishingLevel()
     {
@@ -182,6 +189,7 @@ internal sealed partial class MasteryPlan
                 StopFishingLevel();
                 RenderFishingLevel(request, result);
                 _lastInputs = request.Inputs;
+                _nextCheck = Godot.Time.GetTicksMsec() + CheckInterval;
                 return;
             }
             var start = Stopwatch.GetTimestamp();

@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Entities.Cooking;
-using GamesByMalcs.Melvor2.Entities.Cooking.Triggers;
 using MasterPlanner.Core;
 using MasterPlanner.GameIntegration;
 
@@ -32,10 +32,9 @@ internal sealed partial class MasteryPlan
         var experience = request.Experience;
         request.CookingThresholds = Enumerable.Range(experience.Level, request.LevelCap - experience.Level + 1)
             .Select(level => new ProductionChainCalculator.CookingLevelThreshold(level, experience.Table.GetXpForLevel(level))).ToArray();
-        var equipped = ReadEquipment();
-        var supplySnapshot = new LevelSupplySnapshot(SupplyBalances(equipped));
+        var supplySnapshot = new LevelSupplySnapshot(ReadEquipment());
         request.Supplies = supplySnapshot;
-        request.CaptureProfileIsCurrent = () => supplySnapshot.MatchesProfile(SupplyBalances(ReadEquipment()));
+        request.CaptureProfileIsCurrent = () => supplySnapshot.MatchesProfile(ReadEquipment());
         foreach (var recipe in request.Objective.Recipes!.OfType<CookingRecipe>())
         {
             var groups = ArtisanRecipeReader.RequirementGroups(recipe, false)
@@ -48,33 +47,7 @@ internal sealed partial class MasteryPlan
                         gate.Level > experience.Level && gate.Level <= request.LevelCap ? experience.Table.GetXpForLevel(gate.Level) : null)).ToArray());
                 unlock = threshold is { } xp && unlock is { } prior ? Math.Max(xp, prior) : null;
             }
-            var supplies = new List<ProductionChainCalculator.CookingSupply>();
-            var verified = true;
-            foreach (var (item, quantity, triggers) in equipped)
-            {
-                var enabled = triggers.Where(trigger => trigger.Enabled).ToArray();
-                var relevant = enabled.OfType<CookRecipeTrigger>().Where(trigger => ReferenceEquals(trigger.Component, skill.Action) &&
-                    (trigger.Recipe is null || trigger.Recipe.Id == recipe.Id) &&
-                    (trigger.Category is null || trigger.Category.Id == recipe.Category?.Id) &&
-                    (trigger.Subcategory is null || trigger.Subcategory.Id == recipe.Subcategory?.Id)).ToArray();
-                if (enabled.Length == 0)
-                    continue;
-                var bonus = item.Id switch
-                {
-                    "MelvorBase:RabbitOvenMitts" => 30,
-                    "MelvorBase:CookingPotionP1A" => 15,
-                    _ => 0
-                };
-                if (bonus == 0 || enabled.Any(trigger => trigger is not CookRecipeTrigger) ||
-                    relevant.Length > 1 || relevant.Any(trigger => trigger.Conditions is not null || trigger.Chance is not (null or 1)))
-                {
-                    verified = false;
-                    break;
-                }
-                if (relevant.Length == 1)
-                    supplies.Add(new(item.Id, quantity, bonus));
-            }
-            if (verified && skill.Action.ActiveRecipes.GetValueOrDefault(recipe)?.Stats is { } stats &&
+            if (skill.Action.ActiveRecipes.GetValueOrDefault(recipe)?.Stats is { } stats &&
                 stats.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var award &&
                 stats.Proficiency?.Value is >= 0 and < double.PositiveInfinity and var proficiency &&
                 stats.Difficulty?.Value is >= 0 and < double.PositiveInfinity and var difficulty &&
@@ -94,8 +67,16 @@ internal sealed partial class MasteryPlan
                     var rules = ArtisanRecipeReader.ReadRequirements(recipe, false)?.UnmetConditions ?? [];
                     var display = ArtisanRecipeReader.ReadRequirements(recipe, true)?.UnmetConditions ?? [];
                     var method = new ProductionChainCalculator.LevelRecipe(recipe.Id, itemId, award, unlock, effective, [.. rules, .. display]);
+                    var optional = CookingConsumableReader.Read(request.Game, skill, recipe, stats, out var unreconciled);
+                    if (unreconciled)
+                    {
+                        yield return null;
+                        continue;
+                    }
                     request.Methods.Add(method);
-                    request.CookingMethods.Add(new(method, proficiency - supplies.Sum(item => item.Proficiency), difficulty, supplies.ToArray()));
+                    var equippedSupplies = optional.Where(option => option.Equipped > 0).ToArray();
+                    request.CookingMethods.Add(new(method, proficiency - equippedSupplies.Sum(item => item.Proficiency), difficulty, equippedSupplies)
+                    { OptionalSupplies = optional });
                 }
             }
             yield return null;
@@ -103,17 +84,15 @@ internal sealed partial class MasteryPlan
         var training = request.Methods.Where(method => request.FixedRecipe is null || method.Id == request.FixedRecipe).ToArray();
         if (training.FirstOrDefault() is { } first)
             foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
-                additionalAcquisitionItems: training.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
+                additionalAcquisitionItems: training.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)
+                    .Concat(request.CookingMethods.SelectMany(method => method.OptionalSupplies).Select(supply => supply.Id)).Distinct(),
                 additionalCurrencies: training.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId)))
                 yield return step;
 
-        (GamesByMalcs.Melvor2.Data.Items.Item Item, int Quantity, GamesByMalcs.Melvor2.Triggers.Trigger[] Triggers)[] ReadEquipment() =>
+        (string Id, int Quantity, double? Preservation)[] ReadEquipment() =>
             skill.Toolbelt.Config.ToolbeltSlots.Select(definition => skill.Toolbelt.TryGetActiveSlot(definition, out var slot) ? slot : null)
-                .Where(slot => slot?.Quantity > 0 && slot.Equipped?.Toolbelt.ConsumesOn is { Count: > 0 })
-                .Select(slot => (slot!.Equipped!.Item, slot.Quantity, slot.Equipped.Toolbelt.ConsumesOn!.ToArray())).ToArray();
-
-        static (string Id, int Quantity, double? Preservation)[] SupplyBalances(
-            IEnumerable<(GamesByMalcs.Melvor2.Data.Items.Item Item, int Quantity, GamesByMalcs.Melvor2.Triggers.Trigger[] Triggers)> equipment) =>
-            equipment.Select(row => (row.Item.Id, row.Quantity, (double?)null)).ToArray();
+                .OfType<ActiveToolbeltSlot>()
+                .Where(slot => slot?.Quantity > 0 && slot.Equipped?.Toolbelt is { ConsumesOn.Count: > 0, Bonuses: not null })
+                .Select(slot => (slot!.Equipped!.Item.Id, slot.Quantity, slot.Stats?.PreservationChance?.Total?.Value)).ToArray();
     }
 }

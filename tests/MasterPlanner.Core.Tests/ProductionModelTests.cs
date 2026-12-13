@@ -26,13 +26,16 @@ internal static class ProductionModelTests
         (nameof(PrerequisitesDeduplicateEquivalentWholeOrClauses), PrerequisitesDeduplicateEquivalentWholeOrClauses),
         (nameof(PrerequisitesPreserveOverlappingOrClausesAndSuppressLeadingOr), PrerequisitesPreserveOverlappingOrClausesAndSuppressLeadingOr),
         (nameof(PlannerLabelsRoundDisplayedDurationUp), PlannerLabelsRoundDisplayedDurationUp),
-        (nameof(AgilityCompletionTooltipShowsWholePaidEntries), AgilityCompletionTooltipShowsWholePaidEntries),
+        (nameof(AgilityTicketConfidenceStaysInMaterialTooltip), AgilityTicketConfidenceStaysInMaterialTooltip),
         (nameof(AgilityTechniqueTooltipSeparatesRecommendationAndEstimate), AgilityTechniqueTooltipSeparatesRecommendationAndEstimate),
+        (nameof(AgilitySuggestedRoutePreservesCountsTimeAndRisk), AgilitySuggestedRoutePreservesCountsTimeAndRisk),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
         (nameof(MaterialDividersStayPixelAlignedAcrossLayoutChanges), MaterialDividersStayPixelAlignedAcrossLayoutChanges),
         (nameof(FiremakingLevelPresentationCapsBankedFill), FiremakingLevelPresentationCapsBankedFill),
         (nameof(LevelPlannerPreferencesAndSharedRouteRowsRetainChoices), LevelPlannerPreferencesAndSharedRouteRowsRetainChoices),
+        (nameof(FishingLevelInFlightUsesCapturedProgress), FishingLevelInFlightUsesCapturedProgress),
+        (nameof(FishingLevelCaptureIgnoresOrdinaryBaitDebits), FishingLevelCaptureIgnoresOrdinaryBaitDebits),
         (nameof(LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs), LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs),
         (nameof(ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans), ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans),
         (nameof(ProductionTimingTooltipWrapPreservesWordingAndParagraphs), ProductionTimingTooltipWrapPreservesWordingAndParagraphs),
@@ -191,6 +194,24 @@ internal static class ProductionModelTests
         Equal(true, combined.SequenceEqual([new("1 → 3", "Tree", 6), new("3 → 4", "Tree", 3)]));
         Equal("Recommended Route · 2 steps", ProductionPlanLabels.LevelRouteHeading(combined.Count));
         Equal(true, ProductionPlanLabels.CookingLevelTimingTooltip.Contains("successful cooks", StringComparison.Ordinal));
+    }
+
+    private static void FishingLevelCaptureIgnoresOrdinaryBaitDebits()
+    {
+        Equal(true, FishingLevelCaptureProfile.CanContinue(true, (79, 20), (79, 19)));
+        Equal(true, FishingLevelCaptureProfile.CanContinue(true, (79, 0), (79, 0)));
+        Equal(false, FishingLevelCaptureProfile.CanContinue(true, (79, 1), (79, 0)));
+        Equal(false, FishingLevelCaptureProfile.CanContinue(true, (79, 20), (80, 19)));
+    }
+
+    private static void FishingLevelInFlightUsesCapturedProgress()
+    {
+        var captured = (Level: 79, NativeBait: 1L);
+        var afterTraining = (Level: 80, NativeBait: 0L);
+        Equal(false, FishingLevelCaptureProfile.CanContinue(true, captured, afterTraining));
+        Equal(true, FishingLevelCaptureProfile.CanContinue(true, captured, null));
+        Equal(false, FishingLevelCaptureProfile.CanContinue(false, captured, null));
+        Equal(false, FishingLevelCaptureProfile.CanContinue(false, captured, captured));
     }
 
     private static void LevelCaptureFreezesDrainingDosesAndDistinguishesCacheInputs()
@@ -361,17 +382,45 @@ internal static class ProductionModelTests
             ProductionPlanLabels.AgilityTechniqueCompletionTooltip);
     }
 
-    private static void AgilityCompletionTooltipShowsWholePaidEntries()
+    private static void AgilitySuggestedRoutePreservesCountsTimeAndRisk()
+    {
+        AgilityProgressionBatch Batch(string path, int start, int end, int actions, int seconds, bool safe) =>
+            new(actions, TimeSpan.FromSeconds(seconds))
+            {
+                PathId = path, StartLevels = new Dictionary<string, int> { ["Target"] = start },
+                EndLevels = new Dictionary<string, int> { ["Target"] = end }, GuaranteedSuccess = safe, CanDealDamage = !safe
+            };
+        var rows = ProductionPlanLabels.AgilityLevelRouteRows(
+            [Batch("Bridge", 8, 8, 2, 3, true), Batch("Bridge", 8, 9, 3, 5, true), Batch("Arena", 9, 12, 7, 14, false)],
+            "Target", 10, id => id ?? "");
+        Equal(2, rows.Count);
+        Equal("8 → 9", rows[0].Range);
+        Equal("9 → 10", rows[1].Range);
+        Equal(5d, rows[0].Actions);
+        Equal(TimeSpan.FromSeconds(22).Ticks, rows.Sum(row => row.Duration!.Value.Ticks));
+        Equal(8, rows[0].AgilityOpeningLevels!["Target"]);
+        Equal(9, rows[1].AgilityOpeningLevels!["Target"]);
+        var changed = ProductionPlanLabels.AgilityLevelRouteRows(
+            [Batch("Arena", 8, 9, 2, 3, false) with { EntryCompletionChance = .5 },
+                Batch("Arena", 9, 10, 2, 3, false) with { EntryCompletionChance = .6 }],
+            "Target", 10, id => id ?? "");
+        Equal(2, changed.Count);
+    }
+
+    private static void AgilityTicketConfidenceStaysInMaterialTooltip()
     {
         const string exclusion = "Estimated time excludes obtaining entry supplies.";
         const string locked = "This plan assumes you meet the requirements above.";
-        Equal("Estimated paid entries: 188\n\n" + exclusion,
-            ProductionPlanLabels.AgilityCompletionTooltip(187.58, excludesEntrySupplies: true, locked: false));
-        Equal("Estimated paid entries: 188\n\n" + exclusion + "\n\n" + locked,
-            ProductionPlanLabels.AgilityCompletionTooltip(187.58, excludesEntrySupplies: true, locked: true));
-        Equal(exclusion, ProductionPlanLabels.AgilityCompletionTooltip(null, excludesEntrySupplies: true, locked: false));
-        Equal(locked, ProductionPlanLabels.AgilityCompletionTooltip(null, excludesEntrySupplies: false, locked: true));
-        Equal<string?>(null, ProductionPlanLabels.AgilityCompletionTooltip(null, excludesEntrySupplies: false, locked: false));
+        Equal(exclusion, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: true, locked: false));
+        Equal(exclusion + "\n\n" + locked, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: true, locked: true));
+        Equal(locked, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: false, locked: true));
+        Equal<string?>(null, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: false, locked: false));
+        const string confidence = "95% supply confidence for the full plan.\nEach new entry requires its full cost,\neven with preservation.";
+        Equal(confidence, ProductionPlanLabels.AgilityTicketTooltip(new(40)));
+        Equal(confidence + "\n\nUses a conservative upper bound\nfor this route.",
+            ProductionPlanLabels.AgilityTicketTooltip(new(40, true)));
+        Equal(confidence + "\n\nA 95% supply estimate is unavailable\nfor this route.",
+            ProductionPlanLabels.AgilityTicketTooltip(new(null)));
     }
 
     private static void PlannerLabelsRoundDisplayedDurationUp()

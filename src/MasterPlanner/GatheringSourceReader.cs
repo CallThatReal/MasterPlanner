@@ -28,7 +28,8 @@ namespace MasterPlanner;
 
 internal static partial class GatheringSourceReader
 {
-    public static IEnumerable<GatheringActivitySnapshot> Read(Game game, bool includeNativeHuntingBait = true)
+    public static IEnumerable<GatheringActivitySnapshot> Read(Game game, bool includeNativeHuntingBait = true,
+        bool includeHuntingSetups = false)
     {
         if (!game.IsSaveLoaded || GameAccess.IsComputingOffline)
             return [];
@@ -37,7 +38,8 @@ internal static partial class GatheringSourceReader
         return ReadWoodcutting(game, components.OfType<WoodcuttingActionComponent>())
             .Concat(ReadMining(game, components.OfType<MiningActionComponent>()))
             .Concat(ReadFishing(game, components.OfType<FishingActionComponent>()))
-            .Concat(ReadHunting(game, components.OfType<HuntingActionComponent>(), includeNativeHuntingBait))
+            .Concat(ReadHunting(game, components.OfType<HuntingActionComponent>(), includeNativeHuntingBait,
+                includeHuntingSetups: includeHuntingSetups))
             .Where(source => !source.IsQuestOnly);
     }
 
@@ -432,7 +434,7 @@ internal static partial class GatheringSourceReader
                 condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
 
     private static IEnumerable<GatheringActivitySnapshot> ReadHunting(Game game, IEnumerable<HuntingActionComponent> components,
-        bool includeNativeBait, bool objectivesOnly = false)
+        bool includeNativeBait, bool objectivesOnly = false, bool includeHuntingSetups = false)
     {
         game.Entities.TryGetObjectById("MelvorBase:Bank", out var bankEntity);
         var bank = bankEntity as BankEntity;
@@ -449,7 +451,8 @@ internal static partial class GatheringSourceReader
             var source = Source(component, "Hunting", animal.Id, animal.DisplayName.Text, "",
                 ArtisanRecipeReader.ReadRequirements(animal.Requirements, animal.DisplayRequirements, location?.Requirements, location?.DisplayRequirements),
                 hasWrapper: wrapper is not null);
-            var cycle = ReadCycle();
+            var rawCycle = ReadCycle();
+            var cycle = rawCycle;
             if (includeNativeBait && wrapper is not null && cycle is not null)
                 cycle = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, cycle, wrapper.UseBait, baitStock));
             yield return source with { IsObjectiveOnly = true, Cycle = cycle };
@@ -458,6 +461,25 @@ internal static partial class GatheringSourceReader
             var primary = animal.Products.Where(product => product.Chance > 0)
                 .Select(product => product.Item.Id).ToHashSet(StringComparer.Ordinal);
             var effective = wrapper?.Stats?.Products?.Values.Select(node => node.Value).ToArray();
+            List<HuntingCycle>? alternateSetups = null;
+            if (includeHuntingSetups && primary.Count > 0 && source is { IsAvailable: true, IsHidden: false } &&
+                wrapper is not null && rawCycle is { } baseline)
+            {
+                // Substitute from the raw native cycle before applying the native bait and journal policy.
+                foreach (var setup in MasteryPlan.ReadHuntingTrapChoices(wrapper, out _).DistinctBy(choice => choice.Key))
+                {
+                    if (setup.Requirements?.AreMet == false ||
+                        (setup.Trap?.Id == baseline.TrapItemId && setup.Trapless == baseline.TraplessEnabled))
+                        continue;
+                    var variant = HuntingSetupReader.Resolve(wrapper, baseline, setup.Trap, setup.Trapless, out _);
+                    if (variant.Limitation is not null)
+                        continue;
+                    if (includeNativeBait)
+                        variant = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, variant, wrapper.UseBait, baitStock));
+                    if (variant is { Limitation: null, JournalLimitation: null })
+                        (alternateSetups ??= []).Add(variant);
+                }
+            }
             foreach (var itemId in primary)
             {
                 // Only time the primary award when the effective product has one unambiguous entry.
@@ -469,6 +491,15 @@ internal static partial class GatheringSourceReader
                     EffectiveYield = reward?.Quantity,
                     Cycle = cycle is null ? null : cycle with { RawRewardChance = reward?.Chance }
                 };
+                if (reward is not null && alternateSetups is not null)
+                    foreach (var setup in alternateSetups)
+                        yield return source with
+                        {
+                            ItemId = itemId,
+                            EffectiveYield = reward.Quantity,
+                            Cycle = setup with { RawRewardChance = reward.Chance },
+                            IsAlternateHuntingSetup = true
+                        };
             }
 
             HuntingCycle? ReadCycle()

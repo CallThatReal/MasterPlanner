@@ -12,7 +12,13 @@ public sealed record EffectiveArtisanRecipeSnapshot(
     bool IsRunning,
     EffectiveArtisanRecipeStats? Stats);
 
-public sealed record CookingOutcomeSnapshot(double? RawSuccessChance, double? RawPreservationOnFailure);
+public sealed record CookingOutcomeSnapshot(double? RawSuccessChance, double? RawPreservationOnFailure)
+{
+    public CookingOptimizationProfile? Optimization { get; init; }
+}
+
+public sealed record CookingOptimizationProfile(double OrdinaryProficiency, double Difficulty,
+    IReadOnlyList<ProductionChainCalculator.CookingSupply> Options);
 
 public sealed record HerbloreBrewingSnapshot(int? BottlesPerBatch, double? RawPreparingInterval,
     double? RawHeatingInterval, double? RawStirringInterval, double? RawBottlingInterval);

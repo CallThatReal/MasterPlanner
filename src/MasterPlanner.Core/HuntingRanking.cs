@@ -19,6 +19,7 @@ public static class HuntingRanking
         CancellationToken cancellationToken, ProductionPlanRequest? acquisition, bool countGoldValue = true)
     {
         Result? best = null;
+        var huntingScratch = acquisition is null ? null : ProductionChainCalculator.NewHuntingScratch();
         foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -29,7 +30,8 @@ public static class HuntingRanking
                 continue;
             var target = new GatheringObjectiveTarget(skill, activity.ActivityId, remaining)
                 { CountGoldValue = countGoldValue, BudgetSelectedHuntingBait = candidate.UseBait };
-            var estimate = ProductionChainCalculator.CalculateHuntingPlan(target, activity, inventory, acquisition, cancellationToken);
+            var estimate = ProductionChainCalculator.CalculatePreparedHunting(target, activity, inventory, acquisition,
+                cancellationToken, huntingScratch);
             if (estimate.TotalDuration is not { } duration || estimate.IsAcquisitionBlocked)
                 continue;
             // Enumeration order is native configuration order. Keep the first exact tie.

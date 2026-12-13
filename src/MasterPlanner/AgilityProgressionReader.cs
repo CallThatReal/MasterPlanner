@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Entities.Agility;
 using GamesByMalcs.Melvor2.Stats.Nodes;
 using MelvorModLoader;
@@ -29,29 +30,47 @@ internal static class AgilityProgressionReader
         cost.Items.Take(2).ToArray() is [{ Item.Id: ArenaTicketId, Quantity: > 0 } ticket]
             ? new(ProductionMaterialKind.Item, ArenaTicketId, ticket.Quantity) : null;
 
-    internal static IReadOnlyList<AgilityProgressionPath> ReadCandidates(AgilityEntity skill, bool overall = false, bool includeArenas = false)
+    internal sealed record ProgressionBasis(ActiveAgilityTechnique[] Techniques, AgilityProgressionTrack[] Tracks);
+
+    internal static ProgressionBasis? ReadBasis(AgilityEntity skill)
+    {
+        var techniques = skill.Techniques.ActiveTechniques.Values.ToArray();
+        if (techniques.Length != 5 || techniques.Select(technique => technique.Technique.Id).Distinct().Count() != techniques.Length ||
+            skill.Experience is not { } experience ||
+            Track(skill.Id, experience.Xp, experience.Level, experience.LevelCap, experience.Table, []) is not { } overall)
+            return null;
+        var tracks = new List<AgilityProgressionTrack> { overall };
+        foreach (var technique in techniques)
+        {
+            if (technique.Experience is not { } xp || Track(technique.Technique.Id, xp.Xp, xp.Level, xp.LevelCap, xp.Table,
+                ReadGates(technique.Technique.UnlockRequirements, skill)) is not { } track)
+                return null;
+            tracks.Add(track);
+        }
+        return new(techniques, tracks.ToArray());
+    }
+
+    internal static IReadOnlyList<AgilityProgressionPath> ReadCandidates(AgilityEntity skill, ProgressionBasis basis,
+        bool overall, bool includeArenas)
     {
         if (GameAccess.IsComputingOffline)
             return [];
         return skill.Action.Courses.Values
             .Where(course => !overall || IsOverallCourse(course.Course, includeArenas))
             .SelectMany(course => course.ActivePaths.Values)
-            .Select(path => Read(skill, path, includeArenas).Path)
+            .Select(path => Read(skill, path, basis, includeArenas).Path)
             .OfType<AgilityProgressionPath>()
             .OrderBy(path => path.Id, StringComparer.Ordinal)
             .ToArray();
     }
 
     internal static (AgilityProgressionPath? Path, string? Limitation) Read(AgilityEntity skill, ActiveAgilityCoursePath path,
-        bool includeArenas = false)
+        ProgressionBasis basis, bool includeArenas)
     {
         if (GameAccess.IsComputingOffline || !ReferenceEquals(path.Component, skill.Action) ||
             AgilityCourseReader.IsQuestCourse(path.Course.Course))
             return (null, "The selected Agility path is unavailable.");
-        var techniques = skill.Techniques.ActiveTechniques.Values.ToArray();
-        if (techniques.Length != 5 || techniques.Select(technique => technique.Technique.Id).Distinct().Count() != techniques.Length)
-            return (null, "The five native Agility technique tracks are unavailable.");
-        if (path.Stats?.Experience?.XpToAdd?.Value is not { } overallAward || skill.Experience is not { } experience)
+        if (path.Stats?.Experience?.XpToAdd?.Value is not { } overallAward)
             return (null, "The native overall Agility XP award is unavailable.");
 
         var course = path.Course.Course;
@@ -59,45 +78,46 @@ internal static class AgilityProgressionReader
         if (arenaCost is null && !IsFree(course))
             return (null, "Agility progression with paid entry supplies is unavailable.");
         var preservation = arenaCost is null ? null : FishingBaitReader.Total(path.Stats?.EntryCostPreservationChance);
-        if (arenaCost is not null && preservation is not (>= 0 and <= 1))
-            return (null, "Native Arena ticket preservation is unavailable.");
         var techniqueAwards = course.GivesTechniqueXP ? path.GetTechniqueExperience() : [];
         if (course.GivesTechniqueXP && path.Obstacles.Any(obstacle =>
             obstacle.Obstacle.Technique is { } definition && !techniqueAwards.Keys.Any(key => key.Technique.Id == definition.Id)))
             return (null, "A technique used by this path has no native completion award.");
-        var overall = Track(skill.Id, experience.Xp, experience.Level, experience.LevelCap, experience.Table, overallAward, []);
-        if (overall is null)
-            return (null, "Native overall Agility level thresholds are unavailable.");
-        var tracks = new List<AgilityProgressionTrack> { overall };
-        foreach (var technique in techniques)
+        var tracks = new AgilityProgressionTrack[basis.Tracks.Length];
+        tracks[0] = basis.Tracks[0] with { Award = overallAward };
+        for (var i = 0; i < basis.Techniques.Length; i++)
         {
-            var xp = technique.Experience;
-            if (xp is null || Track(technique.Technique.Id, xp.Xp, xp.Level, xp.LevelCap, xp.Table,
-                xp.DisableXpGain ? 0 : techniqueAwards.GetValueOrDefault(technique),
-                ReadGates(technique.Technique.UnlockRequirements, skill)) is not { } track)
-                return (null, "Native Agility technique level thresholds are unavailable.");
-            tracks.Add(track);
+            var technique = basis.Techniques[i];
+            tracks[i + 1] = basis.Tracks[i + 1] with
+            {
+                Award = technique.Experience.DisableXpGain ? 0 : techniqueAwards.GetValueOrDefault(technique)
+            };
         }
         var obstacles = new List<AgilityProgressionObstacle>();
         foreach (var obstacle in path.Obstacles)
         {
-            if (ReadObstacle(obstacle, techniques) is not { } snapshot)
+            if (ReadObstacle(obstacle, basis.Techniques) is not { } snapshot)
                 return (null, "A native Agility obstacle or technique modifier could not be attributed.");
             obstacles.Add(snapshot);
         }
-        return (new(path.Path.Id, tracks.AsReadOnly(), obstacles.AsReadOnly(),
+        var fundedObstacle = arenaCost is not null ? AgilityCourseReader.FundedObstacle(skill, path) : null;
+        return (new(path.Path.Id, Array.AsReadOnly(tracks), obstacles.AsReadOnly(),
             [ReadGates(course.Requirements, skill), ReadGates(course.DisplayRequirements, skill)])
-        { ArenaEntry = arenaCost is null ? null : new(arenaCost, preservation) }, null);
+        {
+            ArenaEntry = arenaCost is null ? null : new(arenaCost, preservation), UseDestinationSkip = true,
+            TickInterval = Constants.TickInterval,
+            ActiveObstacleIndex = fundedObstacle,
+            ActiveAttemptRemainingMilliseconds = AgilityCourseReader.ActiveAttemptRemainder(skill, fundedObstacle)
+        }, null);
     }
 
     private static AgilityProgressionTrack? Track(string id, double xp, int level, int cap, IExperienceTable? table,
-        double award, IReadOnlyList<AgilityProgressionGate> unlock)
+        IReadOnlyList<AgilityProgressionGate> unlock)
     {
         if (table is null || level < 1 || cap < level || cap - (long)level > 256 || !double.IsFinite(xp) ||
             Math.Min(cap, table.GetLevelFromXp(xp)) != level)
             return null;
         var thresholds = Enumerable.Range(0, cap - level).Select(index => table.GetXpForLevel(level + index + 1)).ToArray();
-        return new(id, xp, level, cap, thresholds, award, unlock);
+        return new(id, xp, level, cap, thresholds, 0, unlock);
     }
 
     private static IReadOnlyList<AgilityProgressionGate> ReadGates(ConditionGroup? group, AgilityEntity skill) =>

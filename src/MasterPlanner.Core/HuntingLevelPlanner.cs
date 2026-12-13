@@ -28,7 +28,9 @@ public static partial class ProductionChainCalculator
         if (!Progression.IsValid(current, target) || methods.Count == 0)
             return null;
         var catalog = GetCatalog(request);
-        var scenario = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBank);
+        var huntingScratch = NewHuntingScratch();
+        var scenario = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBank,
+            huntingScratch: huntingScratch);
         var best = scenario.HuntingLevel(methods, current, target, false, token);
         foreach (var method in methods.Where(method => method.UnlockXp <= current))
         {
@@ -39,7 +41,8 @@ public static partial class ProductionChainCalculator
         }
         if (best.End < target)
             return null;
-        var banked = useBank ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true)
+        var banked = useBank ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true,
+            huntingScratch: huntingScratch)
             .HuntingBankedLevel(methods, current, target, token) : null;
         return new(best.Plan, best.Stages, Math.Min(target, banked?.EndXp ?? current)) { BankedRoute = banked };
     }
