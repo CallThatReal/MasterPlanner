@@ -17,7 +17,9 @@ internal static class ProductionConfidenceBudget
         ProductionEstimate expected, ProductionTargetUnit unit, double risk, bool isFinalRecipe,
         bool omitDuration, string recipeId, bool noPreservation,
         Dictionary<(int Attempts, double Chance, double Confidence), int>? quantiles = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<ProductionChainCalculator.CookingSupply>? cookingSupplies = null,
+        ProductionChainCalculator.OptionalSearchLimit? work = null)
     {
         if (expected.CraftsRequired is not (> 0 and <= AttemptLimit) || expected.Materials is null ||
             stats.ItemCosts is null || stats.CurrencyCosts is null)
@@ -48,6 +50,11 @@ internal static class ProductionConfidenceBudget
         // changes what each attempt costs without relaxing the number of attempts.
         var outputRisk = nativePaidChance is 0 or 1 ? risk : risk / 2;
         var paidChance = noPreservation && hasItemCosts ? 1 : nativePaidChance.GetValueOrDefault();
+        var cookingProfile = stats.Cooking?.Optimization;
+        var usePhases = cookingProfile is not null && cookingSupplies is { Count: > 0 } &&
+            cookingSupplies.Any(supply => supply.Equipped > 0 && supply.Proficiency > 0) && success < 1;
+        var phases = usePhases ? CookingConfidencePhases.Create(cookingProfile!, cookingSupplies!, risk, cancellationToken, 0, work) : null;
+        var materialRisk = risk / 2;
         var budgetAttempts = (int)expected.CraftsRequired.Value;
         int? independentLots = null;
         double independentDoubling = 0;
@@ -78,31 +85,62 @@ internal static class ProductionConfidenceBudget
                 independentDoubling = doubling;
             }
             var stochasticOutput = probability < 1 && doubling is > 0 and < 1;
-            var tailRisk = independentLots.HasValue && paidChance is 0 or 1 ? risk :
-                stochasticOutput ? outputRisk / 2 : outputRisk;
-            int GuaranteedLots(int attempts)
+            var stochasticSupplies = usePhases
+                ? cookingSupplies!.Where(supply => supply.Equipped > 0 && supply.Proficiency > 0 &&
+                    supply.Preservation is > 0 and < 1).Select(supply => supply.Equipped).Order().ToArray()
+                : [];
+            var includedBoundaries = 0;
+            while (true)
             {
-                // Fewer successes than this bound has probability at most tailRisk.
-                var successes = LowerCount(attempts, probability, tailRisk);
-                return successes + LowerCount(successes, doubling, tailRisk);
-            }
+                var coverageRisk = phases?.Risk ?? 0;
+                var tailRisk = independentLots.HasValue && paidChance is 0 or 1 ? risk :
+                    outputRisk * (1 - coverageRisk / risk) / (stochasticOutput ? 2 : 1);
+                var lo = 1;
+                var hi = budgetAttempts;
+                while (true)
+                {
+                    // A new phase changes the tail split. Check the end of each earlier
+                    // phase before binary searching within a single split.
+                    if (phases is not null)
+                        foreach (var boundary in phases.OutputBoundaries.Where(boundary => boundary >= lo && boundary < hi))
+                        {
+                            if (GuaranteedLots(boundary) >= lots)
+                            {
+                                hi = boundary;
+                                break;
+                            }
+                            lo = boundary + 1;
+                        }
+                    if (GuaranteedLots(hi) >= lots)
+                        break;
+                    if (hi == AttemptLimit)
+                        return null;
+                    lo = hi + 1;
+                    hi = Math.Min(AttemptLimit, hi * 2);
+                }
+                while (lo < hi)
+                {
+                    var mid = lo + (hi - lo) / 2;
+                    if (GuaranteedLots(mid) >= lots) hi = mid;
+                    else lo = mid + 1;
+                }
+                budgetAttempts = lo;
+                var relevant = stochasticSupplies.Count(count => count < budgetAttempts);
+                if (relevant <= includedBoundaries)
+                {
+                    materialRisk = (risk - coverageRisk) / 2;
+                    break;
+                }
+                includedBoundaries = relevant;
+                phases = CookingConfidencePhases.Create(cookingProfile!, cookingSupplies!, risk, cancellationToken, budgetAttempts, work);
 
-            var lo = 1;
-            var hi = budgetAttempts;
-            while (GuaranteedLots(hi) < lots)
-            {
-                if (hi == AttemptLimit)
-                    return null;
-                lo = hi + 1;
-                hi = Math.Min(AttemptLimit, hi * 2);
+                int GuaranteedLots(int attempts)
+                {
+                    var successes = phases is null ? LowerCount(attempts, probability, tailRisk) :
+                        phases.Count(attempts, product.RawChance, tailRisk, output: true, ReadQuantile);
+                    return successes + LowerCount(successes, doubling, tailRisk);
+                }
             }
-            while (lo < hi)
-            {
-                var mid = lo + (hi - lo) / 2;
-                if (GuaranteedLots(mid) >= lots) hi = mid;
-                else lo = mid + 1;
-            }
-            budgetAttempts = lo;
             // With a fixed lot, even stopping at the target produces this whole-craft overshoot.
             // Random extra rolls and byproducts are never credited to later branches here.
             var fixedLot = probability == 1 && doubling is 0 or 1;
@@ -111,7 +149,10 @@ internal static class ProductionConfidenceBudget
                 : target)];
         }
 
-        var inputSets = 1 + ReadQuantile(budgetAttempts - 1, paidChance, 1 - risk / 2);
+        var inputSets = 1 + (phases is null || noPreservation || !hasItemCosts
+            ? ReadQuantile(budgetAttempts - 1, paidChance, 1 - materialRisk)
+            : phases.Count(budgetAttempts - 1, failurePreservation.GetValueOrDefault() - preservation.GetValueOrDefault(),
+                materialRisk, output: false, ReadQuantile, 1 - failurePreservation.GetValueOrDefault()));
         if (independentLots is { } jointLots && paidChance is > 0 and < 1)
         {
             if (independentDoubling is 0 or 1)
@@ -133,7 +174,7 @@ internal static class ProductionConfidenceBudget
                     inputSets = Math.Min(inputSets, low);
                 }
                 if ((long)jointLots * inputSets <= JointCellLimit)
-                    inputSets = JointInputSets(jointLots, independentDoubling, paidChance, risk, inputSets, cancellationToken);
+                    inputSets = JointInputSets(jointLots, independentDoubling, paidChance, risk, inputSets, cancellationToken, work);
             }
         }
         var materials = expected.Materials.Select(cost =>
@@ -151,14 +192,14 @@ internal static class ProductionConfidenceBudget
         }).ToArray();
 
         if (isFinalRecipe || independentLots.HasValue)
-            return expected with { Materials = materials, Outputs = outputs };
+            return expected with { Materials = materials, Outputs = outputs, ConfidenceAttempts = budgetAttempts };
 
         var gaps = expected.DataGaps.ToList();
         var brewing = stats.Herblore is { } brew
             ? SingleRecipeCalculator.ReadBrewingEstimate(brew, recipeId, budgetAttempts, gaps)
             : null;
-        var duration = omitDuration ? null : stats.Herblore is { } phases && brewing is not null
-            ? SingleRecipeCalculator.BrewingDuration(phases, recipeId, brewing, gaps)
+        var duration = omitDuration ? null : stats.Herblore is { } brewingPhases && brewing is not null
+            ? SingleRecipeCalculator.BrewingDuration(brewingPhases, recipeId, brewing, gaps)
             : SingleRecipeCalculator.Duration(stats, recipeId, budgetAttempts, false, gaps);
         return expected with
         {
@@ -173,14 +214,16 @@ internal static class ProductionConfidenceBudget
         int ReadQuantile(int attempts, double chance, double confidence)
         {
             if (quantiles is null || attempts == 0 || chance is 0 or 1)
-                return Quantile(attempts, chance, confidence);
+                return Quantile(attempts, chance, confidence, work);
             var key = (attempts, chance, confidence);
             if (!quantiles.TryGetValue(key, out var count))
             {
-                count = Quantile(attempts, chance, confidence);
+                count = Quantile(attempts, chance, confidence, work);
                 if (quantiles.Count < 32_768)
                     quantiles[key] = count;
             }
+            else if (work is not null)
+                work.NumericalHits++;
             return count;
         }
     }
@@ -188,7 +231,7 @@ internal static class ProductionConfidenceBudget
     private static bool Valid(double? chance) => chance is >= 0 and <= 1;
 
     private static int JointInputSets(int lots, double doubling, double paidChance, double risk, int upper,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProductionChainCalculator.OptionalSearchLimit? work)
     {
         // Failure with zero sets is certain for any positive target. Once the
         // target is reached, the final craft succeeds whether or not it paid.
@@ -201,7 +244,10 @@ internal static class ProductionConfidenceBudget
         for (var sets = 1; sets < upper; sets++)
         {
             if ((sets & 31) == 1)
+            {
                 cancellationToken.ThrowIfCancellationRequested();
+                work?.NumericalMiss(lots * 32);
+            }
             for (var remaining = 1; remaining <= lots; remaining++)
             {
                 var afterDouble = Math.Max(0, remaining - 2);
@@ -216,7 +262,7 @@ internal static class ProductionConfidenceBudget
     }
 
     internal static (int Attempts, int InputSets)? SuccessfulActions(long successes, double minimumSuccess,
-        double maximumInputSpend, double risk)
+        double maximumInputSpend, double risk, ProductionChainCalculator.OptionalSearchLimit? work = null)
     {
         if (successes is <= 0 or >= int.MaxValue || minimumSuccess is not (> 0 and <= 1) ||
             !Valid(maximumInputSpend) || risk is not (> 0 and < 1))
@@ -236,20 +282,21 @@ internal static class ProductionConfidenceBudget
             if (Covered(mid)) high = mid;
             else low = mid + 1;
         }
-        return (low, 1 + Quantile(low - 1, maximumInputSpend, 1 - risk / 2));
+        return (low, 1 + Quantile(low - 1, maximumInputSpend, 1 - risk / 2, work));
 
         bool Covered(int attempts) =>
-            attempts - Quantile(attempts, 1 - minimumSuccess, 1 - risk / 2) >= successes;
+            attempts - Quantile(attempts, 1 - minimumSuccess, 1 - risk / 2, work) >= successes;
     }
 
 
     // Sum the discrete distribution from its mode in both directions. Relative weights
     // avoid underflow at either endpoint. Past the mode, each weight is no greater
     // than the last. Once an addition rounds away, subsequent additions do too.
-    private static int Quantile(int n, double chance, double confidence)
+    internal static int Quantile(int n, double chance, double confidence, ProductionChainCalculator.OptionalSearchLimit? work = null)
     {
         if (n == 0 || chance == 0) return 0;
         if (chance == 1 || confidence >= 1) return n;
+        work?.NumericalMiss(n);
         var mode = Math.Min(n, (int)((n + 1) * chance));
         var odds = chance / (1 - chance);
         double Down(double weight, int k) => weight * k / (n - k + 1) / odds;

@@ -6,7 +6,7 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.8 directly supports 1,617 of 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
+MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting, Beastcrafting and Herblore skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
@@ -32,13 +32,17 @@ MasterPlanner V0.4.8 directly supports 1,617 of 3,253 assigned mastery objective
 - Native-styled, draggable, resizable and minimizable planner windows.
 - Manual refresh and conditional 30-second checks for changes affecting the active plan.
 
+- Cooking production and level plans compare Rabbit Oven Mitts and all six Cooking potions using owned or obtainable supplies, including partial coverage and depletion.
+- Agility level plans show expandable training stages. Arena Token plans recommend eligible Arenas and show whole-plan ticket budgets.
+- Eligible Hunting dependencies compare trap preparation and hunting time. Complex forecasts reuse calculations to reduce repeated work and memory allocations.
+
 ## Estimate Limitations
 
 Master Planner estimates completion times. Production material budgets target 95% or 99% completion confidence where supported. No Preservation budgets full input costs. No Preservation or Doubling also excludes output doubling for material budgeting. Random outcomes, changing modifiers and progression can affect actual results. Material confidence describes the estimated supplies needed and does not give a completion-time probability.
 
 Combat acquisition, fixed upgrade transactions, manual shop transactions and Ranching are untimed. Farming timing applies to supported Herblore herb preparation. Preparation for shop item costs can still be included. Partial estimates identify known preparation and production time.
 
-Food consumption, survival and AFK safety are not estimated. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
+Thieving plans can estimate food consumption, but do not guarantee survival. Other plans do not currently estimate food requirements. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
 
 Unsupported mastery objectives do not receive Plan buttons. See [Estimation](docs/ESTIMATION.md) for calculation methods and skill-specific limitations.
 

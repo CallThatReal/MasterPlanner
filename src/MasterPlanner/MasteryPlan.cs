@@ -118,21 +118,21 @@ internal sealed partial class MasteryPlan(ModContext context)
     private string? _manualFishingBait;
     private Item?[] _fishingBaitChoices = [];
     private HuntingTrapChoice[] _trapChoices = [];
-    private sealed record HuntingTrapChoice(string Key, string Label, Texture2D? Icon,
+    internal sealed record HuntingTrapChoice(string Key, string Label, Texture2D? Icon,
         Item? Trap, bool Trapless, RecipeRequirementGroup? Requirements = null);
     private IReadOnlyList<object?>? _lastInputs;
-    private TechniquePlanRequest? _techniqueRequest;
-    private TechniquePlanRequest? _techniqueRunningRequest;
-    private Task<AgilityProgressionForecast>? _techniqueWork;
+    private OpeningRankingWork<TechniquePlanRequest, AgilityProgressionForecast>? _techniqueWork;
+    private IReadOnlyList<TechniqueCourse> _renderedTechniqueCourses = [];
     private bool _guaranteedAgilityOnly;
     private bool _includeArenas;
+    private readonly HashSet<string> _agilityArenaChoices = new(StringComparer.Ordinal);
     private string? _selectedTechniquePathId;
     private sealed record TechniqueCourse(string Id, string Name, Texture2D? Icon, bool Locked,
-        IReadOnlyList<RecipeRequirement> Prerequisites, bool CanDealDamage, AgilityProgressionPath? Snapshot);
-    private readonly record struct TechniqueTrackState(string Id, double? Xp, int? Level, int? Cap);
-    private sealed record TechniquePlanRequest(Game Game, AgilityLevelObjective Goal, int? Level,
-        IReadOnlyList<TechniqueCourse> Courses, int Selected, AgilityProgressionPath[] Candidates, TechniqueTrackState[] Tracks,
-        bool GuaranteedOnly, bool IncludeArenas);
+        IReadOnlyList<RecipeRequirement> Prerequisites);
+    private sealed record TechniquePlanRequest(Game Game, ActiveMasteryGuildTask Task, AgilityLevelObjective Goal, int? Level,
+        IReadOnlyList<TechniqueCourse> Courses, int Selected, string? RequestedPath, AgilityProgressionPath? ManualPath,
+        IReadOnlyList<AgilityProgressionPath> Candidates, (string Id, int Cap)[] Caps, bool GuaranteedOnly, bool IncludeArenas,
+        long? ArenaTicketStock);
     private sealed record HuntingMethod(string AnimalId, string? Trap, bool? UseBait);
     private readonly Dictionary<string, HuntingMethod> _retainedHuntingMethods = new(StringComparer.Ordinal);
     private HuntingMethod? _rankedHuntingMethod;
@@ -242,7 +242,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         StopHuntingRanking();
         StopRecipeRanking();
         ClearButtons();
-        _techniqueRequest = null;
+        StopTechniqueForecast();
         if (_window is { Visible: true } window && !_complete)
         {
             _nextCheck = 0;
@@ -259,6 +259,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         _upgradeInputs = null;
         _upgradeEstimate = null;
         _recipeSelection.Clear();
+        _agilityArenaChoices.Clear();
         _smithingAnvilChoices.Clear();
         _retainedHuntingMethods.Clear();
         ClearButtons();
@@ -289,7 +290,8 @@ internal sealed partial class MasteryPlan(ModContext context)
         StopRecipeRanking();
         _rankedHuntingMethod = null;
         _selection = null;
-        _techniqueRequest = null;
+        StopTechniqueForecast();
+        _renderedTechniqueCourses = [];
         _sacrificialAnvilOverride = null;
         _guaranteedAgilityOnly = false;
         _includeArenas = false;
@@ -728,6 +730,11 @@ internal sealed partial class MasteryPlan(ModContext context)
             ResetPlan(keepFishingBait: objective.Gathering?.SkillId == "MelvorBase:Fishing" &&
                 _selection?.Objective.Gathering?.SkillId == "MelvorBase:Fishing", keepMessages: sameOpening);
             _selection = (id, task, objective, game);
+            if (objective.AgilityLevel is not null)
+            {
+                _selectedTechniquePathId = _recipeSelection.Get(id);
+                _includeArenas = objective.AgilityLevel.Technique is null && _agilityArenaChoices.Contains(id);
+            }
             _sacrificialAnvilOverride = _smithingAnvilChoices.TryGetValue(id, out var useAnvil) ? useAnvil : null;
             GatheringActivitySnapshot[]? initialHuntingActivities = null;
             if (objective.Recipes is { } recipes)
@@ -753,18 +760,14 @@ internal sealed partial class MasteryPlan(ModContext context)
                     if (ranked >= 0)
                         _selectedRecipe = ranked;
                 }
-                if (gathering.Unit == "marks" && ReadObjectiveProgress(task) is var (current, required) &&
+                if (gathering is { SkillId: "MelvorBase:Agility", Unit: "marks" or "tokens" } &&
+                    ReadObjectiveProgress(task) is var (current, required) &&
                     MasteryCompletion.RemainingQuantity(current, required) is > 0 and var remaining)
                 {
-                    var inventory = ProductionPlanRequestReader.ReadInventory(game);
-                    var quickest = gathering.Choices.Select((choice, index) => (choice, index))
-                        .Select(entry => (entry.index, Activity: FindGatheringActivity(activities, gathering, entry.choice)))
-                        .Where(entry => entry.Activity is { IsAvailable: true, IsHidden: false, HasLiveWrapper: true })
-                        .Select(entry => (entry.index, Duration: ProductionChainCalculator.Calculate(
-                            new(gathering.SkillId, entry.Activity!.ActivityId, remaining), entry.Activity, inventory).Expected.TotalDuration))
-                        .Where(entry => entry.Duration.HasValue).OrderBy(entry => entry.Duration).FirstOrDefault((-1, null));
-                    if (quickest.Item1 >= 0)
-                        _selectedRecipe = quickest.Item1;
+                    var remembered = _recipeSelection.Restore(id, gathering.Choices.Select(choice => choice.Id).ToArray(), -1);
+                    _selectedRecipe = remembered >= 0 ? remembered : AgilityCourseCalculator.FastestEstimated(
+                        gathering.Choices.Select(choice => FindGatheringActivity(activities, gathering, choice)).ToArray(),
+                        remaining, _selectedRecipe);
                 }
             }
             if (_window is null)
@@ -780,9 +783,14 @@ internal sealed partial class MasteryPlan(ModContext context)
                 };
                 _productionView.IncludeArenasChanged += enabled =>
                 {
-                    if (_selection?.Objective.AgilityLevel is not { Technique: null } || _includeArenas == enabled)
+                    if (_selection is not { Objective.AgilityLevel.Technique: null } current ||
+                        current.Objective.AgilityLevel is null || _includeArenas == enabled)
                         return;
                     _includeArenas = enabled;
+                    if (enabled)
+                        _agilityArenaChoices.Add(current.Id);
+                    else
+                        _agilityArenaChoices.Remove(current.Id);
                     RefreshManually();
                 };
                 _productionView.TrapSelected += SelectTrap;
@@ -865,6 +873,23 @@ internal sealed partial class MasteryPlan(ModContext context)
         if (_window is not { Visible: true } || _complete || GameAccess.IsComputingOffline ||
             _selection is not { Objective: { ShowRecipeChoice: true } objective })
             return;
+        if (objective.AgilityLevel is not null)
+        {
+            if (index < 0 || index > _renderedTechniqueCourses.Count ||
+                _selection.Value.Task.IsComplete || !ReferenceEquals(_selection.Value.Game, GameAccess.CurrentGame))
+                return;
+            var pathId = index == 0 ? null : _renderedTechniqueCourses[index - 1].Id;
+            if (pathId == _selectedTechniquePathId)
+                return;
+            var id = _selection.Value.Id;
+            _selectedTechniquePathId = pathId;
+            if (_selectedTechniquePathId is { } path)
+                _recipeSelection.Remember(id, path);
+            else
+                _recipeSelection.Forget(id);
+            RefreshManually();
+            return;
+        }
         if (objective.Gathering is { HasRecommendedGatheringRoute: true } rankedGathering)
         {
             if (index < 0 || index > rankedGathering.Choices.Length || index == _selectedRecipe)
@@ -890,8 +915,7 @@ internal sealed partial class MasteryPlan(ModContext context)
             RefreshManually();
             return;
         }
-        if (index < 0 || index >= (objective.AgilityLevel is not null ? (_techniqueRequest?.Courses.Count ?? 0) + 1 :
-                objective.Gathering?.Choices.Length ?? objective.Recipes?.Length ?? 0) ||
+        if (index < 0 || index >= (objective.Gathering?.Choices.Length ?? objective.Recipes?.Length ?? 0) ||
             index == _selectedRecipe && _huntingRanking is null && _recipeRanking is null)
             return;
 
@@ -899,8 +923,8 @@ internal sealed partial class MasteryPlan(ModContext context)
         StopRecipeRanking();
         if (objective.Recipes is { } recipes)
             _recipeSelection.Remember(_selection.Value.Id, recipes[index].Id);
-        if (objective.AgilityLevel is not null)
-            _selectedTechniquePathId = index == 0 ? null : _techniqueRequest!.Courses[index - 1].Id;
+        if (objective.Gathering is { SkillId: "MelvorBase:Agility" } agility)
+            _recipeSelection.Remember(_selection.Value.Id, agility.Choices[index].Id);
         _selectedTrap = null;
         RememberHuntingChoice();
         RefreshManually();
@@ -962,7 +986,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         };
     }
 
-    private static HuntingTrapChoice[] ReadHuntingTrapChoices(ActiveHuntingAnimal wrapper, out bool traplessEligible)
+    internal static HuntingTrapChoice[] ReadHuntingTrapChoices(ActiveHuntingAnimal wrapper, out bool traplessEligible)
     {
         var choices = wrapper.CompatibleTraps.Select(trap =>
             new HuntingTrapChoice(trap.Id, trap.DisplayName.GetPluralText(1), trap.Icon, trap, false)).ToList();
@@ -1491,6 +1515,7 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private void RefreshManually()
     {
+        StopTechniqueForecast();
         StopWoodcuttingRoutes();
         StopFishingLevel();
         StopHuntingLevel();
@@ -1518,6 +1543,9 @@ internal sealed partial class MasteryPlan(ModContext context)
 
     private void RefreshTechnique(Game game, AgilityLevelObjective goal)
     {
+        if (_techniqueWork is not null || _selection is not { } selection)
+            return;
+
         var skill = goal.Skill;
         var overall = goal.Technique is null;
         var includeArenas = overall && _includeArenas;
@@ -1528,135 +1556,137 @@ internal sealed partial class MasteryPlan(ModContext context)
             let wrapper = skill.Action.Courses.GetValueOrDefault(course)?.ActivePaths.GetValueOrDefault(path)
             let effectiveXp = wrapper?.Stats?.Experience?.XpToAdd?.Value
             where overall ? (effectiveXp is { } xp ? double.IsFinite(xp) && xp > 0 : path.BaseExperience > 0)
-                : wrapper is not null && wrapper.GetTechniqueExperience().Any(award =>
-                    award.Key.Technique.Id == goal.TargetId && double.IsFinite(award.Value) && award.Value > 0)
+                : wrapper is not null && wrapper.Obstacles.Any(obstacle => obstacle.Obstacle.Technique?.Id == goal.TargetId)
             select (course, path, wrapper)).ToArray();
         var selected = _selectedTechniquePathId is null ? 0 :
             Array.FindIndex(definitions, entry => entry.path.Id == _selectedTechniquePathId) + 1;
-        _selectedRecipe = selected;
-        var courses = new List<TechniqueCourse>(definitions.Length);
-        foreach (var (course, path, activePath) in definitions)
+        var courses = definitions.Select(entry =>
         {
-            var requirements = ArtisanRecipeReader.ReadRequirements(course.Requirements, course.DisplayRequirements,
-                goal.Technique?.UnlockRequirements);
-            var name = $"{course.DisplayName.Text} · {path.DisplayName.Text}";
-            AgilityProgressionPath? snapshot = null;
-            var canDealDamage = false;
-            if (selected == courses.Count + 1 && activePath is not null)
-            {
-                snapshot = AgilityProgressionReader.Read(skill, activePath, includeArenas).Path;
-                canDealDamage = activePath.Obstacles.Any(obstacle => obstacle.GetSuccessChance() != 1 &&
-                    (obstacle.Stats?.Damage?.Value ?? obstacle.Obstacle.Damage) > 0 &&
-                    FishingBaitReader.Total(obstacle.Stats?.AvoidDamageChance) != 1);
-            }
-            courses.Add(new(path.Id, name, course.Icon, requirements?.AreMet == false,
-                requirements?.GetUnmetConditions().ToArray() ?? [], canDealDamage, snapshot));
+            var requirements = ArtisanRecipeReader.ReadRequirements(entry.course.Requirements,
+                entry.course.DisplayRequirements, goal.Technique?.UnlockRequirements);
+            return new TechniqueCourse(entry.path.Id, $"{entry.course.DisplayName.Text} · {entry.path.DisplayName.Text}",
+                entry.course.Icon, requirements?.AreMet == false, requirements?.GetUnmetConditions().ToArray() ?? []);
+        }).ToArray();
+        var basis = AgilityProgressionReader.ReadBasis(skill);
+        var manual = selected > 0 && basis is not null && definitions[selected - 1].wrapper is { } activePath
+            ? AgilityProgressionReader.Read(skill, activePath, basis, includeArenas).Path : null;
+        var candidates = selected == 0 && basis is not null
+            ? AgilityProgressionReader.ReadCandidates(skill, basis, overall, includeArenas) : [];
+        long? ticketStock = includeArenas &&
+            game.Data.GetDataRegistryOutput<Item>()?.TryGetObjectById(AgilityProgressionReader.ArenaTicketId, out var ticket) == true &&
+            game.Entities.TryGetObjectById("MelvorBase:Bank", out var bankEntity) &&
+            bankEntity is GamesByMalcs.Melvor2.Entities.Bank.BankEntity bank ? bank.Inventory.GetQuantity(ticket) : null;
+        var request = new TechniquePlanRequest(game, selection.Task, goal, goal.CurrentLevel, courses, selected,
+            _selectedTechniquePathId, manual, candidates, ReadTechniqueCaps(skill), _guaranteedAgilityOnly, includeArenas, ticketStock);
+        var targets = new Dictionary<string, int> { [goal.TargetId] = goal.Level };
+
+        if (_renderedTechniqueCourses.Count == 0)
+        {
+            _renderedTechniqueCourses = request.Courses;
+            _productionView?.SetRecipeOptions(TechniqueOptions(request.Courses), selected);
+            _productionView?.SetFindingBestMethod(true);
         }
-        var request = new TechniquePlanRequest(game, goal, goal.CurrentLevel,
-            courses, selected, selected == 0 ? AgilityProgressionReader.ReadCandidates(skill, overall, includeArenas).ToArray() : [],
-            ReadTechniqueTracks(skill), _guaranteedAgilityOnly, includeArenas);
-        _techniqueRequest = request;
-        // Only a completed forecast replaces the current summary, selector and timing card.
         _window?.ShowContent();
-        StartTechniqueForecast();
+        _techniqueWork = StartOpeningRanking(request, token => selected == 0
+            ? AgilityProgression.ForecastAdaptive(candidates, targets, guaranteedOnly: request.GuaranteedOnly, token: token).Forecast
+            : manual is not null ? AgilityProgression.Forecast(manual, targets, request.GuaranteedOnly, token)
+            : new AgilityProgressionForecast(null, [], new Dictionary<string, double>(), "Effective course statistics are unavailable."));
     }
 
-    private static TechniqueTrackState[] ReadTechniqueTracks(AgilityEntity skill) =>
-        [new(skill.Id, skill.Experience?.Xp, skill.Experience?.Level, skill.Experience?.LevelCap),
+    private static (string Id, int Cap)[] ReadTechniqueCaps(AgilityEntity skill) =>
+        [(skill.Id, skill.Experience?.LevelCap ?? 0),
             .. skill.Techniques.ActiveTechniques.Values.OrderBy(technique => technique.Technique.Id, StringComparer.Ordinal)
-                .Select(technique => new TechniqueTrackState(technique.Technique.Id, technique.Experience?.Xp,
-                    technique.Experience?.Level, technique.Experience?.LevelCap))];
+                .Select(technique => (technique.Technique.Id, technique.Experience?.LevelCap ?? 0))];
 
-    private static long? ReadArenaTickets(Game game) =>
-        ProductionPlanRequestReader.ReadInventory(game).GetItemQuantity(AgilityProgressionReader.ArenaTicketId);
+    private static IReadOnlyList<(string Label, Texture2D? Icon)> TechniqueOptions(IReadOnlyList<TechniqueCourse> courses) =>
+        [("Recommended Route", null), .. courses.Select(course =>
+            (course.Locked ? $"{course.Name} (Locked)" : course.Name, course.Icon))];
 
-    private void StartTechniqueForecast()
+    private void StopTechniqueForecast()
     {
-        if (_techniqueWork is not null || _techniqueRequest is not { } request)
+        if (_techniqueWork is not { } work)
             return;
-        var targets = new Dictionary<string, int> { [request.Goal.TargetId] = request.Goal.Level };
-        var adaptive = request.Selected == 0;
-        var selected = adaptive ? null : request.Courses[request.Selected - 1].Snapshot;
-        var candidates = request.Candidates;
-        var guaranteedOnly = request.GuaranteedOnly;
-        _techniqueRunningRequest = request;
-        _techniqueWork = Task.Run(() => adaptive ? AgilityProgression.ForecastAdaptive(candidates, targets,
-            guaranteedOnly: guaranteedOnly).Forecast
-            : selected is not null ? AgilityProgression.Forecast(selected, targets, guaranteedOnly)
-            : new AgilityProgressionForecast(null, [], new Dictionary<string, double>(), "Effective course statistics are unavailable."));
+        _techniqueWork = null;
+        work.Cancellation.Cancel();
+        _ = work.Task.ContinueWith(task =>
+        {
+            _ = task.Exception;
+            work.Cancellation.Dispose();
+        }, TaskScheduler.Default);
+        _productionView?.SetFindingBestMethod(false);
     }
 
     private void PollTechniqueForecast(Game? game)
     {
-        if (_techniqueWork is not { IsCompleted: true } work)
+        if (_techniqueWork is not { Task.IsCompleted: true } work)
             return;
-        var finished = _techniqueRunningRequest;
+        var request = work.Request;
         _techniqueWork = null;
-        _techniqueRunningRequest = null;
-        if (work.Exception is { } error)
-            ReportErrorOnce("agility-technique", "forecasting Agility technique levels", error.GetBaseException());
-        if (_techniqueRequest is not { } request || !ReferenceEquals(game, request.Game) ||
-            _window is not { Visible: true } || _complete || _selectedRecipe != request.Selected ||
-            _guaranteedAgilityOnly != request.GuaranteedOnly ||
-            _includeArenas != request.IncludeArenas ||
-            _selection is not { } selection || !ReferenceEquals(selection.Objective.AgilityLevel, request.Goal) ||
-            selection.Task.IsComplete)
+        work.Cancellation.Dispose();
+        _productionView?.SetFindingBestMethod(false);
+        if (work.Task.Exception is { } error)
+            ReportErrorOnce("agility-technique", "forecasting Agility levels", error.GetBaseException());
+        if (GameAccess.IsComputingOffline || game is not { IsSaveLoaded: true } || !ReferenceEquals(game, request.Game) ||
+            !ReferenceEquals(game, GameAccess.CurrentGame) || _window is not { Visible: true } || _complete ||
+            _selectedTechniquePathId != request.RequestedPath || _guaranteedAgilityOnly != request.GuaranteedOnly ||
+            (request.Goal.Technique is null && _includeArenas != request.IncludeArenas) ||
+            _selection is not { } selection || !ReferenceEquals(selection.Task, request.Task) ||
+            !ReferenceEquals(selection.Objective.AgilityLevel, request.Goal) || request.Task.IsComplete)
             return;
-        if (!ReferenceEquals(request, finished))
-        {
-            StartTechniqueForecast();
-            return;
-        }
         try
         {
-            if (!request.Tracks.SequenceEqual(ReadTechniqueTracks(request.Goal.Skill)))
+            if (!request.Caps.SequenceEqual(ReadTechniqueCaps(request.Goal.Skill)))
             {
                 RefreshPlan(game);
                 return;
             }
-            RenderTechnique(request, work.IsCompletedSuccessfully ? work.Result : null);
+            RenderTechnique(request, work.Task.IsCompletedSuccessfully ? work.Task.Result : null);
+            _nextCheck = Time.GetTicksMsec() + CheckInterval;
         }
-        catch (Exception ex) { ReportErrorOnce("agility-technique-view", "showing the Agility technique forecast", ex); }
+        catch (Exception ex) { ReportErrorOnce("agility-technique-view", "showing the Agility forecast", ex); }
     }
 
     private void RenderTechnique(TechniquePlanRequest request, AgilityProgressionForecast? forecast)
     {
         var selected = request.Selected == 0 ? null : request.Courses[request.Selected - 1];
-        var pathIds = forecast?.Batches.Select(batch => batch.PathId).ToHashSet(StringComparer.Ordinal);
-        var recommended = forecast?.Batches.FirstOrDefault()?.PathId;
-        var successPath = selected?.Snapshot ?? request.Candidates.FirstOrDefault(path => path.Id == recommended);
-        var success = successPath is null ? null : AgilityProgression.SuccessRequirements(successPath);
         var skill = request.Goal.Skill;
         var techniques = skill.Techniques.Config.Techniques;
-        var levels = success?.Levels.Select(level =>
+        var route = forecast?.ExpectedDuration is not null
+            ? ProductionPlanLabels.AgilityLevelRouteRows(forecast.Batches, request.Goal.TargetId, request.Goal.Level, CourseName)
+            : [];
+        (AgilityTicketBudget Budget, long? Stock, Texture2D? Icon)? tickets = null;
+        if (forecast?.ArenaTickets is { } budget)
         {
-            var technique = techniques.FirstOrDefault(candidate => candidate.Id == level.TechniqueId);
-            return (technique?.DisplayName.Text ?? level.TechniqueId, technique?.Icon, level.Current, level.Required);
-        }).ToArray();
-        var courseName = request.Courses.FirstOrDefault(course => course.Id == recommended)?.Name;
-        if (recommended is not null && courseName is null)
-            courseName = (from course in skill.Config.Courses
-                from path in course.Paths
-                where path.Id == recommended
-                select $"{course.DisplayName.Text} · {path.DisplayName.Text}").FirstOrDefault();
-        (long Required, long Consumed, long? Stock, Texture2D? Icon)? tickets = null;
-        if (forecast?.EstimatedArenaTicketRequirement is { } required && forecast.EstimatedArenaTickets is { } consumed)
-        {
-            var icon = request.Game.Data.GetDataRegistryOutput<Item>()?.GetAllObjects()
-                .FirstOrDefault(item => item.Id == AgilityProgressionReader.ArenaTicketId)?.Icon;
-            tickets = (required, consumed, ReadArenaTickets(request.Game), icon);
+            var items = request.Game.Data.GetDataRegistryOutput<Item>();
+            var icon = items?.TryGetObjectById(AgilityProgressionReader.ArenaTicketId, out var item) == true ? item.Icon : null;
+            tickets = (budget, request.ArenaTicketStock, icon);
         }
+        _renderedTechniqueCourses = request.Courses;
+        _selectedRecipe = request.Selected;
         _productionView?.RenderTechnique(request.Game, request.Goal.Technique?.DisplayName.Text ?? skill.DisplayName.Text,
-            request.Goal.Technique?.Icon ?? skill.Icon,
-            request.Level, request.Goal.Level, [("Recommended Route", null), .. request.Courses.Select(course =>
-                (course.Locked ? $"{course.Name} (Locked)" : course.Name, course.Icon))], request.Selected, courseName,
-            forecast?.ExpectedDuration, forecast?.GuaranteesObstacleSuccess != true && (selected?.CanDealDamage == true ||
-                pathIds is not null && request.Candidates.Any(path => pathIds.Contains(path.Id) &&
-                    path.Obstacles.Any(obstacle => obstacle.Native.CanDealDamage))),
+            request.Goal.Technique?.Icon ?? skill.Icon, request.Level, request.Goal.Level, TechniqueOptions(request.Courses),
+            request.Selected, route, forecast?.ExpectedDuration, forecast?.Batches.Any(batch => batch.CanDealDamage) == true,
             selected?.Locked == true, selected?.Prerequisites ?? [], request.GuaranteedOnly,
-            success?.Status ?? AgilitySuccessStatus.Unknown, levels ?? [], success?.TrapCap,
-            request.Goal.Technique is null ? request.IncludeArenas : null, tickets);
+            request.Goal.Technique is null ? request.IncludeArenas : null, tickets, forecast?.Limitation, StageSuccess, Technique);
         _window?.ShowContent();
+
+        string CourseName(string? id) => request.Courses.FirstOrDefault(course => course.Id == id)?.Name ??
+            (from course in skill.Config.Courses
+             from path in course.Paths
+             where path.Id == id
+             select $"{course.DisplayName.Text} · {path.DisplayName.Text}").FirstOrDefault() ?? "Unavailable";
+
+        AgilitySuccessRequirements? StageSuccess(ProductionPlanLabels.LevelRouteRow stage)
+        {
+            var path = request.ManualPath ?? request.Candidates.FirstOrDefault(candidate => candidate.Id == stage.ExpansionId);
+            return path is null ? null : AgilityProgression.SuccessRequirements(path, stage.AgilityOpeningLevels);
+        }
+
+        (string Name, Texture2D? Icon) Technique(string id)
+        {
+            var technique = techniques.FirstOrDefault(candidate => candidate.Id == id);
+            return (technique?.DisplayName.Text ?? id, technique?.Icon);
+        }
     }
 
     private void RefreshPlan(Game? game, bool allowFiremakingRanking = true)
@@ -2143,7 +2173,7 @@ internal sealed partial class MasteryPlan(ModContext context)
         StopHuntingRanking();
         StopRecipeRanking();
         _complete = true;
-        _techniqueRequest = null;
+        StopTechniqueForecast();
         _lastInputs = null;
         _nextCheck = 0;
         window.SetRefreshVisible(false);

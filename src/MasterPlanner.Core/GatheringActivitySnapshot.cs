@@ -171,6 +171,8 @@ public sealed record GatheringActivitySnapshot(
     public bool IsHidden { get; init; }
     public bool IsIncidental { get; init; }
     public bool IsObjectiveOnly { get; init; }
+    public bool IsAlternateHuntingSetup { get; init; }
+    internal HuntingProgressionForecaster.Scratch? HuntingScratch { get; init; }
     public bool UsesBaseStats { get; init; }
     public IReadOnlyList<RecipeRequirement> Prerequisites { get; init; } = [];
     public HuntingTrapAcquisition? TrapAcquisition { get; init; }
@@ -192,6 +194,7 @@ public sealed record GatheringActivityEstimate(string ActivityId, long? CyclesRe
     public bool UsesHuntingBait { get; init; }
     public bool IsApproximate { get; init; }
     public double? AgilityPaidEntries { get; init; }
+    public AgilityTicketBudget? AgilityTicketBudget { get; init; }
 }
 
 public sealed record GatheringObjectiveTarget(string SkillId, string ActivityId, long Remaining)

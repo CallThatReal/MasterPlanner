@@ -73,12 +73,17 @@ public static partial class ProductionChainCalculator
 
         var smithing = recipes.Where(recipe => recipe.TracksPreparationXp).ToDictionary(recipe => recipe.Id, StringComparer.Ordinal);
         var catalog = GetCatalog(request);
-        var timed = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBankedMaterials);
-        var bank = useBankedMaterials ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true) : null;
-        var gatheringCache = request.Target.SourceSkillId == "MelvorBase:Herblore"
+        var huntingScratch = NewHuntingScratch();
+        var timed = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: !useBankedMaterials,
+            huntingScratch: huntingScratch);
+        var bank = useBankedMaterials ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true,
+            huntingScratch: huntingScratch) : null;
+        var herblore = request.Target.SourceSkillId == "MelvorBase:Herblore";
+        var beastcrafting = request.Target.SourceSkillId == "MelvorBase:Beastcrafting";
+        var gatheringCache = herblore
             ? new Dictionary<Scenario.AcquisitionEstimateKey, GatheringCalculator.Estimate>() : null;
         if (gatheringCache is not null)
-            timed.ShareHerbloreAcquisitionEstimates(gatheringCache);
+            timed.ShareAcquisitionEstimates(gatheringCache);
         var quantiles = new Dictionary<(int Attempts, double Chance, double Confidence), int>();
         timed.CacheLevelProductionBudgets(quantiles);
         bank?.CacheLevelProductionBudgets(quantiles);
@@ -87,9 +92,8 @@ public static partial class ProductionChainCalculator
         var unlocks = Progression.Boundaries(methods.Select(method => method.UnlockXp), current, cap);
         var budgets = new Dictionary<(string Recipe, long Count), LevelBudget?>();
         var evaluations = new Dictionary<(Scenario Scenario, AllocationCheckpointKey Ledger, string Recipe, long Count, double Xp), LevelEvaluation>();
-        var beastcrafting = request.Target.SourceSkillId == "MelvorBase:Beastcrafting";
-        var herbloreUnlocks = gatheringCache is null ? [] : smithing.Values.Select(method => method.UnlockXp)
-            .OfType<double>().Distinct().Order().ToArray();
+        var herbloreUnlocks = herblore ? smithing.Values.Select(method => method.UnlockXp)
+            .OfType<double>().Distinct().Order().ToArray() : [];
         LevelState? banked = null;
         if (bank is not null)
             banked = Search(bank, Start(bank), cap, true, bank, out _);
@@ -98,9 +102,14 @@ public static partial class ProductionChainCalculator
         if (bank is not null && fixedRecipe is null)
         {
             // Stock breakpoints can crowd earlier unlock routes out of the bounded search.
-            var independent = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: true);
+            var independent = new Scenario(request, catalog, false, cancellationToken: token, excludeBankedItems: true,
+                huntingScratch: huntingScratch);
             if (gatheringCache is not null)
-                independent.ShareHerbloreAcquisitionEstimates(gatheringCache);
+            {
+                // Give the independent comparison room for its own shortages and supply balances.
+                gatheringCache.Clear();
+                independent.ShareAcquisitionEstimates(gatheringCache);
+            }
             independent.CacheLevelProductionBudgets(quantiles);
             if (Search(independent, Start(independent), target, false, null, out _) is { } baseline &&
                 AddTime(baseline.Production, baseline.Preparation).HasValue)
@@ -116,7 +125,7 @@ public static partial class ProductionChainCalculator
                 }
             }
         }
-        if (result is not null && smithing.Count > 0 && fixedRecipe is null && request.Target.SourceSkillId != "MelvorBase:Herblore")
+        if (result is not null && smithing.Count > 0 && fixedRecipe is null && !herblore)
             result = CompareLaterUnlocks(result, resultScenario);
         result ??= fallback;
         if (result is null && fixedRecipe is not null)
@@ -133,7 +142,7 @@ public static partial class ProductionChainCalculator
             IsLocked = locked,
             Prerequisites = locked ? first.Prerequisites : [],
             HasConfidenceFallback = costs.Any(HasBudgetGap),
-            ScheduledPreparation = request.Target.SourceSkillId == "MelvorBase:Herblore" ? preparation : null
+            ScheduledPreparation = herblore ? preparation : null
         };
         return new(RouteSteps(result), plan, banked?.Xp, RouteSteps(banked));
 
@@ -478,7 +487,7 @@ public static partial class ProductionChainCalculator
         LevelEvaluation Evaluate(Scenario scenario, LevelState state, LevelRecipe method, long count, LevelBudget budget)
         {
             var xp = method.TracksPreparationXp ? state.Xp : 0;
-            if (gatheringCache is not null)
+            if (herblore)
             {
                 var index = Array.BinarySearch(herbloreUnlocks, xp);
                 if (index < 0)
@@ -488,7 +497,7 @@ public static partial class ProductionChainCalculator
             var key = (scenario, new AllocationCheckpointKey(state.Ledger), method.Id, count, xp);
             if (!evaluations.TryGetValue(key, out var result))
                 evaluations[key] = result = scenario.LevelAction(state.Ledger, budget, risk,
-                    method.TracksPreparationXp ? smithing : null, gatheringCache is not null ? xp : state.Xp);
+                    method.TracksPreparationXp ? smithing : null, herblore ? xp : state.Xp);
             return result;
         }
     }
@@ -515,12 +524,15 @@ public static partial class ProductionChainCalculator
         public Allocations LevelLedger => _allocations;
         public bool UsesExpectedPreparationXp => !bankedOnly;
 
+        private const int LevelProductionBudgetLimit = 8192;
         private Dictionary<(Recipe Recipe, string Item, decimal Shortage, double Risk), ProductionEstimate?>? _levelProductionBudgets;
+        private Queue<(Recipe Recipe, string Item, decimal Shortage, double Risk)>? _levelProductionBudgetOrder;
         private Dictionary<(int Attempts, double Chance, double Confidence), int>? _levelQuantiles;
 
         public void CacheLevelProductionBudgets(Dictionary<(int Attempts, double Chance, double Confidence), int> quantiles)
         {
             _levelProductionBudgets = new();
+            _levelProductionBudgetOrder = new();
             _levelQuantiles = quantiles;
         }
 

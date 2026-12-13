@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 
 namespace MasterPlanner.Core;
 
@@ -28,37 +29,29 @@ public sealed record AgilityProgressionPath(string Id, IReadOnlyList<AgilityProg
     IReadOnlyList<AgilityProgressionObstacle> Obstacles, IReadOnlyList<IReadOnlyList<AgilityProgressionGate>> Requirements)
 {
     public AgilityArenaEntryCost? ArenaEntry { get; init; }
+    public bool UseDestinationSkip { get; init; }
+    public double? TickInterval { get; init; }
+    public int? ActiveObstacleIndex { get; init; }
+    public double? ActiveAttemptRemainingMilliseconds { get; init; }
 }
 public sealed record AgilityProgressionBatch(long Completions, TimeSpan ExpectedDuration)
 {
     public string? PathId { get; init; }
     public bool GuaranteedSuccess { get; init; }
-    public long? ArenaTicketsConsumed { get; init; }
-    public long ArenaMinimumEntryTickets { get; init; }
+    public AgilityTicketPhase? TicketPhase { get; init; }
+    public double EntryCompletionChance { get; init; }
+    public double FreshCompletionMilliseconds { get; init; }
+    public IReadOnlyDictionary<string, int>? StartLevels { get; init; }
+    public IReadOnlyDictionary<string, int>? EndLevels { get; init; }
+    public bool CanDealDamage { get; init; }
 }
 public sealed record AgilityProgressionForecast(TimeSpan? ExpectedDuration, IReadOnlyList<AgilityProgressionBatch> Batches,
     IReadOnlyDictionary<string, double> Experience, string? Limitation)
 {
     public bool GuaranteesObstacleSuccess => ExpectedDuration.HasValue && Batches.Count > 0 &&
         Batches.All(batch => batch.GuaranteedSuccess);
-    public long? EstimatedArenaTickets => ExpectedDuration.HasValue && Batches.Any(batch => batch.ArenaTicketsConsumed.HasValue)
-        ? Batches.Sum(batch => batch.ArenaTicketsConsumed.GetValueOrDefault()) : null;
-    public long? EstimatedArenaTicketRequirement
-    {
-        get
-        {
-            if (EstimatedArenaTickets is not { } total)
-                return null;
-            long consumed = 0;
-            var required = total;
-            foreach (var batch in Batches)
-            {
-                required = Math.Max(required, consumed + batch.ArenaMinimumEntryTickets);
-                consumed += batch.ArenaTicketsConsumed.GetValueOrDefault();
-            }
-            return required;
-        }
-    }
+    public AgilityTicketBudget? ArenaTickets { get; init; }
+    public long? EstimatedArenaTicketRequirement => ArenaTickets?.Required;
 }
 public sealed record AgilityAdaptiveForecast(AgilityProgressionForecast Forecast, int EvaluatedTransitions, bool SearchLimited);
 public enum AgilitySuccessStatus { Unknown, Guaranteed, RequiresLevels, Unreachable, CappedTraps }
@@ -69,11 +62,12 @@ public sealed record AgilitySuccessRequirements(AgilitySuccessStatus Status, IRe
 public static class AgilityProgression
 {
     private sealed record State(Dictionary<string, double> Xp, Dictionary<string, int> Levels,
-        long Ticks = 0, State? Previous = null, AgilityProgressionBatch? Batch = null, long TicketsConsumed = 0);
+        long Ticks = 0, State? Previous = null, AgilityProgressionBatch? Batch = null);
 
     public static AgilityProgressionForecast Forecast(AgilityProgressionPath path, IReadOnlyDictionary<string, int> targets,
-        bool guaranteedOnly = false)
+        bool guaranteedOnly = false, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (Initial(path.Tracks, targets) is not { } state)
             return Result(null, "The native Agility experience tracks or target are unavailable.");
         if (!Eligible(path, state))
@@ -82,29 +76,35 @@ public static class AgilityProgression
             return Result(state, "The selected path's current effective obstacle statistics could not be reconciled.");
         while (!Complete(state, targets))
         {
+            token.ThrowIfCancellationRequested();
             if (Advance(path, state, guaranteedOnly) is not { } next)
                 return Result(state, "This path cannot reach the selected level with the available experience awards and timing.");
             state = next;
         }
-        return Result(state);
+        return Result(state, token: token);
     }
 
     public static AgilityAdaptiveForecast ForecastAdaptive(IReadOnlyList<AgilityProgressionPath> paths,
         IReadOnlyDictionary<string, int> targets, int beamWidth = 8, int transitionBudget = 8_192,
-        bool guaranteedOnly = false)
+        bool guaranteedOnly = false, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         const int maximumPaths = 128;
         var evaluated = 0;
         var limited = false;
         AgilityAdaptiveForecast Finish(State? state, string? limitation = null) =>
-            new(Result(state, limitation), evaluated, limited);
+            new(Result(state, limitation, token), evaluated, limited);
 
         if (paths.Count > maximumPaths || beamWidth is < 1 or > 32 || transitionBudget is < 1 or > 32_768 ||
             paths.Any(path => path.Tracks.Count > 6 || path.Obstacles.Count > 64))
             return Finish(null, "The adaptive Agility search configuration exceeds its supported bounds.");
         // A bad candidate must not prevent good paths from supplying the common XP snapshot.
         var reconciled = paths.OrderBy(path => path.Id, StringComparer.Ordinal)
-            .Select(path => (Path: path, Initial: Initial(path.Tracks, targets)))
+            .Select(path =>
+            {
+                token.ThrowIfCancellationRequested();
+                return (Path: path, Initial: Initial(path.Tracks, targets));
+            })
             .Where(entry => entry.Initial is { } state && MatchesNative(entry.Path, state)).ToArray();
         if (reconciled.Length == 0)
             return Finish(null, "No Agility path could be reconciled with the current native statistics and target.");
@@ -133,6 +133,7 @@ public static class AgilityProgression
         var seed = start;
         while (seedBudget - evaluated >= candidates.Length)
         {
+            token.ThrowIfCancellationRequested();
             State? chosen = null;
             double bestRate = -1;
             foreach (var path in candidates)
@@ -166,37 +167,41 @@ public static class AgilityProgression
 
         if (best is null)
         {
-            // If the seed ran out of lookahead, try to finish on a single productive path.
-            // This costs one transition per XP boundary instead of reevaluating the catalogue.
-            // Reserve at least a third of the original budget for the wider search.
+            // Keep a bounded single-path fallback from the opening state as well as the
+            // greedy prefix. The prefix can spend its lookahead on a different XP track.
             var fallbackBudget = Math.Min(transitionBudget, evaluated + seedBudget);
             var preferredId = seed.Batch?.PathId;
-            var unfinished = targets.Where(target => seed.Levels[target.Key] < target.Value).ToArray();
-            var unlocked = UnlockedTracks(reconciled[0].Path, seed);
-            foreach (var path in candidates.OrderBy(path => path.Id != preferredId))
-            {
-                if (evaluated >= fallbackBudget)
-                    break;
-                if (!Eligible(path, seed) || !unfinished.All(target => unlocked.Contains(target.Key) &&
-                    path.Tracks.Any(track => track.Id == target.Key && track.Award > 0)))
-                    continue;
-                var continuation = ContinueOn(path, seed);
-                if (Complete(continuation, targets))
-                    best = continuation;
-                if (best is not null)
-                    break;
-            }
+            if (!ReferenceEquals(seed, start))
+                TryFallback(seed, fallbackBudget, preferredId);
+            if (best is null)
+                TryFallback(start, fallbackBudget, null);
 
-            State ContinueOn(AgilityProgressionPath path, State state)
+            void TryFallback(State from, int budget, string? preferred)
             {
-                while (evaluated < fallbackBudget && !Complete(state, targets))
+                var unfinished = targets.Where(target => from.Levels[target.Key] < target.Value).ToArray();
+                var unlocked = UnlockedTracks(reconciled[0].Path, from);
+                foreach (var path in candidates.OrderBy(path => path.Id != preferred))
                 {
-                    evaluated++;
-                    if (Advance(path, state, guaranteedOnly) is not { } projected)
+                    if (evaluated >= budget)
                         break;
-                    state = projected;
+                    if (!Eligible(path, from) || !unfinished.All(target => unlocked.Contains(target.Key) &&
+                        path.Tracks.Any(track => track.Id == target.Key && track.Award > 0)))
+                        continue;
+                    var state = from;
+                    while (evaluated < budget && !Complete(state, targets))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        evaluated++;
+                        if (Advance(path, state, guaranteedOnly) is not { } projected)
+                            break;
+                        state = projected;
+                    }
+                    if (Complete(state, targets))
+                    {
+                        best = state;
+                        break;
+                    }
                 }
-                return state;
             }
         }
 
@@ -204,6 +209,7 @@ public static class AgilityProgression
         var visited = new Dictionary<string, long>(StringComparer.Ordinal);
         while (frontier.Length > 0 && evaluated < transitionBudget)
         {
+            token.ThrowIfCancellationRequested();
             var next = new Dictionary<string, State>(StringComparer.Ordinal);
             foreach (var state in frontier)
             {
@@ -237,20 +243,22 @@ public static class AgilityProgression
                     return entry.Value;
                 }).ToArray();
         }
+        limited |= evaluated == transitionBudget;
         return best is not null ? Finish(best) : Finish(start, limited
             ? "No completed route was found within the adaptive Agility search bounds."
             : "No reconciled Agility route can reach the target with the available awards and prerequisites.");
     }
 
-    public static AgilitySuccessRequirements SuccessRequirements(AgilityProgressionPath path)
+    public static AgilitySuccessRequirements SuccessRequirements(AgilityProgressionPath path, IReadOnlyDictionary<string, int>? opening = null)
     {
         if (Initial(path.Tracks, null) is not { } current || !MatchesNative(path, current))
             return new(AgilitySuccessStatus.Unknown, []);
-        if (path.Obstacles.All(obstacle => obstacle.Native.Success == 1))
+        opening ??= current.Levels;
+        if (ReconstructSuccess(opening).All(success => success == 1))
             return new(AgilitySuccessStatus.Guaranteed, []);
 
         // Raise levels only through caps and unlocks that can be satisfied with the same snapshot.
-        var levels = new Dictionary<string, int>(current.Levels, StringComparer.Ordinal);
+        var levels = new Dictionary<string, int>(opening, StringComparer.Ordinal);
         bool advanced;
         do
         {
@@ -293,7 +301,7 @@ public static class AgilityProgression
             }
             levels[track.Id] = low;
             if (low > 1)
-                requirements.Add(new(track.Id, track.Level, low));
+                requirements.Add(new(track.Id, opening[track.Id], low));
         }
         return new(trapCap.HasValue ? AgilitySuccessStatus.CappedTraps : AgilitySuccessStatus.RequiresLevels,
             requirements.AsReadOnly(), trapCap);
@@ -354,23 +362,20 @@ public static class AgilityProgression
             return null;
 
         var cycle = new AgilityCycle(path.Obstacles.Select(obstacle => Reconstruct(obstacle, state.Levels, unlocked)).ToArray(),
-            arena is null ? [] : [arena.Cost], arena?.Preservation);
+            arena is null ? [] : [arena.Cost], arena?.Preservation)
+        {
+            UseDestinationSkip = path.UseDestinationSkip, TickInterval = path.TickInterval,
+            ActiveObstacleIndex = state.Previous is null ? path.ActiveObstacleIndex : null,
+            ActiveAttemptRemainingMilliseconds = state.Previous is null ? path.ActiveAttemptRemainingMilliseconds : null
+        };
         var guaranteed = cycle.Obstacles.All(obstacle => obstacle.Success == 1);
         if (guaranteedOnly && !guaranteed)
             return null;
-        var estimate = AgilityCourseCalculator.Calculate(path.Id, cycle, count, conservative: false);
-        long? consumed = null;
+        var estimate = AgilityCourseCalculator.Calculate(path.Id, cycle, count, conservative: false, budgetEntries: false);
+        AgilityTicketPhase? admission = null;
         if (arena is not null)
-        {
-            if (estimate.AgilityPaidEntries is not { } paidEntries)
-                return null;
-            var roundedPaid = Math.Ceiling(paidEntries);
-            if (!double.IsFinite(roundedPaid) || roundedPaid is < 0 or >= (double)long.MaxValue ||
-                (long)roundedPaid > (long.MaxValue - state.TicketsConsumed) / arena.Cost.Quantity ||
-                arena.Cost.Quantity > long.MaxValue - state.TicketsConsumed)
-                return null;
-            consumed = (long)roundedPaid * arena.Cost.Quantity;
-        }
+            admission = new(count, arena.Cost.Quantity, estimate.AgilityCompletionChance, 1 - (arena.Preservation ?? double.NaN),
+                estimate.AgilityActiveCompletionChance);
         if (estimate.Duration is not { } duration || duration.Ticks > long.MaxValue - state.Ticks)
             return null;
 
@@ -398,9 +403,13 @@ public static class AgilityProgression
         } while (advanced);
         return changed ? new(xp, levels, state.Ticks + duration.Ticks, state, new(count, duration)
         {
-            PathId = path.Id, GuaranteedSuccess = guaranteed, ArenaTicketsConsumed = consumed,
-            ArenaMinimumEntryTickets = arena?.Cost.Quantity ?? 0
-        }, state.TicketsConsumed + consumed.GetValueOrDefault()) : null;
+            PathId = path.Id, GuaranteedSuccess = guaranteed, TicketPhase = admission,
+            EntryCompletionChance = estimate.AgilityCompletionChance,
+            FreshCompletionMilliseconds = estimate.AgilityFreshCompletionMilliseconds,
+            StartLevels = state.Levels,
+            EndLevels = levels,
+            CanDealDamage = cycle.Obstacles.Any(obstacle => obstacle.CanDealDamage && obstacle.Success != 1)
+        }) : null;
     }
 
     private static int CurrentCap(AgilityProgressionTrack track, IReadOnlyDictionary<string, int> levels) =>
@@ -416,14 +425,20 @@ public static class AgilityProgression
     private static bool Complete(State state, IReadOnlyDictionary<string, int> targets) =>
         targets.All(target => state.Levels[target.Key] >= target.Value);
 
-    private static AgilityProgressionForecast Result(State? state, string? limitation = null)
+    private static AgilityProgressionForecast Result(State? state, string? limitation = null, CancellationToken token = default)
     {
         var batches = new List<AgilityProgressionBatch>();
         for (var node = state; node?.Batch is { } batch; node = node.Previous)
             batches.Add(batch);
         batches.Reverse();
-        return new(state is not null && limitation is null ? TimeSpan.FromTicks(state.Ticks) : null, batches.AsReadOnly(),
-            state?.Xp ?? new Dictionary<string, double>(StringComparer.Ordinal), limitation);
+        var timed = state is not null && limitation is null;
+        return new(timed ? TimeSpan.FromTicks(state!.Ticks) : null, batches.AsReadOnly(),
+            state?.Xp ?? new Dictionary<string, double>(StringComparer.Ordinal), limitation)
+        {
+            ArenaTickets = timed && batches.Any(batch => batch.TicketPhase.HasValue)
+                ? AgilityTicketBudget.Calculate(batches.Where(batch => batch.TicketPhase.HasValue).Select(batch => batch.TicketPhase!.Value), token)
+                : null
+        };
     }
 
     private static bool Eligible(AgilityProgressionPath path, State state) =>

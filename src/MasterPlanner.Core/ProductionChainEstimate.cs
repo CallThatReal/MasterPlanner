@@ -39,6 +39,9 @@ public sealed record ProductionChainNode(
     public MiningLogEstimate? Lockpicks { get; init; }
     public bool EquippedConsumable { get; init; }
     public long? AgilityStartingCost { get; init; }
+    public bool ManualCookingSupply { get; init; }
+    public long CookingEquipped { get; init; }
+    public string? CookingMaterialConfidenceNote { get; init; }
     public BrewingEstimate? Brewing { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HerbloreConsumablePhase? BrewingSupply { get; init; }

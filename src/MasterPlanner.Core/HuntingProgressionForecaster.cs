@@ -21,16 +21,78 @@ internal static class HuntingProgressionForecaster
                 Bait + second.Bait * probability, Approximate || second.Approximate, Gold + second.Gold * probability);
     }
 
-    private enum Phase { Survey, Track, Trap }
+    internal enum Phase { Survey, Track, Trap }
     // The first capture implies discovery for every descendant; targets survive level changes.
-    private readonly record struct State(long Captures, double Xp, bool Discovered, Phase Phase, int Steps, int Failures, long Bait,
+    internal readonly record struct State(long Captures, double Xp, bool Discovered, Phase Phase, int Steps, int Failures, long Bait,
         double? RetainedRareChance = null);
+    internal sealed class Scratch
+    {
+        private const int ItemMemoLimit = 4096;
+        private const int CutoffProofLimit = 512;
+        private readonly record struct ItemKey(HuntingCycle Setup, HuntingJournalForecast Journal,
+            long Captures, long Bait, bool Conservative, bool FailureFree, bool RequireBait);
+        private readonly Dictionary<ItemKey, Forecast?> _itemForecasts = new();
+        private readonly Queue<ItemKey> _itemInsertionOrder = new();
+        private Dictionary<(HuntingCycle Setup, HuntingJournalForecast Journal, bool Conservative), long>? _cutoffMinimums;
+
+        internal Dictionary<State, double> First { get; } = new();
+        internal Dictionary<State, double> Second { get; } = new();
+        internal int MemoHits { get; private set; }
+        internal int MemoMisses { get; private set; }
+        internal int CutoffProofHits { get; private set; }
+
+        internal Forecast? ItemForecast(HuntingCycle setup, HuntingJournalForecast journal, long captures, long bait,
+            bool conservative, bool failureFree, bool requireBait, System.Threading.CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = new ItemKey(setup, journal, captures, bait, conservative, failureFree, requireBait);
+            if (_itemForecasts.TryGetValue(key, out var cached))
+            {
+                MemoHits++;
+                return cached;
+            }
+            MemoMisses++;
+            var result = Calculate(setup, journal, captures, bait, conservative, requireFailureFree: failureFree,
+                requireBait: requireBait, cancellationToken: token, scratch: this, itemAcquisition: true);
+            if (_itemForecasts.Count == ItemMemoLimit)
+                _itemForecasts.Remove(_itemInsertionOrder.Dequeue());
+            _itemForecasts.Add(key, result);
+            _itemInsertionOrder.Enqueue(key);
+            return result;
+        }
+
+        internal bool HasCutoffProof(HuntingCycle setup, HuntingJournalForecast journal, bool conservative, long captures)
+        {
+            if (_cutoffMinimums is null || !_cutoffMinimums.TryGetValue((setup, journal, conservative), out var minimum) ||
+                captures < minimum)
+                return false;
+            CutoffProofHits++;
+            return true;
+        }
+
+        internal void RecordCutoffProof(HuntingCycle setup, HuntingJournalForecast journal, bool conservative, long minimum)
+        {
+            var proofs = _cutoffMinimums ??= new();
+            var key = (setup, journal, conservative);
+            if (proofs.TryGetValue(key, out var previous))
+                proofs[key] = Math.Min(previous, minimum);
+            else if (proofs.Count < CutoffProofLimit)
+                proofs.Add(key, minimum);
+        }
+
+        internal void Clear()
+        {
+            First.Clear();
+            Second.Clear();
+        }
+    }
     private readonly record struct Timing((int Min, int Max) Steps, double Tracking, double Trapping, double Baited, double Chance,
         HuntingRewardRates? Rewards);
 
     internal static Forecast? Calculate(HuntingCycle hunt, HuntingJournalForecast journal, long captures, long bait, bool conservative,
         double? goldTarget = null, bool requireFailureFree = false, bool requireBait = false,
-        System.Threading.CancellationToken cancellationToken = default, double? skillXpTarget = null, double baseAward = 0)
+        System.Threading.CancellationToken cancellationToken = default, double? skillXpTarget = null, double baseAward = 0,
+        Scratch? scratch = null, bool itemAcquisition = false)
     {
         if (hunt.IsDiscovered is not { } discovered || hunt.RawSurveyInterval is not { } survey ||
             hunt.RawSurveySuccessChance is not { } surveyChance || surveyChance is not (>= 0 and <= 1) ||
@@ -70,6 +132,9 @@ internal static class HuntingProgressionForecaster
         var primaryValues = new Dictionary<(int Level, bool Depleted), double>();
         var initial = ToTiming(steps, track, trap, hunt.Bait?.BaitedInterval, chance, rewards is null ? null : hunt.Rewards!.Current);
         var levels = journal.FutureLevels;
+        var trackCutoff = itemAcquisition && scratch is not null && captures > 0 && bait == 0 && hunt.Bait is null &&
+            !requireFailureFree && !requireBait && goldTarget is null && skillXpTarget is null;
+        long? cutoffMinimum = null;
         // A bait-required plan assumes replenishment before any unbaited attempt.
         // Price every attempt at the baited interval and leave finite-bait state unused.
         if (requireBait)
@@ -85,7 +150,20 @@ internal static class HuntingProgressionForecaster
         if (skillXpTarget is { } goal)
             return Train(goal);
         if (goldTarget is null)
-            return Exact(captures, 35_000) ?? (requireFailureFree ? ApproximateFailureFree() : Approximate());
+        {
+            if (trackCutoff && scratch!.HasCutoffProof(hunt, journal, conservative, captures))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Approximate();
+            }
+            var result = Exact(captures, 35_000) ?? (requireFailureFree ? ApproximateFailureFree() : Approximate());
+            if (cutoffMinimum is { } minimum)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                scratch!.RecordCutoffProof(hunt, journal, conservative, minimum);
+            }
+            return result;
+        }
 
         var approximation = Approximate();
         if (changesRewards || approximation is not { Hunts: <= 32 } plan || levels.Count == 0 && discovered)
@@ -151,81 +229,91 @@ internal static class HuntingProgressionForecaster
         Forecast? Exact(long count, int workLimit)
         {
             var work = 0;
+            var canProveCutoff = trackCutoff;
+            var mostCreditedCaptures = 0L;
             var first = new State(count, journal.Experience, discovered, Phase.Survey, 0, 0, bait);
-            var pending = new Dictionary<State, double> { [first] = 1 };
-            var next = new Dictionary<State, double>();
+            var pending = scratch?.First ?? new Dictionary<State, double>();
+            var next = scratch?.Second ?? new Dictionary<State, double>();
+            pending.Add(first, 1);
             var result = new Forecast();
             var tails = new Dictionary<(long Captures, long Bait), Forecast>();
-            while (pending.Count > 0)
+            try
             {
-                next.Clear();
-                foreach (var (state, weight) in pending)
+                while (pending.Count > 0)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (++work > workLimit)
-                        return null;
-                    if (state.Captures == 0)
-                        continue;
-                    var stats = At(state.Xp);
-                    switch (state.Phase)
+                    next.Clear();
+                    foreach (var (state, weight) in pending)
                     {
-                        case Phase.Survey:
-                            if (state.Discovered && state.Xp >= lastThreshold)
-                            {
-                                var key = (state.Captures, state.Bait);
-                                if (!tails.TryGetValue(key, out var tail))
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (++work > workLimit)
+                            return WorkLimitReached();
+                        if (state.Captures == 0)
+                            continue;
+                        var stats = At(state.Xp);
+                        switch (state.Phase)
+                        {
+                            case Phase.Survey:
+                                if (state.Discovered && state.Xp >= lastThreshold)
                                 {
-                                    if (tails.Count >= 32 ||
-                                        Fixed(stats, state.Captures, state.Bait, true, 4_000, false) is not { } fixedTail)
-                                        return null;
-                                    tails[key] = tail = fixedTail;
+                                    canProveCutoff = false;
+                                    var key = (state.Captures, state.Bait);
+                                    if (!tails.TryGetValue(key, out var tail))
+                                    {
+                                        if (tails.Count >= 32 ||
+                                            Fixed(stats, state.Captures, state.Bait, true, 4_000, false) is not { } fixedTail)
+                                            return null;
+                                        tails[key] = tail = fixedTail;
+                                    }
+                                    result = result.Add(tail, weight);
+                                    break;
                                 }
-                                result = result.Add(tail, weight);
+                                var min = state.Discovered ? stats.Steps.Min : (long)stats.Steps.Max * 4;
+                                var max = state.Discovered ? stats.Steps.Max : min;
+                                if (conservative)
+                                    min = max;
+                                if (min < 0 || max > int.MaxValue)
+                                    return null;
+                                if (max - min >= workLimit - work)
+                                    return WorkLimitReached();
+                                result = result.Add(new(surveyTime, 0, 0, Gold: SurveyGold(stats)), weight);
+                                var share = weight / (max - min + 1);
+                                for (var target = min; target <= max; target++)
+                                {
+                                    work++;
+                                    Push(state with { Phase = target == 0 ? Phase.Trap : Phase.Track, Steps = (int)target }, share);
+                                }
                                 break;
-                            }
-                            var min = state.Discovered ? stats.Steps.Min : (long)stats.Steps.Max * 4;
-                            var max = state.Discovered ? stats.Steps.Max : min;
-                            if (conservative)
-                                min = max;
-                            if (min < 0 || max > int.MaxValue || max - min >= workLimit - work)
-                                return null;
-                            result = result.Add(new(surveyTime, 0, 0, Gold: SurveyGold(stats)), weight);
-                            var share = weight / (max - min + 1);
-                            for (var target = min; target <= max; target++)
-                            {
-                                work++;
-                                Push(state with { Phase = target == 0 ? Phase.Trap : Phase.Track, Steps = (int)target }, share);
-                            }
-                            break;
-                        case Phase.Track:
-                            result = result.Add(new(stats.Tracking, 0, 0), weight);
-                            var tracked = state with { Xp = Advance(state.Xp, journal.TrackingExperience) };
-                            var skipChance = state.Steps > 1 ? skip : 0;
-                            CompleteSteps(tracked, 1, weight * (1 - skipChance));
-                            CompleteSteps(tracked, 2, weight * skipChance);
-                            break;
-                        case Phase.Trap:
-                            var usesBait = state.Bait > 0;
-                            result = result.Add(new(usesBait ? stats.Baited : stats.Trapping, 1, usesBait ? 1 : 0), weight);
-                            var rare = state.RetainedRareChance ?? stats.Rewards?.RareChance;
-                            var attempted = state with { Bait = Math.Max(0, state.Bait - 1), RetainedRareChance = rare };
-                            var success = TrappingChance(stats, state.Failures);
-                            if (stats.Rewards is { } rates)
-                                result = result.Add(new(0, 0, 0, Gold: Primary(rates) * (1 + rewards!.Doubling(rates, state.Failures)) *
-                                    (conservative ? 1 : 1 + rare.GetValueOrDefault())), weight * success);
-                            Push(attempted with { Captures = state.Captures - (CreditsCapture(state.Failures) ? 1 : 0),
-                                Xp = Advance(state.Xp, journal.CaptureExperience),
-                                Discovered = true, Phase = Phase.Survey, Failures = 0, RetainedRareChance = null }, weight * success);
-                            var failed = attempted with { Failures = state.Failures + 1 };
-                            Push(failed, weight * (1 - success) * reattempt);
-                            Push(failed with { Phase = stats.Steps.Min == 0 ? Phase.Trap : Phase.Track, Steps = stats.Steps.Min },
-                                weight * (1 - success) * (1 - reattempt));
-                            break;
+                            case Phase.Track:
+                                result = result.Add(new(stats.Tracking, 0, 0), weight);
+                                var tracked = state with { Xp = Advance(state.Xp, journal.TrackingExperience) };
+                                var skipChance = state.Steps > 1 ? skip : 0;
+                                CompleteSteps(tracked, 1, weight * (1 - skipChance));
+                                CompleteSteps(tracked, 2, weight * skipChance);
+                                break;
+                            case Phase.Trap:
+                                var usesBait = state.Bait > 0;
+                                result = result.Add(new(usesBait ? stats.Baited : stats.Trapping, 1, usesBait ? 1 : 0), weight);
+                                var rare = state.RetainedRareChance ?? stats.Rewards?.RareChance;
+                                var attempted = state with { Bait = Math.Max(0, state.Bait - 1), RetainedRareChance = rare };
+                                var success = TrappingChance(stats, state.Failures);
+                                if (stats.Rewards is { } rates)
+                                    result = result.Add(new(0, 0, 0, Gold: Primary(rates) * (1 + rewards!.Doubling(rates, state.Failures)) *
+                                        (conservative ? 1 : 1 + rare.GetValueOrDefault())), weight * success);
+                                Push(attempted with { Captures = state.Captures - (CreditsCapture(state.Failures) ? 1 : 0),
+                                    Xp = Advance(state.Xp, journal.CaptureExperience),
+                                    Discovered = true, Phase = Phase.Survey, Failures = 0, RetainedRareChance = null }, weight * success);
+                                var failed = attempted with { Failures = state.Failures + 1 };
+                                Push(failed, weight * (1 - success) * reattempt);
+                                Push(failed with { Phase = stats.Steps.Min == 0 ? Phase.Trap : Phase.Track, Steps = stats.Steps.Min },
+                                    weight * (1 - success) * (1 - reattempt));
+                                break;
+                        }
                     }
+                    (pending, next) = (next, pending);
                 }
-                (pending, next) = (next, pending);
+                return result with { Hunts = count };
             }
-            return result with { Hunts = count };
+            finally { scratch?.Clear(); }
 
             void CompleteSteps(State state, int count, double weight)
             {
@@ -235,8 +323,25 @@ internal static class HuntingProgressionForecaster
 
             void Push(State state, double weight)
             {
-                if (weight > 0 && state.Captures > 0)
-                    next[state] = next.GetValueOrDefault(state) + weight;
+                if (!(weight > 0))
+                    return;
+                if (state.Captures <= 0)
+                {
+                    canProveCutoff = false;
+                    return;
+                }
+                if (canProveCutoff)
+                    mostCreditedCaptures = Math.Max(mostCreditedCaptures, count - state.Captures);
+                next[state] = next.GetValueOrDefault(state) + weight;
+            }
+
+            Forecast? WorkLimitReached()
+            {
+                // Without a terminal capture or fixed-stat tail, changing the target only
+                // shifts the remaining-capture key. It cannot change the work before this cutoff.
+                if (canProveCutoff)
+                    cutoffMinimum = mostCreditedCaptures + 1;
+                return null;
             }
 
             double Advance(double xp, int amount) => Math.Min(lastThreshold, xp + amount);

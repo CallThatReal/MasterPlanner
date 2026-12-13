@@ -58,9 +58,46 @@ internal static class ProductionPlanLabels
         internal TimeSpan? Duration { get; init; }
         internal string? ExpansionId { get; init; }
         internal string? Detail { get; init; }
+        internal IReadOnlyDictionary<string, int>? AgilityOpeningLevels { get; init; }
         internal IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
     }
     internal static string LevelRouteRange(int start, int end) => $"{start} → {end}";
+
+    internal static IReadOnlyList<LevelRouteRow> AgilityLevelRouteRows(IReadOnlyList<AgilityProgressionBatch> batches,
+        string track, int target, Func<string?, string> name)
+    {
+        var rows = new List<LevelRouteRow>();
+        for (var first = 0; first < batches.Count;)
+        {
+            var opening = batches[first];
+            var last = first;
+            var actions = (double)opening.Completions;
+            var duration = opening.ExpectedDuration;
+            while (last + 1 < batches.Count && batches[last + 1] is var next &&
+                   next.PathId == opening.PathId && next.GuaranteedSuccess == opening.GuaranteedSuccess &&
+                   next.CanDealDamage == opening.CanDealDamage &&
+                   next.EntryCompletionChance == opening.EntryCompletionChance &&
+                   next.FreshCompletionMilliseconds == opening.FreshCompletionMilliseconds &&
+                   next.TicketPhase?.Cost == opening.TicketPhase?.Cost &&
+                   next.TicketPhase?.PaymentChance == opening.TicketPhase?.PaymentChance)
+            {
+                last++;
+                actions += next.Completions;
+                duration += next.ExpectedDuration;
+            }
+            var range = opening.StartLevels?.TryGetValue(track, out var start) == true &&
+                batches[last].EndLevels?.TryGetValue(track, out var end) == true
+                    ? LevelRouteRange(start, Math.Min(target, end)) : null;
+            rows.Add(new(range, name(opening.PathId), actions)
+            {
+                Duration = duration,
+                ExpansionId = opening.PathId,
+                AgilityOpeningLevels = opening.StartLevels
+            });
+            first = last + 1;
+        }
+        return rows;
+    }
 
     internal static IReadOnlyList<LevelRouteRow> LevelRouteRows(
         IReadOnlyList<(string Id, string Method, double Actions, double StartXp, double EndXp)> steps, IReadOnlyList<double> unlocks,
@@ -533,11 +570,14 @@ internal static class ProductionPlanLabels
         $"Brew {name}{(potionGroup && name.EndsWith(" Potion", StringComparison.OrdinalIgnoreCase) ? "s" : "")}" +
         (potency is > 0 ? $" (P{potency})" : "");
 
-    internal static string? AgilityCompletionTooltip(double? paidEntries, bool excludesEntrySupplies, bool locked)
+    internal static string AgilityTicketTooltip(AgilityTicketBudget? budget) =>
+        "95% supply confidence for the full plan.\nEach new entry requires its full cost,\neven with preservation." +
+        (budget is not { Required: not null } ? "\n\nA 95% supply estimate is unavailable\nfor this route." :
+            budget.Value.UsesBound ? "\n\nUses a conservative upper bound\nfor this route." : "");
+
+    internal static string? AgilityCompletionTooltip(bool excludesEntrySupplies, bool locked)
     {
         var statements = new List<string>();
-        if (paidEntries is { } entries)
-            statements.Add($"Estimated paid entries: {Math.Ceiling(entries):N0}");
         if (excludesEntrySupplies)
             statements.Add("Estimated time excludes obtaining entry supplies.");
         if (locked)

@@ -212,6 +212,7 @@ internal sealed partial class MasteryPlan
                     {
                         inputs.Add((method.ProficiencyWithoutSupplies, method.Difficulty, method.Recipe.Stats.Cooking));
                         inputs.AddRange(method.Supplies);
+                        inputs.AddRange(method.OptionalSupplies);
                     }
                 }
                 foreach (var method in methods)
@@ -320,8 +321,6 @@ internal sealed partial class MasteryPlan
         var selected = forecast.Steps.Select(step => step.RecipeId).ToHashSet(StringComparer.Ordinal);
         var methods = usesAnvil ? request.SmithingAnvilMethods : request.Methods;
         var notes = new List<string>();
-        if (cooking && request.CookingMethods.Any(method => selected.Contains(method.Recipe.Id) && method.Supplies.Count > 0))
-            notes.Add("Equipment timing assumes one dose per eligible attempt.");
         if (smithing && methods.Any(method => selected.Contains(method.Id) && method.SmithingSupply is not null))
             notes.Add("Equipped potion timing accounts for estimated use and depletion.");
         foreach (var limitation in methods.Where(method => selected.Contains(method.Id) && method.Stats.ConsumableTimingLimitation is not null)

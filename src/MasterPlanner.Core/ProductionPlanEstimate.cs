@@ -33,6 +33,7 @@ public sealed record ProductionEstimate(
 {
     public long? CraftsRequired { get; init; }
     internal decimal? ExpectedCrafts { get; init; }
+    internal int? ConfidenceAttempts { get; init; }
     public BrewingEstimate? Brewing { get; init; }
     public IReadOnlyList<ProductionOutputEstimate>? Outputs { get; init; }
 }

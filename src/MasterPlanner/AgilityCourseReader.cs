@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Entities.Agility;
 using GamesByMalcs.Melvor2.Entities.Quests;
 using MasterPlanner.GameIntegration;
@@ -14,6 +15,14 @@ namespace MasterPlanner;
 
 internal static class AgilityCourseReader
 {
+    internal static int? FundedObstacle(AgilityEntity skill, ActiveAgilityCoursePath? path) =>
+        skill.Action.IsStarted && path is { IsActive: true } && ReferenceEquals(skill.Action.CurrentPath, path) &&
+        (uint)path.CurrentObstacleIndex < (uint)path.Obstacles.Count ? path.CurrentObstacleIndex : null;
+
+    internal static double? ActiveAttemptRemainder(AgilityEntity skill, int? fundedObstacle) =>
+        fundedObstacle.HasValue && skill.Action.ActionTimer is { IsRunning: true, TicksLeft: >= 0 } timer
+            ? timer.TicksLeft * Constants.TickInterval : null;
+
     internal static bool IsQuestCourse(AgilityCourse course) =>
         Requirements(course).OfType<ConditionGroup>().Any(group => group.Conditions.Any(condition =>
             condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
@@ -46,6 +55,7 @@ internal static class AgilityCourseReader
                 .. cost.Currencies.Select(currency => new AgilityEntryCost(ProductionMaterialKind.Currency,
                     currency.Currency.Id, currency.Quantity))]
             : [];
+        var fundedObstacle = costs.Length > 0 ? FundedObstacle(skill, path) : null;
         var cycle = new AgilityCycle(path?.Obstacles.Select(obstacle =>
         {
             var stats = obstacle.Stats;
@@ -55,7 +65,12 @@ internal static class AgilityCourseReader
                 success != 1 && (stats?.Damage?.Value ?? obstacle.Obstacle.Damage) > 0 &&
                     FishingBaitReader.Total(stats?.AvoidDamageChance) != 1,
                 obstacle.ShortcutCreated);
-        }).ToArray() ?? [], costs, FishingBaitReader.Total(path?.Stats?.EntryCostPreservationChance));
+        }).ToArray() ?? [], costs, FishingBaitReader.Total(path?.Stats?.EntryCostPreservationChance))
+        {
+            UseDestinationSkip = true, TickInterval = Constants.TickInterval,
+            ActiveObstacleIndex = fundedObstacle,
+            ActiveAttemptRemainingMilliseconds = ActiveAttemptRemainder(skill, fundedObstacle)
+        };
         if (rewardItemId is not null && pathId is not null)
         {
             var rows = path?.Stats?.ObstacleRewards?.Values.Select(node => node.Value)
@@ -78,16 +93,14 @@ internal static class AgilityCourseReader
         }
         else if (rewardItemId is not null)
         {
-            // Match the live completion row to the configured token by identity. The live quantity
-            // already includes quantity modifiers, while doubling is a separate stat.
+            // GrantCompletionRewards adds the effective path row as-is. Only obstacle drops roll doubling.
             var baseRows = course.CompletionRewards?.Items.Where(row => row.Item.Id == rewardItemId).Take(2).ToArray();
-            var effectiveRows = wrapper?.Stats?.ItemRewards?.Values.Select(node => node.Value)
+            var effectiveRows = path?.Stats?.ItemRewards?.Values.Select(node => node.Value)
                 .Where(row => row?.Item.Id == rewardItemId).Take(2).ToArray();
             cycle = cycle with
             {
                 CompletionReward = new(baseRows is [var baseRow] ? baseRow.Quantity : 0,
-                    effectiveRows is [{ } effectiveRow] ? effectiveRow.Quantity : null,
-                    FishingBaitReader.Total(wrapper?.Stats?.DoublingChance))
+                    effectiveRows is [{ } effectiveRow] ? effectiveRow.Quantity : null)
             };
         }
         return new(pathId ?? course.Id, rewardItemId ?? "", requirements?.AreMet != false, null, null, null, null, cycle)

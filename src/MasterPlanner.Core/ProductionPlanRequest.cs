@@ -151,6 +151,10 @@ public sealed class ProductionPlanRequest
     public CalculationModel? Model { get; init; }
     public IReadOnlyList<FishingTrainingMethod> FishingUnlockTraining { get; init; } = [];
     public FarmingHerbSnapshot? FarmingHerbs { get; init; }
+    internal Action<int, int, int>? CookingOptimizationMeasured { get; init; }
+    internal Action<int, int>? CookingGatheringMeasured { get; init; }
+    internal Action<int, int>? CookingHuntingMemoMeasured { get; init; }
+    internal Action<int>? CookingPreparationReused { get; init; }
     internal bool UsesFullInputCosts => NoPreservation || Model is CalculationModel.NoPreservation or CalculationModel.NoPreservationOrDoubling;
     internal bool ExcludesDoubling => Model == CalculationModel.NoPreservationOrDoubling;
 

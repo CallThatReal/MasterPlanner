@@ -27,7 +27,10 @@ internal static class GatheringCalculator
         internal decimal? DependableOutput { get; init; }
         internal DiscreteRewardStoppingTime.Bounds? FishingMilliseconds { get; init; }
         public double? AgilityPaidEntries { get; init; }
-        public double? AgilityEntryBudget { get; init; }
+        public AgilityTicketBudget? AgilityEntryBudget { get; init; }
+        public double AgilityCompletionChance { get; init; }
+        public double? AgilityActiveCompletionChance { get; init; }
+        public double AgilityFreshCompletionMilliseconds { get; init; }
     }
 
     public static Estimate Calculate(GatheringActivitySnapshot activity, decimal shortage, bool conservative,
@@ -407,9 +410,14 @@ internal static class GatheringCalculator
         if (hunt.Journal is { } journal &&
             (requireFailureFreeCapture || requireBait || countGoldValue || hunt.IsDiscovered != true || journal.FutureLevels.Count > 0))
         {
-            forecast = HuntingProgressionForecaster.Calculate(hunt, journal, countGoldValue ? long.MaxValue : captures,
-                Math.Max(0, availableBait ?? 0), conservative, countGoldValue ? (double)shortage : null,
-                requireFailureFreeCapture, requireBait, cancellationToken);
+            var bait = Math.Max(0, availableBait ?? 0);
+            // The inner solve only needs whole captures. Keep output lots and funding checks here.
+            forecast = activity.HuntingScratch is { } scratch && !countActions && !countGoldValue
+                ? scratch.ItemForecast(hunt, journal, captures, bait, conservative, requireFailureFreeCapture,
+                    requireBait, cancellationToken)
+                : HuntingProgressionForecaster.Calculate(hunt, journal, countGoldValue ? long.MaxValue : captures,
+                    bait, conservative, countGoldValue ? (double)shortage : null, requireFailureFreeCapture,
+                    requireBait, cancellationToken, scratch: activity.HuntingScratch);
             if (forecast is null)
                 return Unavailable("A progression-aware Hunting estimate is unavailable for the effective stats or journal inputs.");
             if (countGoldValue)
