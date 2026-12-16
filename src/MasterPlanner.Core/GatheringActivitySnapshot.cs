@@ -143,7 +143,20 @@ public sealed record FishingRates(double? RawMinimumInterval, double? RawMaximum
     public double? RawJunkConversion { get; init; }
 }
 
-public sealed record FishingBaitSupply(string ItemId, long Stock, int? MaximumUnitsPerCast = null, FishingRates? UnbaitedRates = null);
+public sealed record FishingBaitSupply(string ItemId, long Stock, int? MaximumUnitsPerCast = null, FishingRates? UnbaitedRates = null,
+    double? Preservation = null)
+{
+    internal long GuaranteedCasts(long stock) => stock / MaximumUnitsPerCast.GetValueOrDefault(1);
+
+    internal long ExpectedCasts(long stock)
+    {
+        var funded = GuaranteedCasts(stock);
+        if (funded == 0 || Preservation is not (> 0 and <= 1 and var preservation))
+            return funded;
+        var coverage = DiscreteRewardStoppingTime.ExpectedActionsBeforeDepletion(funded, preservation);
+        return coverage >= long.MaxValue ? long.MaxValue : (long)Math.Floor(coverage);
+    }
+}
 
 public sealed record FishingCycle(FishingRates Rates, IReadOnlyList<FishingCatch> Catches, string? Limitation = null) : GatheringCycle
 {

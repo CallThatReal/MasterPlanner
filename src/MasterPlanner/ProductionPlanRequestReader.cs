@@ -179,7 +179,8 @@ internal static class ProductionPlanRequestReader
                 var available = loot.TryGetValue(item, out var sources)
                     ? sources.FirstOrDefault(source => source.Requirements.All(group => group?.AreMet != false)) : null;
                 if (available is not null)
-                    untimed[item] = $"Combat · {available.Name} ({available.Location})";
+                    untimed[item] = available.Unit == EquipmentLoot.Unit.DungeonCompletion
+                        ? $"Dungeon completion · {available.Location}" : $"Combat · {available.Name} ({available.Location})";
                 yield return null;
             }
         }

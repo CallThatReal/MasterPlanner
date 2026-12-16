@@ -430,9 +430,16 @@ internal sealed partial class ProductionPlanView
 
     private static string CombatOdds(EquipmentLootReader.Source source)
     {
-        var label = source.Unit == EquipmentLoot.Unit.ChestOpening ? "Base chance per chest opening" : "Base chance per kill";
+        var label = AcquisitionOddsLabel(source.Unit);
         return source.Probability is { } odds ? $"{label} · {DropOdds(odds)}" : $"{label} unavailable.";
     }
+
+    private static string AcquisitionOddsLabel(EquipmentLoot.Unit unit) => unit switch
+    {
+        EquipmentLoot.Unit.ChestOpening => "Base chance per chest opening",
+        EquipmentLoot.Unit.DungeonCompletion => "Base chance per dungeon completion",
+        _ => "Base chance per kill"
+    };
 
     private Control CreateDependencySources(Game game, DependencySources sources, string path,
         IReadOnlyList<RecipeRequirement>? chestPrerequisites = null)
@@ -504,7 +511,7 @@ internal sealed partial class ProductionPlanView
                 return;
             }
             var chest = source.Unit == EquipmentLoot.Unit.ChestOpening;
-            AddAcquisitionOdds(details, chest ? "Base chance per chest opening" : "Base chance per kill", source.Probability);
+            AddAcquisitionOdds(details, AcquisitionOddsLabel(source.Unit), source.Probability);
             if (chest)
             {
                 details.AddChild(WrappedText($"Chests in bank · {Quantity(route.Stock)}"));

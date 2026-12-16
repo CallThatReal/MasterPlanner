@@ -1,6 +1,6 @@
 # Melvor Idle 2 mechanics and estimation
 
-This reference covers native mechanics and Master Planner's forecasting models for Melvor Idle 2, player-facing version 0.11.8-alpha.1 (installed Melvor2.exe file and product versions 0.11.8.0). Native implementation and definitions describe the build inspected for each finding. Live observations apply to the tested setup. Examples labeled **Derived** illustrate the stated inputs. They are neither universal stats nor promises of a particular result.
+This reference covers native mechanics and Master Planner forecasts. The compatibility hotfix was inspected against Melvor Idle 2 v0.11.9-alpha.1 (executable file and product version 0.11.9.0), Godot 4.8 and Melvor Mod Loader 0.3.2. Mastery coverage figures retain the verified v0.11.8-alpha.1 baseline. Historical observations apply to the build and setup originally tested. Derived examples illustrate the stated inputs.
 
 MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objectives (49.71%). Another 96 Astrology objectives receive indirect support. Combined coverage is 1,713 (52.66%).
 
@@ -118,6 +118,8 @@ The forecast starts fresh unless it can identify a funded active entry on the ma
 
 The ticket budget targets 95% supply confidence across the entire forecast under the model. It carries the starting balance through restarts, whole-entry preservation and changes in entry cost. Every unfunded admission needs its full nominal cost before any possible debit, even at 100% preservation. Equivalent forecast batches share one distribution. When bounded evaluation cannot compute the minimum, the tooltip identifies a conservative upper bound or unavailable estimate. Expected duration is evaluated separately, so ticket shortages do not disqualify a timed route.
 
+For v0.11.9-alpha.1, reconstruct obstacle intervals from native flat and percentage modifiers, floor to whole milliseconds, then round to native ticks. Keep Aurora in the captured effective stats. Native Agility attempts are sub-actions and course completion does not emit a qualifying Aurora charge event. The planner does not project Aurora depletion from these events.
+
 #### Arena Reward Tokens
 
 All five Arena Reward Token objectives use native remaining mastery progress and the matching effective fixed lot. Divide the remaining target by that lot and round up to whole completions. Banked tokens do not reduce the objective. Missing or ambiguous rows remain untimed. The default selects the fastest eligible unlocked Arena with an available estimate. Locked choices show prerequisites, and manual Arena and Mark choices persist within the character session.
@@ -181,6 +183,8 @@ Six Astrology level plans compare eligible constellations by effective XP rate a
 ### How Master Planner estimates it
 
 Level plans cover 10, 30, 60, 80, 92 and 99. They project eligible recipe unlocks, compare complete routes with preparation and estimate progress from banked supplies. Step and Gold Pieces recommendations compare eligible recipes using preparation and production time. Each completed recipe credits its base steps toward step mastery. Skips and effective step modifiers affect timing, while doubling affects item output. Supported equipped Beastcrafting Potion P1-A can affect timing through depletion. Other potion effects may limit an estimate. Routes use a bounded search and retain external prerequisites.
+
+Eligible direct dungeon completion rewards can be used as untimed material sources. Their reward chances are separate from chest-opening odds. Locked production routes can retain conditional ingredient estimates when their requirements and rates are readable. Ordinary material acquisition still prefers accessible sources.
 
 ## Cooking
 
@@ -274,7 +278,7 @@ Live Willow burns confirmed fractional XP and equal XP on preserved burns. An ob
 
 **Native and live.** Fish weighting uses the eligible table. A cast can have ordinary loot and special rewards. Catch-count credit counts a qualifying ordinary catch once, independent of lot doubling and extra specials. Completed Junk casts can award XP. GP mastery credits actual qualifying quantities at base sell value or applicable direct currency. Mixed special payouts of two and four units show that separate payouts can double differently. This does not establish independent rolls or independent selection.
 
-**Derived and modeled.** For initial fish chance $f$ and eligible weight $w_i$, the initial fish probability is $f w_i/\sum_j w_j$. Under the single Junk-redraw model, initial Junk chance $q$ and retry chance $r$ give final Junk chance $q(1-r+rq)$. At 18% initial Junk and 20% reroll, this gives about 15.05%. The first positive award takes $1/p$ casts on average when its per-cast probability is $p>0$. The native tooltip supports the Priority redraw rule below, while its ordering relative to Junk rerolls and exact joint special distributions remain unverified. Bait is modeled through the final funded cast without preservation credit in the budget.
+**Derived and modeled.** A first positive award takes $1/p$ casts on average when its per-cast probability is $p>0$. The distribution below supplies that probability. Exact joint special payout behavior remains unverified.
 
 ### How Master Planner estimates it
 
@@ -282,19 +286,17 @@ Catch counts, item yields and GP mastery use the same final catch distribution. 
 
 #### Priority and junk
 
-- The native Priority Fishing help says to keep the first draw if it matches the priority fish. Every other result gets one ordinary redraw, which replaces the first result. If the priority fish has ordinary probability `p`, multiply the ordinary expected target yield by `2 − p` for the priority fish or `1 − p` for another fish. This also applies to a single-species spot when the first draw can yield junk.
-- With no priority fish, the model treats a successful junk reroll as one ordinary redraw with no further retries. Multiply ordinary expected target yield by `1 + effective junk chance × effective junk reroll chance`. Priority Fishing takes precedence, so the model credits no additional junk reroll when priority is active. Redraws use the same cast interval.
-- The calculator treats a missing chance as unavailable when it could affect the estimate. Confirmed zero junk chance or zero reroll chance eliminates the extra redraw. Only the final ordinary draw can award Junk.
+For the v0.11.9-alpha.1 model, let $f$ be initial fish chance, $q$ Junk chance, $r$ Junk reroll chance, and $w_i$ a fish's normalized table weight. The ordinary fallback has fish mass $f+qr$ and Junk mass $q(1-r)$. A Junk reroll goes straight to the fish table. With Priority Fishing, keep an initial priority hit of probability $k=f w_p$. On other outcomes, run the ordinary fallback, so fish $i$ has probability $(1-k)(f+qr)w_i$ plus $k$ if it is the priority fish. Final Junk probability is $(1-k)q(1-r)$. Unavailable or unreconciled inputs can leave the estimate unavailable.
 
 #### GP mastery
 
-All six objectives use native base sell value for each awarded fish, Junk and special item. The model uses one Junk item before doubling. When Junk converts to GP, currency replaces the item and credits mastery without extra doubling. For positive conversion multiplier $c$ and base Junk sell price $v$, the forecast credits $cv$ GP per final Junk result, without doubling. With no conversion, one Junk has expected item value $v(1+d)$ with doubling probability $d$. Junk has a base sell value of 5 GP. Mackerel Bait and Lost Fishing Ring each define a 13.8× conversion contribution, giving 69 GP individually or 138 GP when both contributions apply. These values follow from the definitions and the additive conversion model. Fractional conversion payouts remain unavailable because native rounding has not been verified. Archived non-converted Junk awards do not establish the wallet or mastery conversion semantics independently.
+Converted Junk values the actual awarded lot, including quantity modifiers and applicable doubling. A one-unit lot at 5 GP base value and a 13.8× conversion contribution is 69 GP, or 138 GP with both matching contributions. These are definition-backed examples. They do not fix all casts to one unit. Special payout independence remains unverified.
 
 The model treats the special table as a separate roll from the final fish or Junk outcome on a completed cast. Use effective quantities and chances, order by increasing effective chance, retain native row order for ties, and award the first success. Ameria Major 1 is modeled as a repeat of the selected award. The expected special value multiplies by both the ordinary doubling factor and the effective duplication factor. Mixed doubled and ordinary special awards have been observed; statistical independence, independent selection, exact order and combined payout behavior remain unverified. Rare high-value items can make live completion times vary substantially. Quest-only spots are excluded and dedicated incidental-reward objectives remain deferred.
 
 #### Finite bait
 
-The model budgets one bait per cast, including failed catches, with no extra cost for retries. The last bait applies to the full cast. After the guaranteed coverage runs out, forecasts continue using unbaited rates. Preservation can extend live coverage. It contributes no guaranteed casts to the model. Fishing branches share bait with other dependency inputs and release reservations when a route is rejected. Finite bait timing accounts for the remaining-target distribution when coverage ends, with bounded approximations for larger requests. The accepted level refresh correction covers planning across ordinary XP and bait-stock changes. It is separate from independent verification of native bait consumption and preservation, reroll ordering or the final baited cast.
+The final funded cast retains the bait effect. Readable preservation for the selected native bait extends expected coverage. Fractional preservation uses an approximate depletion boundary. Supply reservations and conservative forecasts still require full-dose funding. Reconciling native baited and unbaited statistics remains necessary. Shares of bait are allocated across dependencies, and rejected routes release their reservations.
 
 Stocked-bait forecasts require reconciled effective baited and unbaited statistics. Selected bait with zero stock uses ordinary rates. The planner does not change the native selection.
 

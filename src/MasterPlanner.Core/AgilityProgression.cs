@@ -23,7 +23,7 @@ public sealed record AgilityTechniqueTiming(string TrackId, AgilityTimingModifie
 public sealed record AgilityProgressionObstacle(
     AgilityObstacleStep Native, string? TechniqueId, double Difficulty, double BaseInterval,
     double BaseRetry, double BaseSkip, double? BaseTrapSuccess, double TrapCap, double BaseIntervalPercent,
-    IReadOnlyList<AgilityTechniqueTiming> Bonuses);
+    IReadOnlyList<AgilityTechniqueTiming> Bonuses, double FlatInterval = 0);
 public sealed record AgilityArenaEntryCost(AgilityEntryCost Cost, double? Preservation);
 public sealed record AgilityProgressionPath(string Id, IReadOnlyList<AgilityProgressionTrack> Tracks,
     IReadOnlyList<AgilityProgressionObstacle> Obstacles, IReadOnlyList<IReadOnlyList<AgilityProgressionGate>> Requirements)
@@ -483,7 +483,7 @@ public static class AgilityProgression
                 : .6;
         return obstacle.Native with
         {
-            Interval = obstacle.BaseInterval * (1 + percent), Success = success,
+            Interval = Math.Floor((obstacle.BaseInterval + obstacle.FlatInterval) * (1 + percent)), Success = success,
             Retry = Math.Clamp(retry, 0, 1), Skip = Math.Clamp(skip, 0, 1)
         };
     }

@@ -51,7 +51,9 @@ internal static class GatheringCalculator
         if (activity.Cycle is MiningCycle mining)
             return CalculateMining(activity, mining, shortage, conservative, countActions, countGoldValue, noPreservation, cancellationToken);
         if (activity.Cycle is FishingCycle fishing)
-            return CalculateFishing(activity, fishing, shortage, conservative, reservedBait, countActions, countGoldValue, cancellationToken, fishingWorkLimit);
+            return CalculateFishing(activity, noPreservation && fishing.Bait is { } bait
+                ? fishing with { Bait = bait with { Preservation = 0 } } : fishing,
+                shortage, conservative, reservedBait, countActions, countGoldValue, cancellationToken, fishingWorkLimit);
         if (activity.Cycle is HuntingCycle hunt)
             return CalculateHunting(activity, hunt, shortage, conservative, availableTraps, countActions,
                 noPreservation, availableHuntingBait, countGoldValue, requireFailureFreeCapture, requiredHuntingBaitId,
@@ -655,13 +657,15 @@ internal static class GatheringCalculator
             if (bait.UnbaitedRates is not { } unbaited)
                 return Unavailable("Fishing stats without the selected bait could not be verified.");
 
-            var coveredCasts = Math.Max(0, bait.Stock - reservedBait) / bait.MaximumUnitsPerCast.Value;
+            var stock = Math.Max(0, bait.Stock - reservedBait);
+            var coveredCasts = conservative || bait.Preservation != 1 && Yield(unbaited) is not > 0
+                ? bait.GuaranteedCasts(stock) : bait.ExpectedCasts(stock);
             if (coveredCasts > 0)
             {
                 if (Yield(rates) is not { } baitedYield)
                     return Unavailable("Fishing rewards with the selected bait are unavailable.");
                 baitedCasts = baitedYield > 0 ? Math.Min(coveredCasts, GetCycleCount(target, baitedYield) ?? long.MaxValue) : coveredCasts;
-                baitUsed = baitedCasts * bait.MaximumUnitsPerCast.Value;
+                baitUsed = Math.Min(baitedCasts, bait.GuaranteedCasts(stock)) * bait.MaximumUnitsPerCast.Value;
                 baitedOutput = baitedCasts * baitedYield;
                 baitedDuration = GetDuration(FishingInterval(rates, conservative), 1, baitedCasts);
             }
@@ -699,6 +703,7 @@ internal static class GatheringCalculator
         var ordinary = fishing.Rates;
         var unitsPerCast = 0;
         long coverage = 0;
+        long guaranteedCoverage = 0;
         if (fishing.Bait is { Stock: > 0 } bait)
         {
             if (bait.MaximumUnitsPerCast is not > 0)
@@ -706,7 +711,9 @@ internal static class GatheringCalculator
             if (bait.UnbaitedRates is not { } unbaited)
                 return Unavailable("Fishing stats without the selected bait could not be verified.");
             unitsPerCast = bait.MaximumUnitsPerCast.Value;
-            coverage = Math.Max(0, bait.Stock - reservedBait) / unitsPerCast;
+            var stock = Math.Max(0, bait.Stock - reservedBait);
+            guaranteedCoverage = bait.GuaranteedCasts(stock);
+            coverage = bait.ExpectedCasts(stock);
             ordinary = unbaited;
         }
 
@@ -714,6 +721,9 @@ internal static class GatheringCalculator
         var payouts = FishingPayouts(activity.ItemId, fishing, ordinary, countActions);
         if (boosted is null || payouts is null && coverage == 0)
             return Unavailable("Effective Fishing rewards or chances are unavailable.");
+        // An expected depletion horizon cannot fund a target with no productive continuation.
+        if (fishing.Bait?.Preservation != 1 && payouts?.Any(payout => payout is { Units: > 0, Probability: > 0 }) != true)
+            coverage = guaranteedCoverage;
         if (DiscreteRewardStoppingTime.Estimate((long)decimal.Ceiling(target), payouts ?? [], boosted, coverage,
             workLimit, token) is not { } forecast)
             return Unavailable("The target has no supported Fishing yield.");
@@ -729,12 +739,12 @@ internal static class GatheringCalculator
             : null;
         var ticks = bounds?.Midpoint * TimeSpan.TicksPerMillisecond;
         var duration = ticks is >= 0 and < long.MaxValue ? TimeSpan.FromTicks((long)Math.Ceiling(ticks.Value)) : (TimeSpan?)null;
-        var approximate = bounds is { IsExact: false };
+        var approximate = bounds is { IsExact: false } || coverage != guaranteedCoverage && fishing.Bait?.Preservation != 1;
         return new Estimate((long)Math.Ceiling(attempts), forecast.DependableOutput, duration,
             duration is null ? [new(activity.ActivityId, "Gathering duration is unavailable for the effective intervals.")] :
             approximate ? [new(activity.ActivityId, "Fishing time is approximate for this target and bait supply.")] : [])
         {
-            BaitRequired = forecast.ReservedBoostedAttempts * unitsPerCast, FishingMilliseconds = bounds,
+            BaitRequired = Math.Min(forecast.ReservedBoostedAttempts, guaranteedCoverage) * unitsPerCast, FishingMilliseconds = bounds,
             DependableOutput = forecast.DependableOutput,
             IsApproximate = approximate
         };
@@ -797,10 +807,9 @@ internal static class GatheringCalculator
             if (fishing.JunkSellValueGp is not { } price || rates.RawJunkConversion is not (>= 0 and <= int.MaxValue))
                 return null;
             var conversion = (decimal)rates.RawJunkConversion.Value;
-            junkValue = conversion > 0 ? price * conversion : price * (1 + doubling);
-            // Current native conversion sources yield whole GP. Fractional native payout rounding is unverified.
-            if (conversion > 0 && decimal.Truncate(junkValue) != junkValue)
-                return null;
+            junkValue = conversion > 0
+                ? (1 - doubling) * decimal.Truncate(price * conversion) + doubling * decimal.Truncate(2 * price * conversion)
+                : price * (1 + doubling);
         }
 
         if (specials.Any(reward => reward.Quantity < 0 || !IsProbability(reward.Chance)))
@@ -850,30 +859,23 @@ internal static class GatheringCalculator
             junk = 1 - fishChance;
         if (fishChance + junk > 1)
             return null;
-        decimal redrawFactor = 1;
-        decimal keep = 0;
-        if (!conservative && fishing.PriorityItemId is { } priority)
-        {
-            var weight = catches.Where(fish => fish.ItemId == priority).Sum(fish => (decimal)fish.Weight);
-            if (weight == 0)
-                return null;
-            keep = fishChance * weight / totalWeight;
-            redrawFactor = 1 - keep;
-            junk *= redrawFactor;
-        }
-        else if (!conservative && fishChance != 1 && junk != 0 && rates.RawJunkRerollChance != 0)
+        var ordinaryFish = fishChance;
+        if (!conservative && fishChance != 1 && junk != 0 && rates.RawJunkRerollChance != 0)
         {
             if (junk is null || !IsProbability(rates.RawJunkRerollChance))
                 return null;
-            var reroll = junk.Value * (decimal)rates.RawJunkRerollChance!.Value;
-            redrawFactor += reroll;
-            junk = junk.Value - reroll * (1 - junk.Value);
+            var converted = junk.Value * (decimal)rates.RawJunkRerollChance!.Value;
+            ordinaryFish += converted;
+            junk -= converted;
         }
 
-        var outcomes = catches.Select(fish => (Catch: fish, Probability: fishChance * fish.Weight / totalWeight *
-            (redrawFactor + (keep > 0 && fish.ItemId == fishing.PriorityItemId ? 1 : 0))))
+        var priority = conservative ? null : fishing.PriorityItemId;
+        var keep = fishChance * catches.Where(fish => fish.ItemId == priority).Sum(fish => (decimal)fish.Weight) / totalWeight;
+        var fallback = 1 - keep;
+        var outcomes = catches.Select(fish => (Catch: fish, Probability: fish.Weight / totalWeight *
+            (ordinaryFish * fallback + (fish.ItemId == priority ? fishChance : 0))))
             .Where(outcome => outcome.Probability > 0).ToArray();
-        return (outcomes, keep + fishChance * redrawFactor, junk);
+        return (outcomes, keep + ordinaryFish * fallback, junk * fallback);
     }
 
     private static double? FishingInterval(FishingRates rates, bool conservative) =>

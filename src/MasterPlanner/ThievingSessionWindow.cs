@@ -237,7 +237,11 @@ internal sealed class ThievingSessionWindow(ModContext context)
 
     private SpinBox DurationInput(int maximum, int initial, string suffix)
     {
-        var input = new SpinBox { MinValue = 0, MaxValue = maximum, Step = 1, Value = initial, Suffix = suffix };
+        var input = new SpinBox { MinValue = 0, MaxValue = maximum, Step = 1, Value = initial };
+        if (input.HasMethod("set_format"))
+            input.Set("format", $"%s{suffix}");
+        else
+            input.Set("suffix", suffix);
         input.ValueChanged += _ => QueueForecast();
         return input;
     }

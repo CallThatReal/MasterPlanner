@@ -15,7 +15,7 @@ internal static class EquipmentLoot
         1 => SourceControl.StaticRow,
         _ => SourceControl.Dropdown
     };
-    internal enum Unit { Kill, ChestOpening, Thieving, Craft }
+    internal enum Unit { Kill, ChestOpening, Thieving, Craft, DungeonCompletion }
 
     internal static string DependencyKey(string objectiveId, string path) => $"{objectiveId}/upgrade/{path}";
 
