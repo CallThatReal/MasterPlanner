@@ -6,7 +6,7 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objectives in Melvor Idle 2 0.11.8-alpha.1 (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
+MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objectives in its verified Melvor Idle 2 0.11.8-alpha.1 baseline (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting, Beastcrafting and Herblore skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
@@ -54,8 +54,9 @@ MasterPlanner reads game data and performs its own calculations. It does not mod
 
 | Component | Verified version |
 |---|---|
-| Melvor Idle 2 | 0.11.8-alpha.1 (0.11.8.0 executable) |
-| Melvor Mod Loader | 0.3.0, unmodified public release |
+| Melvor Idle 2 | 0.11.9-alpha.1 (0.11.9.0 executable) |
+| Godot | 4.8 |
+| Melvor Mod Loader | 0.3.2 or later for the current game version |
 | Platform | Windows x64 |
 
 MasterPlanner requires no other addon. Game or loader updates may require compatibility changes.

@@ -137,6 +137,7 @@ internal static class AgilityProgressionReader
             FishingBaitReader.Total(stats.RepeatFailedObstacleChance) is not { } retry ||
             FishingBaitReader.Total(stats.SkipObstacleChance) is not { } skip ||
             FishingBaitReader.Total(stats.PercentInterval) is not { } intervalPercent ||
+            FishingBaitReader.Total(stats.FlatInterval) is not { } flatInterval ||
             retry is not (>= 0 and <= 1) || skip is not (>= 0 and <= 1))
             return null;
         var nativeRetry = retry;
@@ -193,6 +194,6 @@ internal static class AgilityProgressionReader
                 FishingBaitReader.Total(stats.AvoidDamageChance) != 1, obstacle.ShortcutCreated);
         return new(native, obstacle.Obstacle.Technique?.Id, difficulty, obstacle.Obstacle.BaseInterval,
             retry, skip, obstacle.Component.BaseTrapSuccessChance + trap, obstacle.Component.TrapSuccessChanceCap,
-            intervalPercent, bonuses.AsReadOnly());
+            intervalPercent, bonuses.AsReadOnly(), flatInterval);
     }
 }

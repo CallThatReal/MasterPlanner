@@ -903,6 +903,7 @@ public static partial class ProductionChainCalculator
     {
         private Allocations _allocations = Allocations.Empty;
         private bool _bankFundedPrefix;
+        private bool _comparingLockedRecipe;
         private bool BankOnly => bankedOnly || _bankFundedPrefix;
         private bool AllowsGoldFunding => !BankOnly;
         private bool UsesConfidence => !conservative && request.Model is not null;
@@ -1169,7 +1170,9 @@ public static partial class ProductionChainCalculator
                     var tracksOutput = !IsExactCompletion(source) || recipe.Definition.Products.Any(product => product.ItemId == material.Id) ||
                         stats.Products?.Any(product => product.ItemId == material.Id) == true;
                     var wasBankFunded = _bankFundedPrefix;
+                    var wasComparingLockedRecipe = _comparingLockedRecipe;
                     _bankFundedPrefix |= fundedRecipe is not null;
+                    _comparingLockedRecipe |= locked && compare is not null;
                     Resolution expanded;
                     try
                     {
@@ -1180,6 +1183,7 @@ public static partial class ProductionChainCalculator
                     finally
                     {
                         _bankFundedPrefix = wasBankFunded;
+                        _comparingLockedRecipe = wasComparingLockedRecipe;
                     }
                     if (compare is not null)
                     {
@@ -1245,14 +1249,20 @@ public static partial class ProductionChainCalculator
                 _allocations = beforeOutside;
             }
 
+            (Resolution Result, Allocations After)? lockedFarm = null;
             if (!requiresRecipe && request.AccessibleUntimedSources.GetValueOrDefault(material.Id) is { } untimed)
             {
+                _allocations = beforeOutside;
+                // A locked recipe is a conditional plan already. Compare a fully timed conditional
+                // ingredient route before treating accessible combat as an unresolved obligation.
+                if (_comparingLockedRecipe && RankLocked() is
+                    { NeedsExternalSupply: false, Node.TotalDuration: not null } timedIngredient)
+                    return WithRoute(timedIngredient);
                 _allocations = beforeOutside;
                 var supply = Leaf("Acquisition time is unavailable for this source.", external: true);
                 return WithRoute(supply with { Node = supply.Node with { UntimedAcquisitionSource = untimed } });
             }
 
-            (Resolution Result, Allocations After)? lockedFarm = null;
             if (source is null && !conservative && request.FarmingHerbs is not null)
             {
                 _allocations = beforeOutside;

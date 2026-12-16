@@ -284,7 +284,7 @@ internal static partial class ProductionChainTests
         (nameof(HuntingRecursiveSetupRanksCompletePreparationFromSharedStock), HuntingRecursiveSetupRanksCompletePreparationFromSharedStock),
         (nameof(FishingWeightsYieldAndUsesTheEffectiveIntervalRange), FishingWeightsYieldAndUsesTheEffectiveIntervalRange),
         (nameof(FishingPriorityRetriesNonPriorityOutcomesOnce), FishingPriorityRetriesNonPriorityOutcomesOnce),
-        (nameof(FishingJunkRerollUsesOneOrdinaryDraw), FishingJunkRerollUsesOneOrdinaryDraw),
+        (nameof(FishingJunkRerollSelectsFishDirectly), FishingJunkRerollSelectsFishDirectly),
         (nameof(FishingGoldValuesTheFinalDrawAndOrderedSpecials), FishingGoldValuesTheFinalDrawAndOrderedSpecials),
         (nameof(FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables), FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables),
         (nameof(FishingGoldRecommendationComparesTheCompleteFiniteBaitTrip), FishingGoldRecommendationComparesTheCompleteFiniteBaitTrip),
@@ -299,6 +299,7 @@ internal static partial class ProductionChainTests
         (nameof(FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner), FishingAcquisitionRanksWithSharedBaitAndReservesOnlyTheWinner),
         (nameof(FishingAcquisitionRollsBackRejectedDependencyBait), FishingAcquisitionRollsBackRejectedDependencyBait),
         (nameof(FishingAcquisitionPreservesManualLockedAndUntimedAlternatives), FishingAcquisitionPreservesManualLockedAndUntimedAlternatives),
+        (nameof(LockedAcquisitionPrefersRecursiveBasicSnare), LockedAcquisitionPrefersRecursiveBasicSnare),
         (nameof(LockedAcquisitionPrefersTunaRunToSunlitStretch), LockedAcquisitionPrefersTunaRunToSunlitStretch),
         (nameof(LockedAcquisitionWeighsTrainingAgainstTheFullShortage), LockedAcquisitionWeighsTrainingAgainstTheFullShortage),
         (nameof(LockedAcquisitionComparesProductionGatheringAndShops), LockedAcquisitionComparesProductionGatheringAndShops),
@@ -3576,13 +3577,13 @@ internal static partial class ProductionChainTests
         var priority = CalculateWithGathering("Trout", 1, Inventory(), [trout]).Expected;
         Equal<long?>(2, priority.Gathering!.CyclesRequired);
         Equal<decimal?>(1m, priority.Outputs!.Single().Quantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.5625), priority.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(14_285_715), priority.TotalDuration);
 
         var other = CalculateWithGathering("Perch", 1, Inventory(), [trout with { ItemId = "Perch" }]).Expected;
-        Equal<long?>(5, other.Gathering!.CyclesRequired);
+        Equal<long?>(4, other.Gathering!.CyclesRequired);
         Equal<decimal?>(1m, other.Outputs!.Single().Quantity);
 
-        var singleSpecies = cycle with { Rates = new(1_000, 1_000, 0.5, 0, 0.5), Catches = [new("Trout", 1, 1, 1)] };
+        var singleSpecies = cycle with { Rates = new(1_000, 1_000, 0.5, 0, 0.5, 0), Catches = [new("Trout", 1, 1, 1)] };
         var single = CalculateWithGathering("Trout", 3, Inventory(), [trout with { Cycle = singleSpecies }]);
         Equal<long?>(4, single.Expected.Gathering!.CyclesRequired);
         Equal<decimal?>(3m, single.Expected.Outputs!.Single().Quantity);
@@ -3590,7 +3591,7 @@ internal static partial class ProductionChainTests
         Equal<long?>(null, single.Conservative.Gathering!.CyclesRequired);
     }
 
-    private static void FishingJunkRerollUsesOneOrdinaryDraw()
+    private static void FishingJunkRerollSelectsFishDirectly()
     {
         var rates = new FishingRates(1_000, 1_000, 0.5, 0, 0.5, 0.5);
         var cycle = new FishingCycle(rates, [new("Trout", 1, 1, 1)]);
@@ -3602,7 +3603,7 @@ internal static partial class ProductionChainTests
         var reroll = Estimate(rates);
         Equal<long?>(2, reroll.Gathering!.CyclesRequired);
         Equal<decimal?>(1m, reroll.Outputs!.Single().Quantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.6), reroll.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromTicks(13_333_334), reroll.TotalDuration);
         Equal<decimal?>(1m, Estimate(rates with { RawJunkChance = null, RawJunkRerollChance = 0 }).Outputs!.Single().Quantity);
         Equal<decimal?>(1m, Estimate(rates with { RawJunkChance = 0, RawJunkRerollChance = null }).Outputs!.Single().Quantity);
         Equal<long?>(null, Estimate(rates with { RawJunkRerollChance = null }).Gathering!.CyclesRequired);
@@ -3629,16 +3630,15 @@ internal static partial class ProductionChainTests
             new GatheringObjectiveTarget("Fishing", "Spot", target) { CountGoldValue = true },
             spot with { Cycle = forecast }, Inventory(("A", 100), ("B", 100))).Expected;
 
-        // Priority gives .36 A, .48 B and .16 junk. Mean fish GP is 40.8, junk is 1.6,
-        // and the two ordered special rows give 40 GP before Ameria Major 1 adds 20%.
-        Equal<long?>(1, Plan(90, cycle).Gathering!.CyclesRequired);
-        Equal<long?>(2, Plan(91, cycle).Gathering!.CyclesRequired);
+        // Priority retains .20 A and sends .80 into an ordinary draw with .84 fish probability.
+        Equal<long?>(1, Plan(91, cycle).Gathering!.CyclesRequired);
+        Equal<long?>(2, Plan(92, cycle).Gathering!.CyclesRequired);
         Equal<long?>(1, Plan(87, cycle with { PriorityItemId = null }).Gathering!.CyclesRequired);
         Equal<long?>(2, Plan(88, cycle with { PriorityItemId = null }).Gathering!.CyclesRequired);
         var converted = cycle with { Rates = rates with { RawJunkConversion = 13.8 } };
-        Equal<long?>(1, Plan(99, converted).Gathering!.CyclesRequired); // Converted Junk is 69 GP without doubling.
-        Equal<long?>(2, Plan(100, converted).Gathering!.CyclesRequired);
-        Equal<long?>(null, Plan(99, converted with { Rates = rates with { RawJunkConversion = 13.9 } }).Gathering!.CyclesRequired);
+        Equal<long?>(1, Plan(107, converted).Gathering!.CyclesRequired);
+        Equal<long?>(2, Plan(108, converted).Gathering!.CyclesRequired);
+        Equal<long?>(1, Plan(107, converted with { Rates = rates with { RawJunkConversion = 13.9 } }).Gathering!.CyclesRequired);
     }
 
     private static void FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables()
@@ -3781,9 +3781,9 @@ internal static partial class ProductionChainTests
             var mackerel = Child(plan, fish);
             Equal<decimal?>(2_751, mackerel.RequiredQuantity);
             Equal<decimal?>(2_719, mackerel.ShortageQuantity);
-            var casts = model == CalculationModel.NoPreservationOrDoubling ? 2_909 : 2_328;
+            var casts = model == CalculationModel.NoPreservationOrDoubling ? 2_905 : 2_325;
             Equal(new GatheringActivityEstimate("Windswept Shores", casts), mackerel.Gathering);
-            var chance = .92 * (1 + .08 * .20);
+            var chance = .92 + .08 * .20;
             var expectedCasts = model == CalculationModel.NoPreservationOrDoubling ? 2719 / chance
                 : (2719 / 1.25 + .25 / (1.25 * 1.25)) / chance;
             Equal(true, Math.Abs(plan.PreparationDuration!.Value.TotalMilliseconds - expectedCasts * 3_325) < .001);
@@ -3928,6 +3928,52 @@ internal static partial class ProductionChainTests
             FishingUnlockXp = xp
         };
 
+    private static void LockedAcquisitionPrefersRecursiveBasicSnare()
+    {
+        var crafting = Gate("Crafting", 3);
+        var (snare, _) = Recipe("Basic Snare", "Snare", 1, [new("Stick", 2), new("String", 3), new("Stone", 1)],
+            interval: 2_000, unlocked: false);
+        var (thread, _) = Recipe("Spin String", "String", 3, [new("Flax", 1)], interval: 2_000, unlocked: false);
+        snare = snare with { Requirements = new(false, [crafting]) };
+        thread = thread with { Requirements = new(false, [crafting]) };
+        var flax = new GatheringActivitySnapshot("Flax Bush", "Flax", false, 1_000, 1, 1, 0, new WoodcuttingCycle(1, 0, 0, 0))
+            { Prerequisites = [Gate("Woodcutting", 5)], UsesBaseStats = true };
+        var hunter = new GatheringActivitySnapshot("Hunter", "Snare", false, 100_000, 1, 1, 0, new WoodcuttingCycle(1, 0, 0, 0))
+            { Prerequisites = [Gate("Thieving", 94), Gate("Hunting", 80)] };
+        ProductionChainNode Plan(GatheringActivitySnapshot flaxSource) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(
+            new("Snare", 46), Inventory(("Stick", 92), ("Stone", 46)), [], [snare, thread], [hunter, flaxSource])).Expected;
+
+        Equal("Hunter", Plan(flax with { RawHitInterval = null, EffectiveYield = null }).Gathering!.ActivityId);
+        var result = Plan(flax);
+        Equal("Basic Snare", result.RecipeId);
+        Equal("Spin String", Child(result, "String").RecipeId);
+        Equal("Flax Bush", Child(Child(result, "String"), "Flax").Gathering!.ActivityId);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(230), result.TotalDuration);
+        Equal<TimeSpan?>(null, result.UnlockDuration);
+
+        var sticks = flax with
+        {
+            ItemId = "Stick", EffectiveYield = null, DoublableYield = null, IsIncidental = true,
+            Cycle = new WoodcuttingCycle(2, 0, 0, 0)
+                { Rewards = new(0, [new("Stick", GatheringRewardCadence.OnHit, 1, .25, 0)]) }
+        };
+        var combat = new Dictionary<string, string> { ["Stick"] = "Combat · Golbin Scout (Golbin Forest)" };
+        var fresh = new ProductionPlanRequest(new("Snare", 46), Inventory(("Stone", 46)), [], [snare, thread], [hunter, flax, sticks],
+            accessibleUntimedSources: combat);
+        var crafted = ProductionChainCalculator.Calculate(fresh).Expected;
+        Equal("Basic Snare", crafted.RecipeId);
+        Equal("Flax Bush", Child(crafted, "Stick").Gathering!.ActivityId);
+        Equal<decimal?>(92, Child(crafted, "Stick").RequiredQuantity);
+        Equal<decimal?>(138, Child(crafted, "String").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(598), crafted.TotalDuration);
+        var direct = ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Stick", 92),
+            fresh.Inventory, [], [], [sticks], accessibleUntimedSources: combat)).Expected;
+        Equal(combat["Stick"], direct.UntimedAcquisitionSource);
+
+        static RecipeRequirement Gate(string skill, int level) => new($"{skill} {level}", false, false, skill)
+            { ConjunctiveMinimumLevel = level, ConditionIdentity = new("Level", skill, "Experience", Value: level) };
+    }
+
     private static void LockedAcquisitionPrefersTunaRunToSunlitStretch()
     {
         const string tuna = "RawTuna";
@@ -3938,7 +3984,7 @@ internal static partial class ProductionChainTests
             { IsAvailable = false, Prerequisites = [FishingGate(82)] };
         var result = CalculateWithGathering(tuna, 3_256, Inventory(), [sunlit, tunaRun]).Expected;
         Equal("TunaRun", result.Gathering!.ActivityId);
-        Equal<long?>(3_142, result.Gathering.CyclesRequired);
+        Equal<long?>(3_118, result.Gathering.CyclesRequired);
         Equal(true, result.IsLocked && result.UnlockDuration is null);
         Equal(true, result.UnlockTimingExclusion?.Contains("unlock requirements") == true);
 
@@ -6048,13 +6094,22 @@ internal static partial class ProductionChainTests
         { Identity = new("Fishing", "Fishing", "Spot"), IsObjectiveOnly = true };
         var target = new GatheringObjectiveTarget("Fishing", "Spot", 9);
         ProductionChainNode Plan(FishingCycle cycle) => ProductionChainCalculator.Calculate(target, activity with { Cycle = cycle }, Inventory()).Expected;
-        Equal<long?>(12, Plan(fishing).Gathering!.CyclesRequired); // .5 + .5 * .5
-        Equal<long?>(16, Plan(fishing with { PriorityItemId = "A" }).Gathering!.CyclesRequired); // .125 + .875 * .5
+        Equal<long?>(9, Plan(fishing).Gathering!.CyclesRequired); // Every Junk roll is converted to a fish.
+        Equal<long?>(9, Plan(fishing with { PriorityItemId = "A" }).Gathering!.CyclesRequired);
         var baited = fishing with { Rates = new(1_000, 1_000, 1, null), Bait = new("Bait", 3, 1, fishing.Rates) };
         var plan = Plan(baited);
-        Equal<long?>(11, plan.Gathering!.CyclesRequired);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(19), plan.ProductionDuration);
+        Equal<long?>(9, plan.Gathering!.CyclesRequired);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(15), plan.ProductionDuration);
         Equal<decimal?>(3, Child(plan, "Bait").RequiredQuantity);
+        var preserved = Plan(baited with { Bait = baited.Bait! with { Preservation = .5 } });
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(12), preserved.ProductionDuration);
+        Equal<decimal?>(3, Child(preserved, "Bait").RequiredQuantity);
+        Equal(true, preserved.Gathering!.IsApproximate);
+        var noContinuation = baited with
+        {
+            Bait = baited.Bait! with { Stock = 5, Preservation = .5, UnbaitedRates = new(1_000, 1_000, 0, 0, 1, 0) }
+        };
+        Equal<long?>(null, Plan(noContinuation).Gathering!.CyclesRequired);
         Equal<long?>(null, Plan(baited with { Bait = new("Bait", 3) }).Gathering!.CyclesRequired);
     }
 
@@ -7526,6 +7581,10 @@ internal static partial class ProductionChainTests
         Equal(12d, plan.Experience["Jumping"]);
         Equal(2d, plan.Experience["Evading"]);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2.92), plan.ExpectedDuration);
+        var flat = obstacle with { Native = obstacle.Native with { Interval = 971 }, FlatInterval = 1.5, BaseIntervalPercent = -.03 };
+        var tickPath = path with { Obstacles = [flat], TickInterval = 1000d / 60 };
+        var tickPlan = AgilityProgression.Forecast(tickPath, new Dictionary<string, int> { ["Jumping"] = 2 });
+        Equal<TimeSpan?>(TimeSpan.FromTicks(19_333_334), tickPlan.ExpectedDuration);
         var blocked = path with { Requirements = [[new(false, true, "Agility", 1), new(false, false)]] };
         Equal<TimeSpan?>(null, AgilityProgression.Forecast(blocked, new Dictionary<string, int> { ["Jumping"] = 3 }).ExpectedDuration);
     }

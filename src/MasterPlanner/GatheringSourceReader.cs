@@ -84,7 +84,10 @@ internal static partial class GatheringSourceReader
             with { IsQuestOnly = ArtisanRecipeReader.HasQuestRequirements(groups) };
         if (source.IsQuestOnly || !includeTiming)
             return source;
-        var stats = tree?.Stats;
+        // Locked wrappers can exist before effective stats and reward nodes are initialized.
+        var stats = source.IsAvailable || tree?.Stats is
+            { Interval.Value: > 0, ProductQuantity.Value: > 0, MaxHealth.Value: > 0,
+                OnHitItemChances: not null, OnCutItemChances: not null } ? tree?.Stats : null;
         var rewards = includeRewards && (stats is not null || !source.IsAvailable)
             ? ReadWoodcuttingRewards(recipe, tree, stats) : null;
         if (stats is null)
@@ -383,7 +386,8 @@ internal static partial class GatheringSourceReader
             FishingBaitSupply? baitSupply = null;
             if (baitComponent?.SelectedBait is { } item && baitComponent.Inventory.GetQuantity(item) is > 0 and var stock &&
                 component is not null && stats is not null)
-                baitSupply = new(item.Id, stock, 1, FishingBaitReader.WithoutBait(component, recipe, stats, baitComponent, item, rates));
+                baitSupply = new(item.Id, stock, 1, FishingBaitReader.WithoutBait(component, recipe, stats, baitComponent, item, rates),
+                    FishingBaitReader.Total(baitComponent.Stats?.PreservationChance));
             var cycle = new FishingCycle(rates, Array.AsReadOnly(catches))
             {
                 PriorityItemId = wrapper?.PriorityProduct?.Id,

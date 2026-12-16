@@ -59,7 +59,16 @@ internal static class EquipmentLootReader
                 }
             }
 
-            if (directSourcesOnly || area is not Dungeon chestDungeon)
+            if (area is not Dungeon chestDungeon)
+                continue;
+            foreach (var reward in DroppedItems(chestDungeon.Rewards))
+            {
+                if (!equipmentOnly || IsEquipment(reward))
+                    Add(reward.Id, new($"completion:{area.Id}", area.DisplayName.Text, area.DisplayName.Text,
+                        EquipmentLoot.Unit.DungeonCompletion, directSourcesOnly ? null : DropProbability(chestDungeon.Rewards, reward.Id),
+                        [area.UnlockRequirements, area.DisplayRequirements], Portrait: reward.Icon));
+            }
+            if (directSourcesOnly)
                 continue;
             foreach (var chest in DroppedItems(chestDungeon.Rewards))
             {
