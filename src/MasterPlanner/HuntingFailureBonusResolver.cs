@@ -12,7 +12,7 @@ internal static class HuntingFailureBonusResolver
         total ?? (sourceCount == 0 ? 0d : null);
 
     public static (double? Value, string? Reason) FreshChance(
-        double? activeChance, double baseChance, double? flatTotal, int failures, double failureBonus)
+        double? activeChance, double baseChance, double? flatTotal, int failures, double failureBonus, double? increasedTotal = 0)
     {
         if (activeChance is not (>= 0 and <= 1))
             return (null, "Effective trapping success chance during the failure streak is missing or invalid.");
@@ -21,14 +21,14 @@ internal static class HuntingFailureBonusResolver
 
         const double tolerance = 1e-9;
         var streakBonus = failures * failureBonus;
-        if (flatTotal is { } flat)
+        if (flatTotal is { } flat && increasedTotal is { } increased)
         {
             // Resolve accepted only an attributable flat bonus with no increased-chance interaction.
             // Subtract from the modifier total before clamping, including when the active chance is capped.
-            var unclamped = baseChance + flat;
+            var unclamped = baseChance + flat + baseChance * increased;
             if (!double.IsFinite(unclamped) || Math.Abs(Math.Clamp(unclamped, 0, 1) - activeChance.Value) > tolerance)
                 return (null, "Trapping success chance during the failure streak does not match its native modifier totals.");
-            return (Math.Clamp(baseChance + (flat - streakBonus), 0, 1), null);
+            return (Math.Clamp(unclamped - streakBonus, 0, 1), null);
         }
 
         if (activeChance.Value > tolerance && activeChance.Value < 1 - tolerance)
@@ -60,7 +60,7 @@ internal static class HuntingFailureBonusResolver
 
         return ReadTotal(increasedTotal, increasedSourceCount) switch
         {
-            0 => (increment, null),
+            double total when double.IsFinite(total) => (increment, null),
             null => (null, "Increased trapping success chance and its modifier sources are unreadable."),
             _ => (null, "The interaction between increased trapping success chance and the flat failure bonus is unverified.")
         };

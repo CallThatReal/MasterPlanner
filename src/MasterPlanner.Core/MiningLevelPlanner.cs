@@ -12,10 +12,20 @@ public static partial class ProductionChainCalculator
 {
     public sealed record MiningLevelStats(double? Interval, MiningCycle Cycle);
     public sealed record MiningLevelRoute(TimeSpan Duration, IReadOnlyList<TrainingStep<double>> Steps,
-        IReadOnlyDictionary<string, MiningLogEstimate> Logs);
+        IReadOnlyDictionary<string, MiningLogEstimate> Logs)
+    {
+        internal IReadOnlyDictionary<string, double> FiniteSpent { get; init; } = new Dictionary<string, double>();
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public TimeSpan Preparation { get; init; }
+    }
     private sealed record MiningTrainingState(double Xp, double Milliseconds,
         IReadOnlyList<TrainingStep<double>> Steps, IReadOnlyDictionary<string, double> LogHits,
-        IReadOnlyDictionary<string, double> ConsumableActions);
+        IReadOnlyDictionary<string, double> ConsumableActions)
+    {
+        public IReadOnlyDictionary<string, double> FiniteSpent { get; init; } = new Dictionary<string, double>();
+        public IReadOnlyDictionary<string, double> Prospecting { get; init; } = new Dictionary<string, double>();
+        public double? PendingInterval { get; init; }
+    }
 
     public static bool IsMiningLevelObjective(int level) => level is 10 or 30 or 60 or 80 or 92 or 99;
 
@@ -82,33 +92,43 @@ public static partial class ProductionChainCalculator
                 var boundary = nextUnlock ?? target;
                 foreach (var method in methods)
                 {
-                    if (nextUnlock is null && method.At(state.Xp).Effective.Cycle.SightingsLogs is null ||
-                        !(method.UnlockXp <= state.Xp) || ++probes > probeLimit)
+                    if (!(method.UnlockXp <= state.Xp) || probes >= probeLimit)
                         continue;
-                    if ((Advance(state, method, boundary, assumeUnlocked: false) ?? FundedLogPrefix(state, method, boundary)) is not { } next ||
-                        next.Milliseconds >= (best?.Milliseconds ?? double.PositiveInfinity))
-                        continue;
-                    if (next.Xp >= target)
-                        Consider(next);
-                    else
-                    {
-                        foreach (var finish in methods)
-                        {
-                            if (++probes > probeLimit)
-                                break;
-                            Consider(Finish(next, finish));
-                        }
-                        queue.Enqueue(next, (next.Milliseconds, order++));
-                    }
+                    var cycle = method.At(state.Xp).Effective.Cycle;
+                    var hasDepletion = cycle.FiniteSupplies is { } finite
+                        ? finite.Supplies.Any(supply => supply.Preservation < 1 && supply.Equipped > state.FiniteSpent.GetValueOrDefault(supply.ItemId))
+                        : cycle.Consumable is { Depleted: not null } effect &&
+                            effect.CoveredActions(false) > state.ConsumableActions.GetValueOrDefault(effect.ItemId);
+                    if (hasDepletion && ++probes <= probeLimit)
+                        TryContinue(Advance(state, method, boundary, assumeUnlocked: false, stopAtDepletion: true));
+                    if ((nextUnlock is not null || cycle.SightingsLogs is not null) && ++probes <= probeLimit)
+                        TryContinue(Advance(state, method, boundary, assumeUnlocked: false) ?? FundedLogPrefix(state, method, boundary));
                 }
             }
-        }
 
+            void TryContinue(MiningTrainingState? next)
+            {
+                if (next is null || next.Milliseconds >= (best?.Milliseconds ?? double.PositiveInfinity))
+                    return;
+                if (next.Xp >= target)
+                {
+                    Consider(next);
+                    return;
+                }
+                foreach (var finish in methods)
+                {
+                    if (++probes > probeLimit)
+                        break;
+                    Consider(Finish(next, finish));
+                }
+                queue.Enqueue(next, (next.Milliseconds, order++));
+            }
+        }
         if (best is not { } route || route.Milliseconds * TimeSpan.TicksPerMillisecond >= long.MaxValue)
             return null;
         var supplies = route.LogHits.ToDictionary(entry => entry.Key, entry => Supply(knownLogs[entry.Key], entry.Value));
         return new(TimeSpan.FromTicks((long)Math.Ceiling(route.Milliseconds * TimeSpan.TicksPerMillisecond)),
-            route.Steps, supplies);
+            route.Steps, supplies) { FiniteSpent = route.FiniteSpent };
 
         void Consider(MiningTrainingState? candidate)
         {
@@ -155,7 +175,7 @@ public static partial class ProductionChainCalculator
         }
 
         MiningTrainingState? Advance(MiningTrainingState state, ProgressionMethod<MiningLevelStats> method,
-            double boundary, bool assumeUnlocked)
+            double boundary, bool assumeUnlocked, bool stopAtDepletion = false)
         {
             if (!assumeUnlocked && !(method.UnlockXp <= state.Xp))
                 return null;
@@ -171,13 +191,41 @@ public static partial class ProductionChainCalculator
             var (breaks, totalHits, end) = native;
             var milliseconds = totalHits * interval.Value;
             var consumableActions = state.ConsumableActions;
-            if (rock.Consumable is { } consumable)
+            var finiteSpent = state.FiniteSpent;
+            var prospecting = state.Prospecting;
+            double? pendingInterval = null;
+            if (rock.FiniteSupplies is { } finite)
+            {
+                var sameRock = state.Steps.LastOrDefault().ActivityId == method.ActivityId;
+                var startProgress = prospecting.TryGetValue(method.ActivityId, out var carried) ? carried : rock.InitialProspecting;
+                var forecast = MiningTimeline.Forecast(finite, boundary - state.Xp, startProgress,
+                    sameRock ? state.PendingInterval : null,
+                    (stats, remaining) => Train(stats.Cycle, stats.BreakXp, 0, remaining) is { } goal
+                        ? new(goal.Hits, goal.Breaks, goal.EndXp, stats.Cycle.RawMinimumProspecting) : null,
+                    stats => stats.Cycle.RawShatterChance is >= 0 and <= 1 and var shatter
+                        ? (0, stats.BreakXp * (1 + shatter)) : null, false, false, token, finiteSpent,
+                    logs: rock.SightingsLogs, logHitsBefore: rock.SightingsLogs is { } log ? state.LogHits.GetValueOrDefault(log.ItemId) : 0,
+                    stopAtDepletion: stopAtDepletion);
+                if (forecast is null) return null;
+                breaks = forecast.Breaks;
+                totalHits = forecast.Hits;
+                milliseconds = forecast.Milliseconds;
+                end = state.Xp + forecast.Credit;
+                var spent = new Dictionary<string, double>(finiteSpent);
+                foreach (var entry in forecast.Spent) spent[entry.Key] = spent.GetValueOrDefault(entry.Key) + entry.Value;
+                finiteSpent = spent;
+                prospecting = new Dictionary<string, double>(prospecting) { [method.ActivityId] = forecast.Prospecting };
+                pendingInterval = forecast.PendingInterval;
+            }
+            else if (rock.Consumable is { } consumable)
             {
                 var used = consumableActions.GetValueOrDefault(consumable.ItemId);
                 var needed = consumable.ConsumedOnBreak ? breaks : totalHits;
                 if (consumable.Depleted is { } ordinary)
                 {
                     var remaining = Math.Max(0, consumable.CoveredActions(false) - used);
+                    if (stopAtDepletion && (remaining < 1 || needed <= remaining))
+                        return null;
                     if (needed > remaining)
                     {
                         var phase = remaining >= 1 ? MiningTimeline.Depletion(rock, consumable, false, false, remaining) :
@@ -185,7 +233,7 @@ public static partial class ProductionChainCalculator
                         if (phase is not { } boosted || rock.RawShatterChance is not { } shatter)
                             return null;
                         var intermediate = state.Xp + profile.XpPerAction * (1 + shatter) * boosted.Breaks;
-                        if (intermediate < boundary)
+                        if (!stopAtDepletion && intermediate < boundary)
                         {
                             var tail = ordinary.Cycle with { InitialProspecting = boosted.Prospecting };
                             if (Train(tail, ordinary.BreakXp, intermediate, boundary) is not { } unassisted)
@@ -235,8 +283,11 @@ public static partial class ProductionChainCalculator
                 logHits = new Dictionary<string, double>(logHits) { [logs.ItemId] = accumulated };
             }
             end = Math.Min(cap, end);
+            if (stopAtDepletion && end <= state.Xp)
+                return null;
             var step = new TrainingStep<double>(method.ActivityId, breaks, state.Xp, end) { Materials = materials };
-            return new(end, state.Milliseconds + milliseconds, [.. state.Steps, step], logHits, consumableActions);
+            return new(end, state.Milliseconds + milliseconds, [.. state.Steps, step], logHits, consumableActions)
+            { FiniteSpent = finiteSpent, Prospecting = prospecting, PendingInterval = pendingInterval };
         }
 
         (double Breaks, double Hits, double EndXp)? Train(MiningCycle rock, double award, double xp, double boundary)

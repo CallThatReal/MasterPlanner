@@ -35,7 +35,7 @@ internal static class ProductionPlanRequestReader
         UpgradeRouteSelection? upgradeRoutes = null, IReadOnlyList<ArtisanRecipe>? objectiveRecipes = null,
         IEnumerable<string>? additionalAcquisitionItems = null, IEnumerable<string>? additionalCurrencies = null,
         IEnumerable<ProductionTarget>? alternativeTargets = null,
-        (string SkillId, LevelSupplySnapshot Supplies)? levelSupplies = null)
+        (string SkillId, LevelSupplySnapshot Supplies)? levelSupplies = null, bool huntingPreparation = false)
     {
         if (GameAccess.IsComputingOffline || game is not { IsSaveLoaded: true })
             yield break;
@@ -68,8 +68,13 @@ internal static class ProductionPlanRequestReader
             .Where(candidate => candidate.SourceRecipeId is not null)
             .ToLookup(candidate => candidate.SourceRecipeId!, StringComparer.Ordinal);
         var recipes = new List<EffectiveArtisanRecipeSnapshot>();
-        foreach (var recipe in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true, levelSkillId: levelSupplies?.SkillId)
-            .Concat(ReadCooking(game, cookingTargets)))
+        var optimizeSmithing = (alternativeTargets ?? []).Prepend(target).Any(candidate => candidate.SourceSkillId == "MelvorBase:Smithing") ||
+            levelSupplies?.SkillId == "MelvorBase:Smithing";
+        var optimizeCrafting = (alternativeTargets ?? []).Prepend(target).Any(candidate => candidate.SourceSkillId is "MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore") ||
+            levelSupplies?.SkillId is "MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore";
+        foreach (var recipe in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true, levelSkillId: levelSupplies?.SkillId,
+                includeSmithingOptimization: optimizeSmithing, includeCraftingOptimization: optimizeCrafting)
+            .Concat(ReadCooking(game, cookingTargets, target.SourceSkillId == "MelvorBase:Thieving")))
         {
             recipes.Add(levelSupplies is { } level && recipe.EntityId == level.SkillId && recipe.Stats is { } stats
                 ? recipe with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe);
@@ -84,16 +89,62 @@ internal static class ProductionPlanRequestReader
             millingProducts.UnionWith(recipe.Definition.Products.Select(product => product.ItemId));
             yield return null;
         }
-        foreach (var recipe in ReadHerblore(game).Concat(FiremakingRecipeReader.Read(game)))
+        var optimizeFiremaking = (alternativeTargets ?? []).Prepend(target).Any(candidate =>
+            candidate.SourceSkillId == "MelvorBase:Firemaking");
+        foreach (var recipe in ReadHerblore(game, target.SourceSkillId == "MelvorBase:Herblore" || levelSupplies?.SkillId == "MelvorBase:Herblore").Concat(FiremakingRecipeReader.Read(game, optimizeFiremaking)))
         {
             definitions.Add(recipe.Definition);
             recipes.Add(levelSupplies is { } level && recipe.Effective.EntityId == level.SkillId && recipe.Effective.Stats is { } stats
                 ? recipe.Effective with { Stats = level.Supplies.WithCapturedQuantities(stats) } : recipe.Effective);
             yield return null;
         }
+        ProductionChainCalculator.ProductionDependencies? recursiveDependencies = null;
+        if (levelSupplies is null && target.SourceRecipeId is not null)
+            foreach (var step in ProductionChainCalculator.ScanDependencies(
+                (alternativeTargets ?? []).Prepend(target), [], [], definitions, recipes, [], [], null))
+            {
+                recursiveDependencies = step;
+                yield return null;
+            }
+        var recursiveProducts = recursiveDependencies?.Items;
+        if (recursiveDependencies?.Recipes is { Count: > 0 } reachable)
+        {
+            var pendingProfiles = recipes.Where(row => reachable.Contains(row.RecipeId) &&
+                    row.Stats is { SmithingOptimization: null } && row.Stats.Cooking?.Optimization is null)
+                .Select(row => row.RecipeId).ToHashSet(StringComparer.Ordinal);
+            var indices = recipes.Select((recipe, index) => (recipe, index)).Where(entry => pendingProfiles.Contains(entry.recipe.RecipeId))
+                .ToLookup(entry => (entry.recipe.EntityId, entry.recipe.RecipeId), entry => entry.index);
+            foreach (var effective in EffectiveArtisanRecipeReader.Enumerate(game, excludeQuestRoutes: true,
+                    includeSmithingOptimization: true, includeCraftingOptimization: true, recipeIds: pendingProfiles)
+                .Concat(ReadCooking(game, cookingTargets, false, pendingProfiles))
+                .Concat(ReadHerblore(game, true, pendingProfiles).Select(row => row.Effective)))
+            {
+                if (effective.Stats is { SmithingOptimization: not null } || effective.Stats?.Cooking?.Optimization is not null)
+                    foreach (var index in indices[(effective.EntityId, effective.RecipeId)])
+                        recipes[index] = effective;
+                yield return null;
+            }
+        }
+        if (!optimizeFiremaking && recursiveDependencies?.Recipes is { Count: > 0 } firemakingRecipes &&
+            recipes.Any(row => row.EntityId == "MelvorBase:Firemaking" && firemakingRecipes.Contains(row.RecipeId)))
+        {
+            var indices = recipes.Select((recipe, index) => (recipe, index))
+                .Where(entry => entry.recipe.EntityId == "MelvorBase:Firemaking")
+                .ToDictionary(entry => entry.recipe.RecipeId, entry => entry.index, StringComparer.Ordinal);
+            foreach (var (definition, effective) in FiremakingRecipeReader.Read(game, optimize: true, recipeIds: firemakingRecipes))
+            {
+                if ((!definition.IsFiremakingEventAcquisition || firemakingRecipes.Contains(effective.RecipeId)) &&
+                    effective.Stats?.SmithingOptimization?.Firemaking is { EventItem: null or "MelvorBase:Firefly" } &&
+                    indices.TryGetValue(effective.RecipeId, out var index))
+                    recipes[index] = effective;
+                yield return null;
+            }
+        }
         var gathering = new List<GatheringActivitySnapshot>();
-        foreach (var activity in GatheringSourceReader.Read(game, includeHuntingSetups: true)
-            .Concat(game.Entities.GetAllObjects().OfType<ThievingEntity>().SelectMany(ThievingReader.ReadAcquisition)))
+        foreach (var activity in GatheringSourceReader.Read(game, includeHuntingSetups: true, huntingPreparation: huntingPreparation,
+                runitePilot: target.SourceSkillId == "MelvorBase:Smithing",
+                rabbitPilot: target.SourceSkillId == "MelvorBase:Cooking" && cookingTargets.Count > 0, recursiveProducts: recursiveProducts)
+            .Concat(game.Entities.GetAllObjects().OfType<ThievingEntity>().SelectMany(skill => ThievingReader.ReadAcquisition(skill, target.SourceSkillId == "MelvorBase:Thieving", game, recursiveProducts))))
         {
             gathering.Add(activity);
             yield return null;
@@ -105,13 +156,32 @@ internal static class ProductionPlanRequestReader
             yield return null;
         }
         var definitionUnavailable = artisan is null && cooking is null && definitions.Count == 0;
-        var cookingSupplies = recipes.Where(row => row.RecipeId == target.SourceRecipeId ||
-                alternativeTargets?.Any(alternative => alternative.SourceRecipeId == row.RecipeId) == true)
-            .SelectMany(row => row.Stats?.Cooking?.Optimization?.Options ?? []).Select(option => option.Id)
+        var cookingSupplies = recipes.SelectMany(row => row.Stats?.Cooking?.Optimization?.Options ?? []).Select(option => option.Id)
             .Concat(additionalAcquisitionItems?.Where(id => id == ProductionChainCalculator.CookingMitts ||
                 ProductionChainCalculator.IsCookingPotion(id)) ?? []).Distinct().ToArray();
-        var farmingHerbs = target.SourceSkillId == "MelvorBase:Herblore" ||
-            cookingSupplies.Any(ProductionChainCalculator.IsCookingPotion) ? FarmingHerbReader.Read(game) : null;
+        var recursiveSupplies = gathering.SelectMany(source => source.Cycle switch
+        {
+            MiningCycle { Optimization: { } profile } => profile.Options.Select(supply => supply.ItemId)
+                .Where(ProductionChainCalculator.IsMiningPotion),
+            HuntingCycle { Optimization: { } profile } => profile.Options.Select(supply => supply.ItemId),
+            WoodcuttingCycle { Optimization: { } profile } => profile.Options.Select(supply => supply.ItemId),
+            FishingCycle { Optimization: { } profile } => profile.Options.Select(supply => supply.ItemId),
+            ThievingCycle { Training.Optimization: { } profile } => profile.Options.Select(supply => supply.Supply.Id),
+            _ => []
+        });
+        if (target.SourceSkillId == "MelvorBase:Thieving")
+            recursiveSupplies = recursiveSupplies.Concat(recipes
+                .SelectMany(row => row.Stats?.Cooking?.Optimization?.Options ?? []).Select(supply => supply.Id));
+        var smithingSupplies = recipes.SelectMany(row => row.Stats?.SmithingOptimization?.Potions ?? []).Select(option => option.Id)
+                .Concat(recipes.SelectMany(row => row.Stats?.SmithingOptimization?.Chisels ?? []).Select(tool => tool.SupplyId))
+                .Concat(recipes.Select(row => row.Stats?.SmithingOptimization?.RuneTool).OfType<RuneOutputSupply>().Select(tool => tool.Id))
+                .Concat(recipes.SelectMany(row => row.Stats?.SmithingOptimization?.Catalysts ?? []).Select(option => option.Supply.Id))
+                .Concat(recipes.SelectMany(row => row.Stats?.SmithingOptimization?.Firemaking?.Options ?? []).Select(option => option.Charge.ItemId))
+                .Concat(recipes.Any(row => row.Stats?.SmithingOptimization?.Scarstone is not null) ? [SmithingScarstoneSupply.ItemId] : [])
+                .Distinct().ToArray();
+        var farmingHerbs = target.SourceSkillId is "MelvorBase:Herblore" or "MelvorBase:Astrology" or "MelvorBase:Mining" or "MelvorBase:Woodcutting" or "MelvorBase:Fishing" or "MelvorBase:Thieving" or "MelvorBase:Agility" ||
+            cookingSupplies.Any(ProductionChainCalculator.IsCookingPotion) || smithingSupplies.Any(ProductionChainCalculator.IsSmithingPotion) || optimizeCrafting || optimizeFiremaking
+            ? FarmingHerbReader.Read(game) : null;
         // Base outputs alone cannot establish the candidate set. Discover effective outputs before narrowing.
         ProductionChainCalculator.ProductionDependencies? dependencies = null;
         if (!definitionUnavailable && upgrades is null && upgradeRoutes is null &&
@@ -119,7 +189,7 @@ internal static class ProductionPlanRequestReader
             (objectiveRecipes is null || alternativeTargets is not null))
         {
             foreach (var step in ProductionChainCalculator.ScanDependencies((alternativeTargets ?? []).Prepend(target),
-                (additionalAcquisitionItems ?? []).Concat(cookingSupplies), additionalCurrencies ?? [],
+                (additionalAcquisitionItems ?? []).Concat(cookingSupplies).Concat(smithingSupplies).Concat(recursiveSupplies), additionalCurrencies ?? [],
                 definitions, recipes, gathering, shop, farmingHerbs))
             {
                 dependencies = step;
@@ -145,7 +215,11 @@ internal static class ProductionPlanRequestReader
                 var items = game.Data.GetDataRegistryOutput<Item>();
                 var currencies = game.Data.GetDataRegistryOutput<Currency>();
                 var compostItems = farmingHerbs?.Patches.Select(patch => patch.SelectedCompostItemId).OfType<string>() ?? [];
-                foreach (var id in dependencies.Items.Concat(farmingHerbs?.SeedItems ?? []).Concat(compostItems).Distinct(StringComparer.Ordinal))
+                // Arena tickets are budgeted from bank stock without resolving ticket acquisition.
+                var balanceOnlyItems = target.SourceSkillId == "MelvorBase:Agility"
+                    ? new[] { AgilityProgressionReader.ArenaTicketId } : Array.Empty<string>();
+                foreach (var id in dependencies.Items.Concat(farmingHerbs?.SeedItems ?? []).Concat(compostItems)
+                    .Concat(balanceOnlyItems).Distinct(StringComparer.Ordinal))
                 {
                     if (items?.TryGetObjectById(id, out var item) == true)
                         itemBalances.Add(id, bank.Inventory.GetQuantity(item));
@@ -200,7 +274,7 @@ internal static class ProductionPlanRequestReader
     }
 
     internal static IEnumerable<(ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Effective)> ReadHerblore(
-        Game game)
+        Game game, bool optimize = false, IReadOnlySet<string>? recipeIds = null)
     {
         foreach (var entity in game.Entities.GetAllObjects())
         foreach (var herblore in entity.Components.Values.OfType<HerbloreActionComponent>())
@@ -209,7 +283,7 @@ internal static class ProductionPlanRequestReader
             var running = herblore.IsStarted ? herblore.CreatingRecipe : null;
             foreach (var recipe in herblore.Config.Recipes)
             {
-                if (ArtisanRecipeReader.HasQuestRequirements(recipe))
+                if (recipeIds is not null && !recipeIds.Contains(recipe.Id) || ArtisanRecipeReader.HasQuestRequirements(recipe))
                     continue;
                 var definition = new ArtisanRecipeSnapshot(recipe.Id, recipe.DisplayName.Text,
                     Array.AsReadOnly(recipe.Ingredients.Items.Select(ArtisanRecipeReader.ReadItem).ToArray()),
@@ -242,7 +316,11 @@ internal static class ProductionPlanRequestReader
                             stats.BottlingInterval?.Value)
                     };
                     if (entity is HerbloreEntity skill)
+                    {
                         effective = HerblorePotionReader.Read(skill, recipe, stats, effective);
+                        if (optimize)
+                            effective = HerblorePotionReader.ReadOptimization(game, skill, recipe, stats, effective);
+                    }
                 }
 
                 yield return (definition, new EffectiveArtisanRecipeSnapshot(entity.Id, recipe.Id,
@@ -360,6 +438,11 @@ internal static class ProductionPlanRequestReader
         }
     }
 
+    internal static long? ReadItemBalance(Game game, string id) =>
+        game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) && entity is BankEntity bank &&
+        game.Data.GetDataRegistryOutput<Item>()?.TryGetObjectById(id, out var item) == true
+            ? bank.Inventory.GetQuantity(item) : null;
+
     internal static ProductionInventory ReadInventory(Game game)
     {
         if (!game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) || entity is not BankEntity bank)
@@ -376,7 +459,8 @@ internal static class ProductionPlanRequestReader
         return new ProductionInventory(null, currencyBalances: currencies, itemBalances: items);
     }
 
-    private static IEnumerable<EffectiveArtisanRecipeSnapshot> ReadCooking(Game game, ILookup<string, ProductionTarget> optionalTargets)
+    private static IEnumerable<EffectiveArtisanRecipeSnapshot> ReadCooking(Game game, ILookup<string, ProductionTarget> optionalTargets, bool sushiPilot,
+        IReadOnlySet<string>? recipeIds = null)
     {
         foreach (var entity in game.Entities.GetAllObjects())
         foreach (var cooking in entity.Components.Values.OfType<CookingActionComponent>())
@@ -403,7 +487,8 @@ internal static class ProductionPlanRequestReader
                     {
                         Cooking = new CookingOutcomeSnapshot(stats.SuccessChance?.Value, stats.PreservationChanceOnFail?.Total?.Value)
                     };
-                    if (optionalTargets.Contains(recipe.Id) && entity is CookingEntity skill && stats.Proficiency?.Value is >= 0 and var proficiency &&
+                    if ((recipeIds?.Contains(recipe.Id) == true || optionalTargets.Contains(recipe.Id) || sushiPilot &&
+                            products?.Any(product => product.ItemId == "MelvorBase:GlowingSushi") == true) && entity is CookingEntity skill && stats.Proficiency?.Value is >= 0 and var proficiency &&
                         stats.Difficulty?.Value is >= 0 and var difficulty &&
                         stats.SuccessChance?.Value is { } chance &&
                         Math.Abs(chance - ProductionChainCalculator.CookingSuccess(proficiency, difficulty)) < 1e-7)

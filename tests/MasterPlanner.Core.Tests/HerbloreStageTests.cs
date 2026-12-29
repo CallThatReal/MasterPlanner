@@ -34,6 +34,48 @@ internal static partial class ProductionChainTests
         Equal<double?>(80, result.BankedXp);
     }
 
+    private static void HerbloreLevelSizesProductionUnlockFromDependableOutput()
+    {
+        const string skill = "MelvorBase:Herblore";
+        var a = Brew("First", "Vial", 2);
+        var b = Brew("Second", "Vial", 2);
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new("First", "First", 10, 0, a.Wrapper.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new("Second", "Second", 100, 10, b.Wrapper.Stats!, [])
+                { StepArtisan = true, OrdinaryXp = 100, ProducedGates = [new("First", 6)] }
+        ];
+        var request = new ProductionPlanRequest(new("First", 1) { SourceSkillId = skill }, Inventory(("Vial", 4)),
+            [a.Wrapper, b.Wrapper], [a.Definition, b.Definition]) { Model = CalculationModel.NoPreservation };
+        var result = ProductionChainCalculator.ForecastLevel(request, methods, 0, 130, 130)!;
+        Equal(true, result.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual([("First", 3L), ("Second", 1L)]));
+        Equal(0L, result.Steps[1].BrewingSupply!.OpeningCharges);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1450), result.Plan.TotalDuration);
+    }
+
+    private static void HerbloreLevelSwitchesAfterAssistedBatch()
+    {
+        var recipe = Recipe("Assisted", "Potion A", 2, [new("A", 1)]);
+        var steady = Recipe("Steady", "Potion B", 2, [new("B", 1)]);
+        var assistedStats = recipe.Wrapper.Stats! with
+        {
+            Herblore = new(2, 0, 0, 0, 100),
+            HerbloreSupply = new("Potion", 1, 0, new("Potion A", 2, 1), 0, 700)
+        };
+        var steadyStats = steady.Wrapper.Stats! with { Herblore = new(2, 100, 0, 0, 100) };
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new("Assisted", "Potion A", 10, 0, assistedStats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new("Steady", "Potion B", 10, 0, steadyStats, []) { StepArtisan = true, OrdinaryXp = 10 }
+        ];
+        var request = new ProductionPlanRequest(new("Potion A", 1) { SourceSkillId = "MelvorBase:Herblore" },
+            Inventory(("A", 4), ("B", 4)), [], []) { Model = CalculationModel.NoPreservation };
+        var route = ProductionChainCalculator.ForecastLevel(request, methods, 0, 40, 40)!;
+        Equal(true, route.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual([("Assisted", 2L), ("Steady", 2L)]));
+        Equal(1m, route.Steps[0].BrewingSupply!.AssistedTicks);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(500), route.Plan.TotalDuration);
+    }
+
     private static void HerbloreRankingPrefersCompletePreparationAndFiniteBrewing()
     {
         const string skill = "MelvorBase:Herblore";
@@ -58,6 +100,70 @@ internal static partial class ProductionChainTests
         Equal(true, gpRoute.IsRecommended);
     }
 
+    private static void HerbloreCatalystFinalDoseAndIndependentBatchTiming()
+    {
+        var (recipe, wrapper) = Recipe("Brew", "Potion", 6, [new("Vial", 1)]);
+        var (kit, kitWrapper) = Recipe("Kit", "Kit", 1, [new("Potion", 12), new("SecondPotion", 6)]);
+        var (second, secondWrapper) = Recipe("Second", "SecondPotion", 6, [new("Vial", 1)]);
+        EffectiveArtisanRecipeSnapshot Assisted(EffectiveArtisanRecipeSnapshot source, string item) =>
+            source with { Stats = source.Stats! with
+            {
+                RawDoubling = 1,
+                Herblore = new(2, 10, 20, 30, 100),
+                HerbloreSupply = new("PotionSupply", 1, 0, new(item, 5, 1), 1, 20),
+                HerbloreCatalyst = new("Catalyst", 1, 0, 1, 1, 0, 40, 30)
+            } };
+        ProductionChainNode Plan(long quantity, ProductionTargetUnit unit = ProductionTargetUnit.Items, double chance = 1)
+        {
+            var effective = Assisted(wrapper, "Potion");
+            return Budget(new ProductionTarget("Potion", quantity) { SourceRecipeId = recipe.RecipeId, Unit = unit },
+                CalculationModel.Conservative, Inventory(("Vial", 20)), (recipe, effective with
+                { Stats = effective.Stats! with { HerbloreCatalyst = effective.Stats.HerbloreCatalyst! with { TriggerChance = chance } } }));
+        }
+
+        Equal<long?>(1, Plan(12).CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(160), Plan(12).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(450), Plan(18).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(430), Plan(3, ProductionTargetUnit.CompletedCrafts, .1).ProductionDuration);
+        var recursive = Budget(new("Kit", 1), CalculationModel.Conservative, Inventory(("Vial", 20)),
+            (kit, kitWrapper), (recipe, Assisted(wrapper, "Potion")), (second, Assisted(secondWrapper, "SecondPotion")));
+        Equal<long?>(2, Child(recursive, "SecondPotion").CraftsRequired);
+    }
+
+    private static void HerbloreOptimizerCreditsSequentialBrewingAndPreparationXp()
+    {
+        const string skill = "MelvorBase:Herblore";
+        const string potionId = "Boost";
+        const string catalystId = "Catalyst";
+        var (boost, makeBoost) = Recipe("BoostRecipe", potionId, 2, [new("Vial", 1)]);
+        var (finish, makeFinish) = Recipe("FinishRecipe", "Finish", 2, [new("Vial", 1)]);
+        var option = new ProductionChainCalculator.SmithingStepSupply(potionId, 0, 0, 0)
+            { BrewingPotion = new(4, 0), OrdinaryProduct = new(potionId, 2, 1) };
+        var catalyst = new HerbloreCatalystOption(new(catalystId, 0, 0, 1, 1, 0, 0, 0), 0, 0);
+        var profile = new SmithingOptimizationProfile([option], null)
+            { Crafting = true, Herblore = true, Catalysts = [catalyst] };
+        var brewStats = makeBoost.Stats! with { Herblore = new(10, 0, 0, 0, 100), SmithingOptimization = profile };
+        var finishStats = makeFinish.Stats! with { Herblore = new(10, 0, 0, 0, 100_000), SmithingOptimization = profile };
+        var target = new ProductionTarget(potionId, 20) { SourceSkillId = skill, SourceRecipeId = boost.RecipeId };
+        var request = new ProductionPlanRequest(target, Inventory(("Vial", 50), (catalystId, 1)),
+            [makeBoost with { EntityId = skill, Stats = brewStats }, makeFinish with { EntityId = skill, Stats = finishStats }],
+            [boost with { SkillId = skill }, finish with { SkillId = skill }]) { Model = CalculationModel.Expected };
+        var baseline = TimeSpan.FromSeconds(1);
+        var plan = ProductionChainCalculator.Calculate(request).Expected;
+        Equal(true, plan.TotalDuration < baseline);
+        Equal(true, Child(plan, potionId).ShortageQuantity > 0);
+        Equal<decimal?>(20, plan.RequiredQuantity);
+
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new(finish.RecipeId, "Finish", 10, 0, finishStats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new(boost.RecipeId, potionId, 10, 0, brewStats, []) { StepArtisan = true, OrdinaryXp = 10 }
+        ];
+        var level = ProductionChainCalculator.ForecastLevel(request, methods, 0, 10, 100, finish.RecipeId)!;
+        Equal(0L, level.Steps.Sum(step => step.Actions));
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(100), level.Plan.TotalDuration);
+    }
+
     private static void HerblorePreparationAcquiresRabbitTraps()
     {
         var brew = Brew("Potion", "RabbitFur", 0);
@@ -75,6 +181,18 @@ internal static partial class ProductionChainTests
         var fur = Child(ProductionChainCalculator.Calculate(request).Expected, "RabbitFur");
         Equal(true, fur.TotalDuration > fur.ProductionDuration);
         Equal("BasicSnare", Child(fur, "BasicSnare").RecipeId);
+
+        // The second source prices the same trap dependency from the same opening
+        // stock. Comparing it must leave only the selected route's debits.
+        var withAlternative = new ProductionPlanRequest(request.Target, request.Inventory,
+            [brew.Wrapper, snare.Wrapper], [brew.Definition, snare.Definition],
+            [rabbit, rabbit with { ActivityId = "ZEquivalentRabbitSource" }]);
+        var compared = Child(ProductionChainCalculator.Calculate(withAlternative).Expected, "RabbitFur");
+        Equal(fur.TotalDuration, compared.TotalDuration);
+        var originalString = Child(Child(fur, "BasicSnare"), "String");
+        var comparedString = Child(Child(compared, "BasicSnare"), "String");
+        Equal(originalString.AvailableStock, comparedString.AvailableStock);
+        Equal(originalString.InventoryUsed, comparedString.InventoryUsed);
     }
 
     private static void HerblorePreparationTimesCapturedDawnsteelBarRoute()

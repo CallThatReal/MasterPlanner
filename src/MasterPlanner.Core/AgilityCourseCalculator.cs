@@ -8,7 +8,12 @@ using System.Linq;
 namespace MasterPlanner.Core;
 
 public sealed record AgilityObstacleStep(double? Interval, double? Success, double? Retry, double? Skip,
-    bool CanDealDamage, bool ShortcutCreated = false, long? MarkQuantity = null);
+    bool CanDealDamage, bool ShortcutCreated = false, long? MarkQuantity = null)
+{
+    public double? Difficulty { get; init; }
+    public double? MaximumDamage { get; init; }
+    public double? DamageAvoidance { get; init; }
+}
 
 public sealed record AgilityEntryCost(ProductionMaterialKind Kind, string Id, long Quantity);
 
@@ -25,6 +30,10 @@ public sealed record AgilityCycle(IReadOnlyList<AgilityObstacleStep> Obstacles, 
     public double? TickInterval { get; init; }
     public int? ActiveObstacleIndex { get; init; }
     public double? ActiveAttemptRemainingMilliseconds { get; init; }
+    public AgilityFiniteCourse? Finite { get; init; }
+    public AgilityProgressionPath? Optimization { get; init; }
+    public IReadOnlyList<AgilityProgressionPath> TechniqueTrainingPaths { get; init; } = [];
+    internal bool MarksSeeded { get; init; }
 }
 
 public static class AgilityCourseCalculator
@@ -74,6 +83,8 @@ public static class AgilityCourseCalculator
     internal static GatheringCalculator.Estimate Calculate(string id, AgilityCycle course, decimal target, bool conservative,
         bool budgetEntries = true)
     {
+        if (!conservative && course.Finite is { } finite)
+            return AgilityFiniteForecast.Calculate(id, course, target, finite, budgetEntries);
         var gaps = new List<ProductionDataGap>();
         GatheringCalculator.Estimate Unavailable(string reason) =>
             new(null, null, null, [.. gaps, new(id, reason)]);
@@ -158,6 +169,7 @@ public static class AgilityCourseCalculator
         var duration = freshCompletionTime * totalFreshCompletions + (activeTime ?? 0);
         var entries = totalFreshCompletions / nextCompletion;
         var output = completions * perCompletion;
+        decimal? marksPerCompletion = null;
         if (course.ObstacleReward is { } mark)
         {
             if (course.Obstacles.Any(step => step.MarkQuantity is not > 0) || !Probability(mark.Chance) || !Probability(mark.Doubling) ||
@@ -173,8 +185,10 @@ public static class AgilityCourseCalculator
             // The first completion seeds rewards. Each subsequent completion-to-completion episode may
             // collect a reward, including on an attempt that later fails. Omit the final post-collection tail.
             var episodes = (double)collections / (mark.Chance!.Value * collectChance);
-            duration = (1 + episodes - tailTime / collectChance) * (nextTime / nextCompletion);
-            entries = (1 + episodes - tailEntries / collectChance) / nextCompletion;
+            var seed = course.MarksSeeded ? 0 : 1;
+            duration = (seed + episodes - tailTime / collectChance) * (nextTime / nextCompletion);
+            entries = (seed + episodes - tailEntries / collectChance) / nextCompletion;
+            marksPerCompletion = batch * (decimal)(mark.Chance.Value * collectChance);
             output = collections * batch;
         }
         var ticks = Math.Ceiling(duration * TimeSpan.TicksPerMillisecond);
@@ -200,6 +214,7 @@ public static class AgilityCourseCalculator
 
         return new(course.ObstacleReward is null ? (long)completions : null, output, TimeSpan.FromTicks((long)ticks), gaps.AsReadOnly())
         {
+            AgilityMarksPerCompletion = marksPerCompletion,
             AgilityPaidEntries = paidEntries,
             AgilityEntryBudget = entryBudget,
             AgilityCompletionChance = nextCompletion,

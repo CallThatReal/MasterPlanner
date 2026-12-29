@@ -19,7 +19,9 @@ internal static class ProductionConfidenceBudget
         Dictionary<(int Attempts, double Chance, double Confidence), int>? quantiles = null,
         CancellationToken cancellationToken = default,
         IReadOnlyList<ProductionChainCalculator.CookingSupply>? cookingSupplies = null,
-        ProductionChainCalculator.OptionalSearchLimit? work = null)
+        ProductionChainCalculator.OptionalSearchLimit? work = null,
+        Dictionary<JointBudgetKey, int>? jointBudgets = null,
+        IReadOnlyList<(DiscreteRewardStoppingTime.Payout[] Rewards, long Limit)>? rewardPhases = null)
     {
         if (expected.CraftsRequired is not (> 0 and <= AttemptLimit) || expected.Materials is null ||
             stats.ItemCosts is null || stats.CurrencyCosts is null)
@@ -64,6 +66,14 @@ internal static class ProductionConfidenceBudget
             // Cooking failures cannot be relied on for completion credit without verified native semantics.
             if (success != 1)
                 return null;
+        }
+        else if (rewardPhases is not null)
+        {
+            if (decimal.Ceiling(target) is not (> 0 and <= long.MaxValue and var units) ||
+                FiniteRewardAttempts((long)units, rewardPhases, risk / 2, cancellationToken, ReadQuantile) is not { } coveredAttempts)
+                return null;
+            budgetAttempts = coveredAttempts;
+            outputs = [new(itemId, target)];
         }
         else
         {
@@ -174,7 +184,17 @@ internal static class ProductionConfidenceBudget
                     inputSets = Math.Min(inputSets, low);
                 }
                 if ((long)jointLots * inputSets <= JointCellLimit)
-                    inputSets = JointInputSets(jointLots, independentDoubling, paidChance, risk, inputSets, cancellationToken, work);
+                {
+                    var key = new JointBudgetKey(jointLots, independentDoubling, paidChance, risk, inputSets);
+                    if (jointBudgets?.TryGetValue(key, out var cached) == true)
+                        inputSets = cached;
+                    else
+                    {
+                        inputSets = JointInputSets(jointLots, independentDoubling, paidChance, risk, inputSets, cancellationToken, work);
+                        if (jointBudgets is { Count: < 32_768 })
+                            jointBudgets.Add(key, inputSets);
+                    }
+                }
             }
         }
         var materials = expected.Materials.Select(cost =>
@@ -229,6 +249,78 @@ internal static class ProductionConfidenceBudget
     }
 
     private static bool Valid(double? chance) => chance is >= 0 and <= 1;
+
+    internal readonly record struct JointBudgetKey(int Lots, double Doubling, double PaidChance, double Risk, int Upper);
+
+    internal static bool RewardDominates(IReadOnlyList<DiscreteRewardStoppingTime.Payout> boosted,
+        IReadOnlyList<DiscreteRewardStoppingTime.Payout> plain) =>
+        boosted.Concat(plain).Select(row => row.Units).Distinct().All(units =>
+            boosted.Where(row => row.Units >= units).Sum(row => row.Probability) >=
+            plain.Where(row => row.Units >= units).Sum(row => row.Probability));
+
+    internal static int? FiniteRewardAttempts(long target,
+        IReadOnlyList<(DiscreteRewardStoppingTime.Payout[] Rewards, long Limit)> phases, double risk,
+        CancellationToken token, Func<int, double, double, int>? quantile = null)
+    {
+        if (target <= 0 || risk is not (> 0 and < 1) || phases.Count == 0 || phases[^1].Limit != long.MaxValue)
+            return null;
+
+        // Decompose each payout into thresholds. A union bound over all stochastic
+        // thresholds and phases does not require their rewards to be independent.
+        var thresholds = phases.Select(phase =>
+        {
+            var previous = 0L;
+            return phase.Rewards.Where(reward => reward.Units > 0 && reward.Probability > 0)
+                .Select(reward => reward.Units).Distinct().Order().Select(units =>
+                {
+                    var width = units - previous;
+                    previous = units;
+                    return (Width: width, Chance: Math.Clamp(phase.Rewards.Where(reward => reward.Units >= units)
+                        .Sum(reward => reward.Probability), 0, 1));
+                }).ToArray();
+        }).ToArray();
+        var stochastic = thresholds.Sum(phase => phase.Count(threshold => threshold.Chance is > 0 and < 1));
+        var tailRisk = risk / Math.Max(1, stochastic);
+        if (1 - tailRisk >= 1)
+            return null;
+
+        var low = 1;
+        var high = (int)Math.Min(target, AttemptLimit);
+        while (!Covers(high))
+        {
+            token.ThrowIfCancellationRequested();
+            if (high == AttemptLimit)
+                return null;
+            low = high + 1;
+            high = Math.Min(AttemptLimit, high * 2);
+        }
+        while (low < high)
+        {
+            token.ThrowIfCancellationRequested();
+            var middle = low + (high - low) / 2;
+            if (Covers(middle)) high = middle;
+            else low = middle + 1;
+        }
+        return low;
+
+        bool Covers(int attempts)
+        {
+            decimal output = 0;
+            for (var i = 0; i < phases.Count && attempts > 0; i++)
+            {
+                var count = (int)Math.Min(attempts, phases[i].Limit);
+                attempts -= count;
+                foreach (var (width, chance) in thresholds[i])
+                {
+                    var guaranteed = chance == 1 ? count :
+                        count - (quantile?.Invoke(count, 1 - chance, 1 - tailRisk) ??
+                            Quantile(count, 1 - chance, 1 - tailRisk));
+                    output += (decimal)width * guaranteed;
+                }
+            }
+            return output >= target;
+        }
+    }
 
     private static int JointInputSets(int lots, double doubling, double paidChance, double risk, int upper,
         CancellationToken cancellationToken, ProductionChainCalculator.OptionalSearchLimit? work)

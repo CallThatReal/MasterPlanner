@@ -21,14 +21,24 @@ namespace MasterPlanner;
 internal sealed partial class MasteryPlan
 {
     private sealed class FishingLevelRequest(Game game, ActiveMasteryGuildTask task, GatheringObjective objective,
-        FishingEntity skill, int selected, FishingBaitComponent? bait, Item? item, long stock)
+        FishingEntity skill, int selected, FishingBaitComponent? bait, Item? item, long stock, string? manualBait,
+        (double? Current, double? Required) progress)
     {
         public Game Game { get; } = game;
         public ActiveMasteryGuildTask Task { get; } = task;
         public GatheringObjective Objective { get; } = objective;
         public FishingEntity Skill { get; } = skill;
         public int Selected { get; } = selected;
-        public string? SelectedId => Selected == 0 ? null : Objective.Choices[Selected - 1].Id;
+        public string? SelectedId => Objective.HasRecommendedGatheringRoute ? Selected == 0 ? null : Objective.Choices[Selected - 1].Id :
+            Objective.Choices[Selected].Id;
+        public string? ManualBait { get; } = manualBait;
+        public (double? Current, double? Required) Progress { get; } = progress;
+        public long Remaining { get; } = MasteryCompletion.RemainingQuantity(progress.Current, progress.Required) ?? 0;
+        public string[] SupplyIds { get; } = [.. ProductionChainCalculator.FishingPotionIds, .. (bait?.BaitItems.Select(item => item.Id) ?? [])];
+        public (string? Id, int Quantity)[] Equipment { get; } = ReadFishingEquipment(skill).ToArray();
+        public IEnumerator<ProductionPlanRequest?>? SupplyCapture { get; set; }
+        public ProductionPlanRequest? Procurement { get; set; }
+        public bool SupplyCaptureStarted { get; set; }
         public FishingBaitComponent? Bait { get; } = bait;
         public Item? NativeBait { get; } = bait?.SelectedBait;
         public long NativeStock { get; } = bait?.SelectedBait is { } native ? bait.Inventory.GetQuantity(native) : 0;
@@ -42,15 +52,20 @@ internal sealed partial class MasteryPlan
             ? skill.Experience.Table.GetXpForLevel(objective.FishingLevel!.Value) : null;
         public double Cap { get; } = skill.Experience.Table.GetXpForLevel(skill.Experience.LevelCap);
         public List<FishingLevelChoice> Choices { get; } = [];
-        public List<object?> Inputs { get; } = [selected, item?.Id, stock, skill.Experience.Xp, skill.Experience.LevelCap];
+        public List<object?> Inputs { get; } = [selected, manualBait, item?.Id, stock, skill.Experience.Xp, skill.Experience.LevelCap, progress];
         public IEnumerator<FishingLevelChoice>? Capture { get; set; }
     }
 
     private sealed record FishingLevelChoice(GatheringChoice Choice, bool Locked, IReadOnlyList<RecipeRequirement> Requirements,
-        double? UnlockXp, double? Award, ProductionChainCalculator.FishingLevelStats? Stats);
+        double? UnlockXp, double? Award, ProductionChainCalculator.FishingLevelStats? Stats)
+    {
+        public GatheringActivitySnapshot? Activity { get; init; }
+    }
+    private sealed record FishingForecast(ProductionChainCalculator.FishingLevelRoute? Level,
+        ProductionChainCalculator.FishingRewardRoute? Reward);
 
     private FishingLevelRequest? _fishingLevelRequest;
-    private OpeningRankingWork<FishingLevelRequest, ProductionChainCalculator.FishingLevelRoute>? _fishingLevelWork;
+    private OpeningRankingWork<FishingLevelRequest, FishingForecast>? _fishingLevelWork;
 
     private static Objective? ReadFishingLevelObjective(ActiveMasteryGuildTask task)
     {
@@ -89,11 +104,11 @@ internal sealed partial class MasteryPlan
         var bait = FishingBaitReader.FindComponent(skill.Action);
         var item = SetFishingBaitChoices(view, bait);
         var request = new FishingLevelRequest(game, task, objective, skill, _selectedRecipe, bait, item,
-            item is null ? 0 : bait!.Inventory.GetQuantity(item));
+            item is null ? 0 : bait!.Inventory.GetQuantity(item), _manualFishingBait, ReadObjectiveProgress(task));
         request.Capture = CaptureFishingLevel(request).GetEnumerator();
         _fishingLevelRequest = request;
-        _window?.ShowContent();
-        if (_lastInputs is null && request.Selected == 0)
+        _window?.ShowContent(resultReady: false);
+        if (_lastInputs is null && request.Selected == 0 && objective.HasRecommendedGatheringRoute)
         {
             _productionView?.SetRecipeOptions([("Recommended Route", null), .. objective.Choices.Select(choice =>
                 (choice.Name, choice.Icon))], 0);
@@ -128,7 +143,28 @@ internal sealed partial class MasteryPlan
             ProductionChainCalculator.FishingLevelStats? stats = rewardOnlyBait && milliseconds is > 0
                 ? request.Item is not null && request.Stock > 0 ? new(milliseconds, request.Item.Id, milliseconds) : new(milliseconds)
                 : null;
-            yield return new(choice, locked, requirements, unlock, xp, stats);
+            if (stats is not null && wrapper?.Stats is { } nativeStats)
+            {
+                var potion = FishingPotionReader.ReadTiming(action, recipe, nativeStats, out var unavailable);
+                stats = unavailable ? null : stats with { Potion = potion,
+                    BaitPreservation = FishingBaitReader.Total(FishingBaitReader.FindComponent(action)?.Stats?.PreservationChance) };
+            }
+            var snapshot = active ? GatheringSourceReader.ReadFishingObjectives(request.Game, action, choice.Id).FirstOrDefault() : null;
+            if (snapshot is not null && request.Bait is { } bait)
+                snapshot = ApplyFishingBait(action, snapshot, bait, request.Item);
+            int Equipped(string id) => request.Equipment.FirstOrDefault(slot => slot.Id == id).Quantity;
+            if (stats?.Potion is { } potionStats)
+                stats = stats with { Potion = potionStats with { Equipped = Equipped(potionStats.ItemId) } };
+            if (snapshot?.Cycle is FishingCycle cycle)
+                snapshot = snapshot with { Cycle = cycle with
+                {
+                    Bait = cycle.Bait is { } supply ? supply with { Stock = request.Stock } : null,
+                    Potion = cycle.Potion is { } potion ? potion with { Equipped = Equipped(potion.ItemId) } : null,
+                    Optimization = cycle.Optimization is { } profile ? profile with
+                    { Options = profile.Options.Select(option => option.IsPotion ?
+                        option with { Equipped = Equipped(option.ItemId) } : option).ToArray() } : null
+                } };
+            yield return new(choice, locked, requirements, unlock, xp, stats) { Activity = snapshot };
         }
     }
 
@@ -150,18 +186,24 @@ internal sealed partial class MasteryPlan
         return threshold;
     }
 
+    private static IEnumerable<(string? Id, int Quantity)> ReadFishingEquipment(FishingEntity skill) =>
+        skill.Toolbelt.Config.ToolbeltSlots.Select(definition =>
+            skill.Toolbelt.TryGetActiveSlot(definition, out var slot) ? (slot.Equipped?.Item.Id, slot.Quantity) : (null, 0));
+
     private bool IsCurrentFishingLevel(FishingLevelRequest request)
     {
         var samePlan = !GameAccess.IsComputingOffline && !_complete && _window is { Visible: true } &&
             request.Game.IsSaveLoaded && ReferenceEquals(request.Game, GameAccess.CurrentGame) &&
             _selection is { } selection && ReferenceEquals(selection.Task, request.Task) &&
             ReferenceEquals(selection.Objective.Gathering, request.Objective) &&
-            request.Selected == _selectedRecipe && !request.Task.IsComplete &&
+            request.Selected == _selectedRecipe && request.ManualBait == _manualFishingBait && !request.Task.IsComplete &&
+            (_fishingLevelWork is not null || request.Equipment.Select(slot => (slot.Id, slot.Quantity > 0))
+                .SequenceEqual(ReadFishingEquipment(request.Skill).Select(slot => (slot.Id, slot.Quantity > 0)))) &&
             request.LevelCap == request.Skill.Experience.LevelCap &&
             ReferenceEquals(request.NativeBait, request.Bait?.SelectedBait);
         // Level changes and native bait depletion can alter stats between slices.
         // Once captured, XP and stock changes belong to the next refresh.
-        (int Level, long NativeBait)? liveProfile = samePlan && request.Capture is not null
+        (int Level, long NativeBait)? liveProfile = samePlan && (request.Capture is not null || request.SupplyCapture is not null)
             ? (request.Skill.Experience.Level, request.NativeBait is { } native
                 ? request.Bait!.Inventory.GetQuantity(native) : 0)
             : null;
@@ -187,7 +229,8 @@ internal sealed partial class MasteryPlan
                     return;
                 var result = work.Task.GetAwaiter().GetResult();
                 StopFishingLevel();
-                RenderFishingLevel(request, result);
+                if (request.Objective.FishingLevel.HasValue) RenderFishingLevel(request, result?.Level);
+                else RenderFishingReward(request, result?.Reward);
                 _lastInputs = request.Inputs;
                 _nextCheck = Godot.Time.GetTicksMsec() + CheckInterval;
                 return;
@@ -201,6 +244,9 @@ internal sealed partial class MasteryPlan
                     request.Inputs.Add((capture.Current.Choice.Id, capture.Current.Locked, capture.Current.UnlockXp,
                         capture.Current.Award, capture.Current.Stats));
                     request.Inputs.AddRange(capture.Current.Requirements);
+                    if (capture.Current.Activity is { } activity)
+                        request.Inputs.AddRange(ProductionChainCalculator.CaptureInputs(
+                            new(request.Objective.SkillId, activity.ActivityId, request.Remaining), activity, new ProductionInventory(null)));
                     continue;
                 }
                 capture.Dispose();
@@ -208,6 +254,23 @@ internal sealed partial class MasteryPlan
             }
             if (request.Capture is not null)
                 return;
+            if (!request.SupplyCaptureStarted)
+            {
+                request.SupplyCaptureStarted = true;
+                if (request.Choices.Any(choice => choice.Activity?.Cycle is FishingCycle { Optimization: not null }))
+                    request.SupplyCapture = ProductionPlanRequestReader.Capture(request.Game,
+                        new(request.SupplyIds[0], 1) { SourceSkillId = "MelvorBase:Fishing" }, model: CalculationModel.Expected,
+                        additionalAcquisitionItems: request.SupplyIds).GetEnumerator();
+            }
+            while (request.SupplyCapture is { } supplies && InRankingCaptureSlice(start))
+            {
+                if (supplies.MoveNext()) request.Procurement = supplies.Current ?? request.Procurement;
+                else { supplies.Dispose(); request.SupplyCapture = null; }
+            }
+            if (request.SupplyCapture is not null) return;
+            if (request.Procurement is { } procurement)
+                request.Inputs.AddRange(ProductionChainCalculator.CaptureInputs(procurement,
+                    request.SupplyIds.Select(id => new ProductionTarget(id, 1)).ToArray()));
             if (_lastInputs?.SequenceEqual(request.Inputs) == true)
             {
                 StopFishingLevel();
@@ -220,8 +283,17 @@ internal sealed partial class MasteryPlan
             var inventory = new ProductionInventory(null, itemBalances: request.Item is { } item
                 ? new Dictionary<string, long> { [item.Id] = request.Stock } : null);
             var (current, target, cap) = (request.Xp, request.Target, request.Cap);
-            _fishingLevelWork = StartOpeningRanking(request, token => target is { } goal
-                ? ProductionChainCalculator.ForecastFishingLevel(methods, inventory, current, goal, cap, selected, token) : null);
+            var activities = request.Choices.Select(choice => choice.Activity).OfType<GatheringActivitySnapshot>().ToArray();
+            var acquisition = request.Procurement ?? new ProductionPlanRequest(new(request.SupplyIds[0], 1), inventory, [], [], []);
+            var levelMethods = request.Choices.Where(choice => choice.Activity is not null && choice.Stats is not null &&
+                choice.Award is > 0 and < double.PositiveInfinity).Select(choice =>
+                    new ProductionChainCalculator.FishingLevelMethod(choice.Activity!, choice.UnlockXp, choice.Award!.Value, choice.Stats!)).ToArray();
+            _fishingLevelWork = StartOpeningRanking(request, token => request.Objective.FishingLevel.HasValue
+                ? new FishingForecast(target is { } goal ? request.Procurement is not null
+                    ? ProductionChainCalculator.OptimizeFishingLevel(acquisition, levelMethods, current, goal, cap, selected, request.ManualBait, token)
+                    : ProductionChainCalculator.ForecastFishingLevel(methods, inventory, current, goal, cap, selected, token) : null, null)
+                : new FishingForecast(null, ProductionChainCalculator.OptimizeFishingReward(acquisition, activities,
+                    request.Remaining, request.Objective.IsFishingGold, selected, request.ManualBait, token)));
         }
         catch (Exception ex)
         {
@@ -238,6 +310,7 @@ internal sealed partial class MasteryPlan
         _fishingLevelRequest = null;
         PlannerTree.ProcessFrame -= PollFishingLevel;
         request.Capture?.Dispose();
+        request.SupplyCapture?.Dispose();
         if (_fishingLevelWork is { } work)
         {
             _fishingLevelWork = null;
@@ -259,10 +332,12 @@ internal sealed partial class MasteryPlan
         var activityId = request.SelectedId ?? (result is { Steps.Count: > 0 } ? result.Steps[0].ActivityId : null);
         var activity = request.Choices.FirstOrDefault(choice => choice.Choice.Id == activityId);
         var route = result is not null ? ProductionPlanLabels.LevelRouteRows(
-            result.Steps.Select(step => (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
+            result.Steps.Select(step => (step.ActivityId, step.Actions == 0 ? "Preparation" : request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                 (double)step.Actions, step.StartXp, step.EndXp)).ToArray(),
             request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
-            request.Skill.Experience.Table.GetLevelFromXp, request.Level, goal, result.Steps.Select(step => step.Materials).ToArray()) : null;
+            request.Skill.Experience.Table.GetLevelFromXp, request.Level, goal, result.Steps.Select((step, index) =>
+                result.Supplies is { } supplies ? index == 0 ? supplies : [] : step.Materials.Select(row =>
+                    row with { ManualFishingBait = true }).ToArray()).ToArray()) : null;
         var baitNote = request.Item is { } bait && result?.BaitUsed.GetValueOrDefault(bait.Id) is > 0 and var used
             ? $"Uses {used:N0} {bait.DisplayName.GetPluralText(used == 1 ? 1 : 2)}." : null;
         var partial = request.Choices.Any(choice => (choice.UnlockXp < request.Target || !choice.Locked) &&
@@ -272,8 +347,37 @@ internal sealed partial class MasteryPlan
             [("Recommended Route", null), .. request.Choices.Select(choice =>
                 (choice.Locked ? $"{choice.Choice.Name} (Locked)" : choice.Choice.Name, choice.Choice.Icon))],
             request.Selected, activity?.Choice.Name, activity?.Choice.Icon, result?.Duration, result?.Steps.Sum(step => step.Actions),
-            activity?.Locked == true, activity?.Requirements ?? [], route, route is null ? baitNote : null, partial);
+            activity?.Locked == true && !(result?.Steps is { Count: > 0 } projected &&
+                (projected[0].Actions == 0 || activity.UnlockXp <= projected[0].StartXp)),
+            activity?.Requirements ?? [], route, route is null ? baitNote : null, partial);
+        view.AddFishingLoadoutInstructions(result?.Loadout, request.Equipment.Any(slot => slot.Quantity > 0 &&
+            slot.Id is { } id && ProductionChainCalculator.FishingPotionIds.Contains(id)), request.NativeStock > 0);
         _window?.SetDetails("");
         _window?.ShowContent();
     }
+    private void RenderFishingReward(FishingLevelRequest request, ProductionChainCalculator.FishingRewardRoute? result)
+    {
+        if (_productionView is not { } view) return;
+        var options = request.Choices.Select(choice =>
+            (choice.Locked ? $"{choice.Choice.Name} (Locked)" : choice.Choice.Name, choice.Choice.Icon)).ToArray();
+        view.SetRecipeOptions(request.Objective.HasRecommendedGatheringRoute ? [("Recommended Route", null), .. options] : options.Length > 1 ? options : [],
+            request.Selected);
+        if (result is { } route)
+        {
+            var choice = request.Choices.First(row => row.Choice.Id == route.ActivityId).Choice;
+            view.Render(request.Game, new(choice.Id, request.Remaining), route.Plan, false,
+                request.Objective.IsFishingGold ? "Includes fish, junk and special rewards." : null,
+                choice.Icon, false, (choice.Name, request.Objective.Unit));
+            view.AddFishingLoadoutInstructions(route.Loadout, request.Equipment.Any(slot => slot.Quantity > 0 &&
+                slot.Id is { } id && ProductionChainCalculator.FishingPotionIds.Contains(id)), request.NativeStock > 0);
+            _window?.SetDetails("");
+        }
+        else
+        {
+            view.ShowGatheringRewardUnavailable();
+            _window?.SetDetails("Effective fishing spot statistics are unavailable.");
+        }
+        _window?.ShowContent();
+    }
+
 }

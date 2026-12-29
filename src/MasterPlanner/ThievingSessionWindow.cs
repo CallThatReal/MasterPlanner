@@ -164,7 +164,7 @@ internal sealed class ThievingSessionWindow(ModContext context)
         foreach (var (view, button) in _views.ToArray())
             if (button is null && view.IsVisibleInTree())
                 Attach(view);
-        if (_window?.Visible != true || _skill is not { } skill)
+        if (_window is not { Visible: true, OpeningPending: false } || _skill is not { } skill)
             return;
         if (SyncTargets(skill) || (!_polling && Time.GetTicksMsec() >= _nextForecastCheck))
             QueueForecast();
@@ -195,12 +195,24 @@ internal sealed class ThievingSessionWindow(ModContext context)
         _sourceView = view;
         if (_window is null)
             CreateWindow();
-        SyncTargets(skill, restoreDefault: true);
-        if (!_window!.Visible)
+        var window = _window!;
+        Stop();
+        if (!window.Visible)
             context.Tree.ProcessFrame += RefreshOpeningSuccess;
-        _window.Show();
-        _window.ShowContent();
-        QueueForecast();
+        window.ShowCalculating();
+        window.RunAfterOpeningFrame(() =>
+        {
+            if (!Current())
+            {
+                window.Hide();
+                return;
+            }
+
+            SyncTargets(skill, restoreDefault: true);
+            window.ShowContent();
+            window.SetRefreshEnabled(true);
+            QueueForecast();
+        });
     }
 
     private void CreateWindow()
@@ -290,7 +302,7 @@ internal sealed class ThievingSessionWindow(ModContext context)
 
     private void RefreshOpeningSuccess()
     {
-        if (!Current() || _skill is not { } skill || _selector?.Selected is not >= 0 ||
+        if (_window?.OpeningPending == true || !Current() || _skill is not { } skill || _selector?.Selected is not >= 0 ||
             _selector.Selected >= _recipes.Length ||
             !skill.Action.ActiveRecipes.TryGetValue(_recipes[_selector.Selected], out var recipe))
             return;
@@ -300,6 +312,9 @@ internal sealed class ThievingSessionWindow(ModContext context)
 
     private void QueueForecast()
     {
+        if (_window?.OpeningPending == true)
+            return;
+
         Stop();
         if (_queued)
             return;
@@ -307,7 +322,7 @@ internal sealed class ThievingSessionWindow(ModContext context)
         Callable.From(() =>
         {
             _queued = false;
-            if (_window?.Visible == true)
+            if (_window is { Visible: true, OpeningPending: false })
                 Forecast();
         }).CallDeferred();
     }

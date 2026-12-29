@@ -31,23 +31,14 @@ internal sealed partial class MasteryPlan
         if (task.ConditionGoal is not LevelCondition { Component.Entity: ThievingEntity skill } ||
             skill.Experience.Table is not { } table)
             return;
-        var level = skill.Experience.Level;
-        var methods = new List<ThievingTraining.Method>();
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (target <= skill.Experience.LevelCap)
-            foreach (var recipe in ThievingReader.Eligible(skill.Action))
-            {
-                if (ThievingReader.UnlockLevel(skill, recipe, target) is not { } unlock || unlock >= target ||
-                    ThievingReader.ReadTraining(skill, recipe, unlock, target - 1, gold: false) is not { } method)
-                    continue;
-                methods.Add(method);
-                names.Add(recipe.Id, recipe.DisplayName.Text);
-            }
+        StartThievingForecast(game, task, skill, target, null);
+    }
 
-        var food = ThievingReader.ReadFood(skill);
-        var stages = ThievingTraining.Level(methods, level, target, skill.Experience.Xp,
-            Enumerable.Range(1, Math.Max(1, target)).Select(table.GetXpForLevel).Prepend(0d).ToArray(),
-            food);
+    private void RenderThievingLevel(Game game, ThievingEntity skill, int target, ProductionPlanView view,
+        ProductionChainCalculator.ThievingLevelResult forecast, IReadOnlyDictionary<string, string> names)
+    {
+        var stages = forecast.Stages;
+        var supplies = ProductionChainCalculator.ThievingLevelFoodMaterials(forecast);
         var grouped = new List<(string Id, int First, int Last, double XP, double Successes, double Attempts, double Time, IReadOnlyList<ProductionChainNode> Materials, IReadOnlyList<string> Depleted)>();
         foreach (var stage in stages)
         {
@@ -65,17 +56,19 @@ internal sealed partial class MasteryPlan
                 $"{(stage.Attempts - stage.Successes) * 3_600_000 / stage.Time:N0} failures/h", stage.Attempts)
             {
                 Duration = TimeSpan.FromMilliseconds(stage.Time), ExpansionId = stage.Id,
-                Materials = stage.Materials,
-                Detail = stage.Depleted.Count == 0 ? null :
-                    $"{string.Join(", ", stage.Depleted.Select(ItemName))} runs out. The route is reevaluated."
+                Materials = stage.Materials.Where(node => !forecast.Supplies.Any(supply => supply.Id == node.Id)).ToArray(),
             }).ToArray();
-        view.RenderThievingLevelRoute(game, skill, target, rows, stages.Sum(stage => stage.Milliseconds),
-            food, stages.Sum(stage => stage.FoodUsed), stages.Any(stage => stage.Depleted.Contains(food.Id)),
-            stages.Any(stage => stage.Lethal));
+        if (supplies.Count > 0)
+        {
+            var preparation = new ProductionPlanLabels.LevelRouteRow("Preparation", "Consumable supplies", 0)
+            {
+                Duration = forecast.Preparation, ExpansionId = "ThievingPreparation", Materials = supplies
+            };
+            rows = [preparation, .. rows];
+        }
+        view.RenderThievingLevelRoute(game, skill, target, rows, forecast.Duration == TimeSpan.MaxValue ? double.PositiveInfinity : forecast.Duration.TotalMilliseconds,
+            stages.Any(stage => stage.Lethal), forecast.Preparation);
         _window?.ShowContent();
 
-        string ItemName(string id) =>
-            game.Data.GetDataRegistryOutput<GamesByMalcs.Melvor2.Data.Items.Item>()?.TryGetObjectById(id, out var item) == true
-                ? item.DisplayName.GetPluralText(1) : id;
     }
 }

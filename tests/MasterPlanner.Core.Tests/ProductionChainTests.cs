@@ -63,6 +63,12 @@ internal static partial class ProductionChainTests
         (nameof(CookingGoldRankingUsesRemainingValueAndCompletePreparation), CookingGoldRankingUsesRemainingValueAndCompletePreparation),
         (nameof(RecipeRankingExcludesLockedAndUntimedRoutesUntilStockCoversThem), RecipeRankingExcludesLockedAndUntimedRoutesUntilStockCoversThem),
         (nameof(RecipeRankingBenchmarksSmallMediumAndLarge), RecipeRankingBenchmarksSmallMediumAndLarge),
+        (nameof(AgilityTechniqueTrainingCreditsCompletionAndMarkTargets), AgilityTechniqueTrainingCreditsCompletionAndMarkTargets),
+        (nameof(AgilityOptimizerFundsWholeHealingOrRejectsTheCandidate), AgilityOptimizerFundsWholeHealingOrRejectsTheCandidate),
+        (nameof(AgilityOptimizerComparesTimedSupplyAndRetainsManualPath), AgilityOptimizerComparesTimedSupplyAndRetainsManualPath),
+        (nameof(AgilityFiniteFinalDoseChangesSkipAndCompletionXp), AgilityFiniteFinalDoseChangesSkipAndCompletionXp),
+        (nameof(AgilityFiniteFoodReportsTheFullHealingShortage), AgilityFiniteFoodReportsTheFullHealingShortage),
+        (nameof(AgilityFiniteFoodReportsLethalHitsDespiteStock), AgilityFiniteFoodReportsLethalHitsDespiteStock),
         (nameof(AgilityArenaProgressionChoosesFastestRouteWithoutStockLimit), AgilityArenaProgressionChoosesFastestRouteWithoutStockLimit),
         (nameof(AgilityArenaProgressionBudgetsRestartsPreservationAndWholeEntries), AgilityArenaProgressionBudgetsRestartsPreservationAndWholeEntries),
         (nameof(AgilityManualArenaForecastShowsFullRequirementsDespiteShortage), AgilityManualArenaForecastShowsFullRequirementsDespiteShortage),
@@ -109,6 +115,13 @@ internal static partial class ProductionChainTests
         (nameof(RecursiveThievingYieldsUseWeightedStageAndCompletionRewards), RecursiveThievingYieldsUseWeightedStageAndCompletionRewards),
         (nameof(RecursiveThievingPreservesAccessAlternativesAndFiniteSupplies), RecursiveThievingPreservesAccessAlternativesAndFiniteSupplies),
         (nameof(RecursiveThievingRollsBackSharedPicksAndRejectsCircularSupply), RecursiveThievingRollsBackSharedPicksAndRejectsCircularSupply),
+        (nameof(RecursiveThievingSharesModifierFood), RecursiveThievingSharesModifierFood),
+        (nameof(ThievingPresentationUsesCapturedFoodStockAndPreparation), ThievingPresentationUsesCapturedFoodStockAndPreparation),
+        (nameof(ThievingOptimizerComparesOwnedCompatibleFoodAndGear), ThievingOptimizerComparesOwnedCompatibleFoodAndGear),
+        (nameof(ThievingOptimizerUsesPartialBankFundedFoodAndRejectsSlowAcquisition), ThievingOptimizerUsesPartialBankFundedFoodAndRejectsSlowAcquisition),
+        (nameof(ThievingOptimizerCreditsPreparationXp), ThievingOptimizerCreditsPreparationXp),
+        (nameof(ThievingPreparationXpUnlocksRemainingRoute), ThievingPreparationXpUnlocksRemainingRoute),
+        (nameof(ThievingHeistFirstDropCreditsCompletedRuns), ThievingHeistFirstDropCreditsCompletedRuns),
         (nameof(RecursiveThievingFirstDropBudgetsAttemptsAndRetainsBulkYield), RecursiveThievingFirstDropBudgetsAttemptsAndRetainsBulkYield),
         (nameof(RecursiveThievingFirstDropUsesHeistStageAndCompletionChances), RecursiveThievingFirstDropUsesHeistStageAndCompletionChances),
         (nameof(EquipmentUpgradeUsesFixedBatchesAndDependencyModifiersOnly), EquipmentUpgradeUsesFixedBatchesAndDependencyModifiersOnly),
@@ -119,6 +132,7 @@ internal static partial class ProductionChainTests
         (nameof(BeastcraftingItemStatisticUsesExactRecipeAndEffectiveOutput), BeastcraftingItemStatisticUsesExactRecipeAndEffectiveOutput),
         (nameof(MasteryObjectiveHeaderUsesNativeActivityNames), MasteryObjectiveHeaderUsesNativeActivityNames),
         (nameof(ArtisanGoldValueRoundsProductsAndUsesDoubledOutput), ArtisanGoldValueRoundsProductsAndUsesDoubledOutput),
+        (nameof(SmithingLevelReservesCompetingPotionForFasterCompletion), SmithingLevelReservesCompetingPotionForFasterCompletion),
         (nameof(SmithingLevelCreditsBarPreparationAndLocksFutureRecipes), SmithingLevelCreditsBarPreparationAndLocksFutureRecipes),
         (nameof(SmithingLevelComparesDistantUnlockBeyondTheBeam), SmithingLevelComparesDistantUnlockBeyondTheBeam),
         (nameof(SmithingLevelBankToggleChangesAllocatedStockAndPreparation), SmithingLevelBankToggleChangesAllocatedStockAndPreparation),
@@ -126,6 +140,13 @@ internal static partial class ProductionChainTests
         (nameof(SmithingRankingRejectsChangedCandidateStockOrEquippedDoses), SmithingRankingRejectsChangedCandidateStockOrEquippedDoses),
         (nameof(SmithingRankingWithoutBankedItemsStillChecksWalletAndPotions), SmithingRankingWithoutBankedItemsStillChecksWalletAndPotions),
         (nameof(SmithingEquippedPotionHasFiniteStepCoverage), SmithingEquippedPotionHasFiniteStepCoverage),
+        (nameof(SmithingLevelBudgetsPostDepletionPreservation), SmithingLevelBudgetsPostDepletionPreservation),
+        (nameof(CraftingOptimizerComparesOwnedAndProcuredCombinations), CraftingOptimizerComparesOwnedAndProcuredCombinations),
+        (nameof(CraftingOptimizerCreditsPreparationXpAndSingleStepPreservation), CraftingOptimizerCreditsPreparationXpAndSingleStepPreservation),
+        (nameof(FletchingOptimizerUsesCombinedCoverageAndPreparationXp), FletchingOptimizerUsesCombinedCoverageAndPreparationXp),
+        (nameof(FletchingFinalDoseOutputAndIndependentCarver), FletchingFinalDoseOutputAndIndependentCarver),
+        (nameof(CraftingSingleStepPreservationAndRecursiveDepletion), CraftingSingleStepPreservationAndRecursiveDepletion),
+        (nameof(CraftingGemFinalDoseAndChiselCombination), CraftingGemFinalDoseAndChiselCombination),
         (nameof(CraftingLevelCreditsPreparationAndFiniteStepPotions), CraftingLevelCreditsPreparationAndFiniteStepPotions),
         (nameof(ArtisanLevelCreditsExpectedPreparationWithoutRelaxingConfidence), ArtisanLevelCreditsExpectedPreparationWithoutRelaxingConfidence),
         (nameof(FletchingForecastChangesWithEffectiveStatsAndStock), FletchingForecastChangesWithEffectiveStatsAndStock),
@@ -135,6 +156,17 @@ internal static partial class ProductionChainTests
         (nameof(SmithingCompletionPotionPreservesTheFinalSkipAndContinues), SmithingCompletionPotionPreservesTheFinalSkipAndContinues),
         (nameof(SmithingPreparationSharesPotionDosesWithTheFinalRecipe), SmithingPreparationSharesPotionDosesWithTheFinalRecipe),
         (nameof(SmithingGpPotionUsesPostSpendRewardAndKeepsAnvilCredit), SmithingGpPotionUsesPostSpendRewardAndKeepsAnvilCredit),
+        (nameof(SmithingScarstoneRetainsFinalRewardAndTimer), SmithingScarstoneRetainsFinalRewardAndTimer),
+        (nameof(SmithingScarstoneAndPotionShareIndependentDepletion), SmithingScarstoneAndPotionShareIndependentDepletion),
+        (nameof(SmithingScarstoneLevelCreditsFinitePreparationXp), SmithingScarstoneLevelCreditsFinitePreparationXp),
+        (nameof(SmithingOptimizerComparesOwnedVariantsAndScarstone), SmithingOptimizerComparesOwnedVariantsAndScarstone),
+        (nameof(SmithingOptimizerProcuresPotionsAndRejectsCircularInputs), SmithingOptimizerProcuresPotionsAndRejectsCircularInputs),
+        (nameof(SmithingOptimizerUsesPartialCoverageAndSharesPreparationStock), SmithingOptimizerUsesPartialCoverageAndSharesPreparationStock),
+        (nameof(RecursiveFiniteRewardBudgetsShareArtisanAndGatheringPhases), RecursiveFiniteRewardBudgetsShareArtisanAndGatheringPhases),
+        (nameof(RecursiveCoveredArtisanDoublingBudgetsOutputAndRespectsFinalDose), RecursiveCoveredArtisanDoublingBudgetsOutputAndRespectsFinalDose),
+        (nameof(SmithingCombinedOutputForecastCreditsSequentialDoublingPhases), SmithingCombinedOutputForecastCreditsSequentialDoublingPhases),
+        (nameof(SmithingLargeCoverageDoesNotAssumeFullBoostAtMeanDepletion), SmithingLargeCoverageDoesNotAssumeFullBoostAtMeanDepletion),
+        (nameof(SmithingOptimizerLevelUsesBankedScarstonesAndKeepsFixedRecipe), SmithingOptimizerLevelUsesBankedScarstonesAndKeepsFixedRecipe),
         (nameof(CopperArrowsResolvesTheFullChainAgainstInventory), CopperArrowsResolvesTheFullChainAgainstInventory),
         (nameof(StoneArrowsResolvesFletchingAndRanksGathering), StoneArrowsResolvesFletchingAndRanksGathering),
         (nameof(SharedIntermediatesReuseStockAndBatchSurplus), SharedIntermediatesReuseStockAndBatchSurplus),
@@ -159,6 +191,11 @@ internal static partial class ProductionChainTests
         (nameof(ChainmailGearRanksBankFundedLeatherAndPreservesCowhideAllocation), ChainmailGearRanksBankFundedLeatherAndPreservesCowhideAllocation),
         (nameof(MixedAcquisitionCraftsNestedBankFundedIntermediates), MixedAcquisitionCraftsNestedBankFundedIntermediates),
         (nameof(CrossMethodShopIncludesRecursiveCostsAndRestoresRejectedAllocations), CrossMethodShopIncludesRecursiveCostsAndRestoresRejectedAllocations),
+        (nameof(FiremakingOptimizationCombinesThreeSlotsAndBuysPartialCoverage), FiremakingOptimizationCombinesThreeSlotsAndBuysPartialCoverage),
+        (nameof(FiremakingOptimizationCreditsTimedPreparationXp), FiremakingOptimizationCreditsTimedPreparationXp),
+        (nameof(FiremakingFiniteSuppliesRetainTheirFinalBurn), FiremakingFiniteSuppliesRetainTheirFinalBurn),
+        (nameof(FiremakingFiniteRewardKeepsWholeLotStoppingTime), FiremakingFiniteRewardKeepsWholeLotStoppingTime),
+        (nameof(FiremakingFiniteFireflyLotsFollowTheCompletedTimer), FiremakingFiniteFireflyLotsFollowTheCompletedTimer),
         (nameof(FiremakingBurnRecipeCountsBurnsAndGathersMissingLogs), FiremakingBurnRecipeCountsBurnsAndGathersMissingLogs),
         (nameof(GatheringMasteryCountsCompletedActionsWithoutRewardStock), GatheringMasteryCountsCompletedActionsWithoutRewardStock),
         (nameof(GatheringMasteryFishingCountsAnyCatchAndBudgetsBait), GatheringMasteryFishingCountsAnyCatchAndBudgetsBait),
@@ -166,6 +203,9 @@ internal static partial class ProductionChainTests
         (nameof(FiremakingItemGainedUsesEffectiveChanceOnce), FiremakingItemGainedUsesEffectiveChanceOnce),
         (nameof(FiremakingEventAcquisitionUsesNativeLotsAndDoesNotCreditSurplus), FiremakingEventAcquisitionUsesNativeLotsAndDoesNotCreditSurplus),
         (nameof(FiremakingRewardTimingStopsOnWholeLots), FiremakingRewardTimingStopsOnWholeLots),
+        (nameof(CookingLevelSwitchesAtSupplyDepletion), CookingLevelSwitchesAtSupplyDepletion),
+        (nameof(StepArtisanLevelsComparePreparationAtDepletion), StepArtisanLevelsComparePreparationAtDepletion),
+        (nameof(FiremakingLevelSwitchesAtConsumableDepletion), FiremakingLevelSwitchesAtConsumableDepletion),
         (nameof(FiremakingLevelCarriesXpAndCraftsFromSharedBankedInputs), FiremakingLevelCarriesXpAndCraftsFromSharedBankedInputs),
         (nameof(FiremakingLevelBankedForecastExcludesShopsAndExternalSources), FiremakingLevelBankedForecastExcludesShopsAndExternalSources),
         (nameof(FiremakingLevel80RetainsFasterUnlockRouteWithBankedLogs), FiremakingLevel80RetainsFasterUnlockRouteWithBankedLogs),
@@ -196,6 +236,7 @@ internal static partial class ProductionChainTests
         (nameof(WoodcuttingSticksUseEffectiveChanceTimingAndOrdinaryDoubling), WoodcuttingSticksUseEffectiveChanceTimingAndOrdinaryDoubling),
         (nameof(WoodcuttingSticksBoundLargeForecastsAndPreserveScope), WoodcuttingSticksBoundLargeForecastsAndPreserveScope),
         (nameof(WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks), WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks),
+        (nameof(WoodcuttingLevelSwitchesAtDepletion), WoodcuttingLevelSwitchesAtDepletion),
         (nameof(WoodcuttingLevelsPreserveExternalGatesAndFixedFallback), WoodcuttingLevelsPreserveExternalGatesAndFixedFallback),
         (nameof(WoodcuttingLevelGatesRespectNativeAlternatives), WoodcuttingLevelGatesRespectNativeAlternatives),
         (nameof(WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut), WoodcuttingLastOvergrowthStackBoostsTheFinishingHitAndCut),
@@ -204,7 +245,17 @@ internal static partial class ProductionChainTests
         (nameof(WoodcuttingRejectedTreeWorkDoesNotGenerateOvergrowth), WoodcuttingRejectedTreeWorkDoesNotGenerateOvergrowth),
         (nameof(WoodcuttingRejectedDependencyRouteRestoresOvergrowth), WoodcuttingRejectedDependencyRouteRestoresOvergrowth),
         (nameof(WoodcuttingWeakSpotUsesRoundedDownTotalDamage), WoodcuttingWeakSpotUsesRoundedDownTotalDamage),
-        (nameof(WoodcuttingCreditsOnlyTheStrongestStandaloneModifier), WoodcuttingCreditsOnlyTheStrongestStandaloneModifier),
+        (nameof(WoodcuttingCombinesNativeDamageRolls), WoodcuttingCombinesNativeDamageRolls),
+        (nameof(WoodcuttingFiniteSuppliesCarryHpAndAllocateAcrossStages), WoodcuttingFiniteSuppliesCarryHpAndAllocateAcrossStages),
+        (nameof(WoodcuttingFiniteFinalHitRetainsOvergrowthButExpiresBeforeCutReward), WoodcuttingFiniteFinalHitRetainsOvergrowthButExpiresBeforeCutReward),
+        (nameof(WoodcuttingOptimizerComparesOwnedAndProcurement), WoodcuttingOptimizerComparesOwnedAndProcurement),
+        (nameof(RecursiveWoodcuttingComparesWholeParent), RecursiveWoodcuttingComparesWholeParent),
+        (nameof(RecursiveFishingUsesOwnedPotionAndPreservesPriority), RecursiveFishingUsesOwnedPotionAndPreservesPriority),
+        (nameof(RecursiveFishingRetainsFiniteCookingParentSupply), RecursiveFishingRetainsFiniteCookingParentSupply),
+        (nameof(RecursiveFireflyComparesEventSupply), RecursiveFireflyComparesEventSupply),
+        (nameof(RecursiveArtisanUsesBankedRunePotionAndSharesStock), RecursiveArtisanUsesBankedRunePotionAndSharesStock),
+        (nameof(RecursiveThievingComparesItemYieldWithOwnedPotion), RecursiveThievingComparesItemYieldWithOwnedPotion),
+        (nameof(WoodcuttingOptimizerCreditsProcurementXpAndOvergrowth), WoodcuttingOptimizerCreditsProcurementXpAndOvergrowth),
         (nameof(WoodcuttingDistinguishesMissingChancesFromZero), WoodcuttingDistinguishesMissingChancesFromZero),
         (nameof(MiningUsesEarlyBreakChanceAndMinimumProgress), MiningUsesEarlyBreakChanceAndMinimumProgress),
         (nameof(MiningTopazVeinStacksExtraProductsDoublingAndShatter), MiningTopazVeinStacksExtraProductsDoublingAndShatter),
@@ -224,6 +275,23 @@ internal static partial class ProductionChainTests
         (nameof(MiningRankingIdentifiesUntimedRocksOnly), MiningRankingIdentifiesUntimedRocksOnly),
         (nameof(MiningTrainingUsesFinalDoseAndEffectiveShatterXp), MiningTrainingUsesFinalDoseAndEffectiveShatterXp),
         (nameof(MiningConsumableBalancesAreSharedAcrossAcquisition), MiningConsumableBalancesAreSharedAcrossAcquisition),
+        (nameof(MiningFiniteCombinationRetainsFinalRewardsAndTimer), MiningFiniteCombinationRetainsFinalRewardsAndTimer),
+        (nameof(MiningFiniteNailsCarryFinalProspectingAndShareLogs), MiningFiniteNailsCarryFinalProspectingAndShareLogs),
+        (nameof(MiningFiniteCombinationCarriesAcrossLevelAndAcquisition), MiningFiniteCombinationCarriesAcrossLevelAndAcquisition),
+        (nameof(MiningLevelSwitchesAtDepletion), MiningLevelSwitchesAtDepletion),
+        (nameof(MiningFiniteGeodeRewardStopsWhenEffectExpires), MiningFiniteGeodeRewardStopsWhenEffectExpires),
+        (nameof(MiningOptimizerProbesLowerFundedBatch), MiningOptimizerProbesLowerFundedBatch),
+        (nameof(WoodcuttingOptimizerProbesLowerFundedBatch), WoodcuttingOptimizerProbesLowerFundedBatch),
+        (nameof(CookingOptimizerProbesIntermediateFundedStock), CookingOptimizerProbesIntermediateFundedStock),
+        (nameof(RecursivePilotComparesRabbitFurParentDuration), RecursivePilotComparesRabbitFurParentDuration),
+        (nameof(RecursivePilotComparesSushiParentDuration), RecursivePilotComparesSushiParentDuration),
+        (nameof(RecursivePilotComparesRuniteParentDuration), RecursivePilotComparesRuniteParentDuration),
+        (nameof(SmithingOptimizerProbesIntermediateFundedStock), SmithingOptimizerProbesIntermediateFundedStock),
+        (nameof(MiningOptimizerComparesProcurementAndPartialCoverage), MiningOptimizerComparesProcurementAndPartialCoverage),
+        (nameof(MiningOptimizerCombinesOwnedSuppliesForLevelAndGold), MiningOptimizerCombinesOwnedSuppliesForLevelAndGold),
+        (nameof(MiningOptimizerUsesSuperPotionForGeodes), MiningOptimizerUsesSuperPotionForGeodes),
+        (nameof(MiningOptimizerCreditsProcurementXp), MiningOptimizerCreditsProcurementXp),
+        (nameof(CookingOptimizerCreditsProcurementXp), CookingOptimizerCreditsProcurementXp),
         (nameof(GatheredSurplusAndBankStockAreSharedAcrossBranches), GatheredSurplusAndBankStockAreSharedAcrossBranches),
         (nameof(ExpectedGatheringExcessIsNotAvailableToSiblings), ExpectedGatheringExcessIsNotAvailableToSiblings),
         (nameof(FiremakingLedgerCarriesDependableBatchExcessAcrossUnlock), FiremakingLedgerCarriesDependableBatchExcessAcrossUnlock),
@@ -255,6 +323,9 @@ internal static partial class ProductionChainTests
         (nameof(HuntingRankingEvaluatesEligibleMethodsWithFiniteBaitAndTrapShortages), HuntingRankingEvaluatesEligibleMethodsWithFiniteBaitAndTrapShortages),
         (nameof(HuntingPreparationBudgetsBaitAndSharesRecursiveStock), HuntingPreparationBudgetsBaitAndSharesRecursiveStock),
         (nameof(HuntingPotionFinishesTheFinalBoostedCapture), HuntingPotionFinishesTheFinalBoostedCapture),
+        (nameof(HuntingFiniteEquipmentDepletesIndependently), HuntingFiniteEquipmentDepletesIndependently),
+        (nameof(HuntingOptimizerComparesCompatibleOwnedEquipment), HuntingOptimizerComparesCompatibleOwnedEquipment),
+        (nameof(HuntingOptimizerCreditsPreparationXpAndAnimalJournal), HuntingOptimizerCreditsPreparationXpAndAnimalJournal),
         (nameof(HuntingRankingRequiresCurrentRecursiveAccessForTrapShortages), HuntingRankingRequiresCurrentRecursiveAccessForTrapShortages),
         (nameof(HuntingRankingCancelsAndRejectsObsoleteOpenings), HuntingRankingCancelsAndRejectsObsoleteOpenings),
         (nameof(HuntingGoldIntegratesRoundedPrimaryQuantities), HuntingGoldIntegratesRoundedPrimaryQuantities),
@@ -286,6 +357,12 @@ internal static partial class ProductionChainTests
         (nameof(FishingPriorityRetriesNonPriorityOutcomesOnce), FishingPriorityRetriesNonPriorityOutcomesOnce),
         (nameof(FishingJunkRerollSelectsFishDirectly), FishingJunkRerollSelectsFishDirectly),
         (nameof(FishingGoldValuesTheFinalDrawAndOrderedSpecials), FishingGoldValuesTheFinalDrawAndOrderedSpecials),
+        (nameof(FishingOptimizerRanksOwnedAndTimedPartialSupplies), FishingOptimizerRanksOwnedAndTimedPartialSupplies),
+        (nameof(FishingOptimizerConsidersIntermediateBankFundedRockyShoresBait), FishingOptimizerConsidersIntermediateBankFundedRockyShoresBait),
+        (nameof(FishingOptimizerCreditsPreparationXpAndUnlocks), FishingOptimizerCreditsPreparationXpAndUnlocks),
+        (nameof(FishingFinitePotionAndBaitDepleteIndependently), FishingFinitePotionAndBaitDepleteIndependently),
+        (nameof(FishingLevelPotionExpiresBeforeNextCast), FishingLevelPotionExpiresBeforeNextCast),
+        (nameof(FishingLevelSwitchesAtDepletion), FishingLevelSwitchesAtDepletion),
         (nameof(FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables), FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables),
         (nameof(FishingGoldRecommendationComparesTheCompleteFiniteBaitTrip), FishingGoldRecommendationComparesTheCompleteFiniteBaitTrip),
         (nameof(FishingBaitReconstructionChecksNativeChanceWithClamps), FishingBaitReconstructionChecksNativeChanceWithClamps),
@@ -310,8 +387,12 @@ internal static partial class ProductionChainTests
         (nameof(GlowfinMasteryTargetsCookedOutputAndUsesFishingForShortages), GlowfinMasteryTargetsCookedOutputAndUsesFishingForShortages),
         (nameof(CookingCategoryPlansUseSelectedRecipeAndKeepLockedChoices), CookingCategoryPlansUseSelectedRecipeAndKeepLockedChoices),
         (nameof(HerblorePlansPartialBatchesAndRecursivePerBottleCosts), HerblorePlansPartialBatchesAndRecursivePerBottleCosts),
+        (nameof(HerbloreLevelSizesProductionUnlockFromDependableOutput), HerbloreLevelSizesProductionUnlockFromDependableOutput),
+        (nameof(HerbloreLevelSwitchesAfterAssistedBatch), HerbloreLevelSwitchesAfterAssistedBatch),
         (nameof(HerbloreLevelUsesProducedGatesAndCarriesFinalDose), HerbloreLevelUsesProducedGatesAndCarriesFinalDose),
         (nameof(HerbloreRankingPrefersCompletePreparationAndFiniteBrewing), HerbloreRankingPrefersCompletePreparationAndFiniteBrewing),
+        (nameof(HerbloreOptimizerCreditsSequentialBrewingAndPreparationXp), HerbloreOptimizerCreditsSequentialBrewingAndPreparationXp),
+        (nameof(HerbloreCatalystFinalDoseAndIndependentBatchTiming), HerbloreCatalystFinalDoseAndIndependentBatchTiming),
         (nameof(HerblorePreparationTimesCapturedDawnsteelBarRoute), HerblorePreparationTimesCapturedDawnsteelBarRoute),
         (nameof(HerblorePreparationAcquiresRabbitTraps), HerblorePreparationAcquiresRabbitTraps),
         (nameof(HerbloreUsesKnownInputsWithoutInventingBatchTiming), HerbloreUsesKnownInputsWithoutInventingBatchTiming),
@@ -322,11 +403,17 @@ internal static partial class ProductionChainTests
         (nameof(TaggedRunecraftingMasteryUsesTagMembershipAndEffectiveRuneOutput), TaggedRunecraftingMasteryUsesTagMembershipAndEffectiveRuneOutput),
         (nameof(TaggedRunecraftingMasteryKeepsEquipmentCreditAndRunePacksDistinct), TaggedRunecraftingMasteryKeepsEquipmentCreditAndRunePacksDistinct),
         (nameof(RunecraftingPotionRetainsBoostedFinalDoseAndDoublesOutput), RunecraftingPotionRetainsBoostedFinalDoseAndDoublesOutput),
+        (nameof(RunecraftingPackUsesFinalDoseAndCountsOnlyTargetRune), RunecraftingPackUsesFinalDoseAndCountsOnlyTargetRune),
+        (nameof(RunecraftingRunegrafterSharesFinalRewardAndDepletesIndependently), RunecraftingRunegrafterSharesFinalRewardAndDepletesIndependently),
+        (nameof(RunecraftingOptimizerCombinesOwnedToolAndProcurementXp), RunecraftingOptimizerCombinesOwnedToolAndProcurementXp),
         (nameof(RunecraftingWizardHatAndBootsBreakTiesByXpThenGp), RunecraftingWizardHatAndBootsBreakTiesByXpThenGp),
         (nameof(RunecraftingPreparationSharesOneEquippedRuneDose), RunecraftingPreparationSharesOneEquippedRuneDose),
         (nameof(BeastcraftingMasteryUsesCreditedItemAndSelectedRecipe), BeastcraftingMasteryUsesCreditedItemAndSelectedRecipe),
         (nameof(BeastcraftingMasteryStepsUseFullCreditForEachCompletedCraft), BeastcraftingMasteryStepsUseFullCreditForEachCompletedCraft),
         (nameof(BeastcraftingShieldUsesFiniteStepPotionAndNativeCredit), BeastcraftingShieldUsesFiniteStepPotionAndNativeCredit),
+        (nameof(BeastcraftingFinitePreservationUsesOneLedger), BeastcraftingFinitePreservationUsesOneLedger),
+        (nameof(BeastcraftingOptimizerUsesPartialSupplyAndPreparationXp), BeastcraftingOptimizerUsesPartialSupplyAndPreparationXp),
+        (nameof(AstrologyOptimizerComparesOwnedAndTimedPartialCoverage), AstrologyOptimizerComparesOwnedAndTimedPartialCoverage),
         (nameof(BeastcraftingRankRecipesIncludesHuntingAndPreparation), BeastcraftingRankRecipesIncludesHuntingAndPreparation),
         (nameof(BeastcraftingLevelProjectsShieldUnlockAndBankedProgress), BeastcraftingLevelProjectsShieldUnlockAndBankedProgress),
         (nameof(BeastcraftingLevelReplenishesHuntingTrapsForProjectedTraining), BeastcraftingLevelReplenishesHuntingTrapsForProjectedTraining),
@@ -1342,6 +1429,23 @@ internal static partial class ProductionChainTests
             }
         };
 
+    private static void WoodcuttingLevelSwitchesAtDepletion()
+    {
+        var ordinary = new WoodcuttingCycle(2, 0, 0, 0);
+        var boosted = ordinary with { RawDoubleDamage = 1 };
+        var fast = WoodcuttingMethod("Fast") with
+        {
+            Cycle = boosted with { FiniteSupplies = new([new("Potion", 4, 0)], [ordinary, boosted]) }
+        };
+        var steady = WoodcuttingMethod("Steady", 1500);
+        WoodcuttingRoutes.LevelMethod[] methods = [new(fast, 10, 0), new(steady, 10, 0)];
+        var route = WoodcuttingRoutes.Level(methods, 0, 100, null)!;
+        Equal(TimeSpan.FromSeconds(13), route.Duration);
+        Equal(true, route.LevelSteps!.SequenceEqual([new("Fast", 4, 0, 40), new("Steady", 6, 40, 100)]));
+        Equal(4L, route.FiniteSpent!["Potion"]);
+        Equal(TimeSpan.FromSeconds(16), WoodcuttingRoutes.Level(methods, 0, 100, "Fast")!.Duration);
+    }
+
     private static void WoodcuttingLevelsCarryWholeCutXpAcrossUnlocks()
     {
         var early = new WoodcuttingRoutes.LevelMethod(WoodcuttingMethod("Early"), 6, 0);
@@ -1553,7 +1657,7 @@ internal static partial class ProductionChainTests
 
         var guaranteedProcs = flatBonus with { RawDoubling = 1, Cycle = new MiningCycle(1, 0, 1, 1) };
         var stacked = CalculateWithGathering(uncut, 19, Inventory(), [guaranteedProcs]).Expected;
-        Equal<decimal?>(24, stacked.Outputs!.Single().Quantity); // (3 effective units + 1) × 2 × 3.
+        Equal<decimal?>(24, stacked.Outputs!.Single().Quantity); // (3 effective units + 1) Ãƒâ€” 2 Ãƒâ€” 3.
     }
 
     private static void MiningDistinguishesMissingModifiersFromZero()
@@ -1825,6 +1929,401 @@ internal static partial class ProductionChainTests
         Equal("Supported", ranking.Winner?.ActivityId);
         Equal("Unknown", ranking.Untimed.Single());
     }
+    private static GatheringActivitySnapshot MiningOptimizationRock(params string[] options)
+    {
+        var ordinary = new MiningCycle(.25, 0, 0, 0) { Rewards = new(1, []) };
+        var basis = new MiningOptimizationProfile("MelvorBase:Ore", new(1000, 10, 1, 0, ordinary),
+            .25, 0, 1000, 0, 0, 1, 100, 2,
+            options.Select(id => new MiningFiniteSupply(id, 0, 0, id == ProductionChainCalculator.MiningNails)).ToArray());
+        return new("Rock", "Ore", true, 1000, 1, 1, 0, ordinary with { Optimization = basis })
+            { Identity = new("MelvorBase:Mining", "Mining", "Rock") };
+    }
+
+    private static void MiningOptimizerProbesLowerFundedBatch()
+    {
+        var potion = ProductionChainCalculator.MiningPotionIds[1];
+        var rock = MiningOptimizationRock(potion);
+        var brew = Recipe("Brew", potion, 25, [new("Herb", 1)], interval: 4000);
+        var request = new ProductionPlanRequest(new("Ore", 100), Inventory((potion, 100), ("Herb", 6)),
+            [brew.Wrapper], [brew.Definition]) { Model = CalculationModel.Expected };
+        var plan = ProductionChainCalculator.OptimizeMiningReward(request, [rock], 100, false, "Rock").Plan!;
+        Equal(true, plan.TotalDuration <= TimeSpan.FromSeconds(218.313));
+        Equal<decimal?>(200, Child(plan, potion).RequiredQuantity);
+    }
+
+    private static void WoodcuttingOptimizerProbesLowerFundedBatch()
+    {
+        var potion = ProductionChainCalculator.WoodcuttingSupplyIds[1];
+        var tree = WoodcuttingOptimizationTree("Tree", potion);
+        var brew = Recipe("Brew", potion, 25, [new("Herb", 1)], interval: 3000);
+        var request = new ProductionPlanRequest(new("Log", 1), Inventory((potion, 65), ("Herb", 6)),
+            [brew.Wrapper], [brew.Definition]) { Model = CalculationModel.Expected };
+        var route = ProductionChainCalculator.OptimizeWoodcuttingReward(request, [tree], 10, "GP", "Tree")!;
+        Equal(true, route.Duration <= TimeSpan.FromSeconds(97.657));
+        Equal<decimal?>(90, route.Supplies!.Single().RequiredQuantity);
+    }
+
+    private static void CookingOptimizerProbesIntermediateFundedStock()
+    {
+        var mitts = new ProductionChainCalculator.CookingSupply(ProductionChainCalculator.CookingMitts, 0, 30);
+        var meal = Recipe("Cook", "Meal", 1, [new("Raw", 1)], interval: 1000);
+        var craft = Recipe("MakeMitts", mitts.Id, 25, [new("Fur", 1)], interval: 7000);
+        var effective = meal.Wrapper with { Stats = meal.Wrapper.Stats! with
+        {
+            Cooking = new(.5, 0) { Optimization = new(0, 69, [mitts]) }
+        } };
+        var request = new ProductionPlanRequest(new("Meal", 100) { SourceRecipeId = "Cook" },
+            Inventory(("Raw", 2000), ("Fur", 8), (mitts.Id, 60)), [effective, craft.Wrapper],
+            [meal.Definition, craft.Definition]) { Model = CalculationModel.Expected };
+        var result = ProductionChainCalculator.Calculate(request).Expected;
+        Equal(true, result.TotalDuration <= TimeSpan.FromSeconds(164.479));
+        Equal(true, Child(result, mitts.Id).ShortageQuantity > 0);
+    }
+
+    private static void RecursivePilotComparesRabbitFurParentDuration()
+    {
+        const string fur = "Test:HuntingMaterial";
+        const string potion = "MelvorBase:HuntingPotionP2A";
+        var mitts = ProductionChainCalculator.CookingMitts;
+        var (meal, cooking) = Recipe("Meal", "Meal", 1, [new("Ingredients", 1)], interval: 3000);
+        var stats = cooking.Stats! with { Cooking = new(ProductionChainCalculator.CookingSuccess(236, 340), .5)
+            { Optimization = new(236, 340, [new(mitts, 0, 30)]) } };
+        var mittRecipe = Recipe("MakeMitts", mitts, 25, [new(fur, 1)], interval: 100);
+        var furRow = new GatheringReward(fur, GatheringRewardCadence.OnCompletion, 10, 1, 1);
+        var cycle = ChickenHunt with
+        {
+            RawSurveyInterval = 0, RawSurveySuccessChance = 1, RawTrappingSuccessChance = .5, RawFreshTrappingChance = .5,
+            RawConsecutiveFailureBonus = 0, RawTrappingReattemptChance = 0, TrackingSteps = (1, 1),
+            TrackingInterval = (1000, 1000), TrappingInterval = (1000, 1000), TrapItemId = null, TraplessEnabled = true,
+            JournalLevel = 25, Journal = new(0, 0, 10, []),
+            Rewards = new([furRow], [], new(25, 0, 0), 0)
+        };
+        ProductionChainNode Forecast(bool pilot)
+        {
+            var hunt = cycle with { Optimization = pilot ? new([new(potion, 0, 0)], 0, 0, [furRow], []) : null };
+            var target = new ProductionTarget("Meal", 1500) { SourceRecipeId = meal.RecipeId, SourceSkillId = "MelvorBase:Cooking" };
+            var request = new ProductionPlanRequest(target, Inventory(("Ingredients", 10_000), (fur, 0), (mitts, 0), (potion, 100)),
+                [cooking with { EntityId = "MelvorBase:Cooking", Stats = stats }, mittRecipe.Wrapper],
+                [meal, mittRecipe.Definition],
+                [new("BushlandRabbit", fur, true, null, 10, null, null, hunt)
+                    { Identity = new("MelvorBase:Hunting", "Hunting", "Bushland Rabbit") }]) { Model = CalculationModel.Expected };
+            return ProductionChainCalculator.Calculate(request).Expected;
+        }
+        var control = Forecast(false);
+        var assisted = Forecast(true);
+        Equal(true, assisted.TotalDuration < control.TotalDuration);
+        var supply = Child(Child(Child(assisted, mitts), fur), potion);
+        Equal(supply.RequiredQuantity, supply.InventoryUsed);
+        Equal<decimal?>(0, supply.ShortageQuantity);
+    }
+
+    private static void RecursivePilotComparesSushiParentDuration()
+    {
+        const string sushi = "MelvorBase:TunaSharkSushi";
+        var mitts = ProductionChainCalculator.CookingMitts;
+        var food = new ThievingTraining.Food(sushi, 0, 20, 20, 19, 20, 1, 0, true);
+        var method = ThievingOptimizationMethod([new(new(sushi, 0, 1), food)], damage: 1);
+        var activity = ThievingOptimizationActivity(method);
+        var target = new GatheringObjectiveTarget("MelvorBase:Thieving", "NPC", 500);
+        var (recipe, wrapper) = Recipe("Sushi", sushi, 4, [new("Ingredient", 1)], 1000);
+        ProductionChainNode Forecast(int availableMitts)
+        {
+            var stats = wrapper.Stats! with { Cooking = new(ProductionChainCalculator.CookingSuccess(25, 100), 0)
+                { Optimization = new(25, 100, [new(mitts, availableMitts, 30)]) } };
+            var request = new ProductionPlanRequest(new(sushi, 1), Inventory(("Ingredient", 1000), (sushi, 0)),
+                [wrapper with { Stats = stats }], [recipe]);
+            return ProductionChainCalculator.OptimizeThievingObjective(request, target, activity);
+        }
+        var ordinary = Forecast(0);
+        var assisted = Forecast(1000);
+        Equal(true, assisted.TotalDuration < ordinary.TotalDuration);
+        Equal(true, Child(assisted, sushi).Ingredients!.Any(row => row.Id == mitts));
+    }
+
+    private static void RecursivePilotComparesRuniteParentDuration()
+    {
+        const string ore = "Test:MiningMaterial";
+        const string smithing = "MelvorBase:Smithing";
+        var potion = ProductionChainCalculator.MiningPotionIds[1];
+        var second = ProductionChainCalculator.MiningPotionIds[2];
+        var rock = MiningOptimizationRock(potion, second) with { ItemId = ore };
+        var (forge, wrapper) = Recipe("ForgeRunite", "Bar", 1, [new(ore, 1)]);
+        var stats = wrapper.Stats! with { Steps = 3, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new([new(ProductionChainCalculator.SmithingPotionIds[0], 0, 0, 1)], new(0, 0, 1000, 800, 0, 10, 11)) };
+        ProductionChainNode Forecast(int brewInterval, bool compete = false, int owned = 0, int crafts = 100, int weakerOwned = 0)
+        {
+            var brew = Recipe("RuniteBrew", potion, 100, [new("Herb", 1)], interval: brewInterval);
+            var costs = compete ? stats with { ItemCosts = [new(ore, 1), new("Herb", 1)] } : stats;
+            var target = new ProductionTarget("Bar", crafts)
+            { SourceSkillId = smithing, SourceRecipeId = forge.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+            var request = new ProductionPlanRequest(target, Inventory((ore, 0), ("Herb", compete ? 100 : 20), (potion, owned), (second, weakerOwned)),
+                [wrapper with { EntityId = smithing, Stats = costs }, brew.Wrapper],
+                [forge with { SkillId = smithing }, brew.Definition], [rock]) { Model = CalculationModel.Expected };
+            return ProductionChainCalculator.Calculate(request).Expected;
+        }
+        var slow = Forecast(1_000_000);
+        var fast = Forecast(1000);
+        if (fast.TotalDuration >= slow.TotalDuration || fast.TotalDuration is null)
+            throw new InvalidOperationException($"Expected the inexpensive Mining potion to win. Cheap: {fast.TotalDuration}, expensive: {slow.TotalDuration}.");
+        Equal(true, Child(fast, ore).Ingredients!.Any(row => row.Id == potion));
+        Equal(false, Child(slow, ore).Ingredients!.Any(row => row.Id == potion));
+        var competing = Forecast(1000, compete: true);
+        Equal(false, Child(competing, ore).Ingredients!.Any(row => row.Id == potion));
+        Equal<decimal?>(0, Child(competing, "Herb").ShortageQuantity);
+        var largeOwned = Forecast(1_000_000, owned: 750, crafts: 1000);
+        var unassisted = Forecast(1_000_000, crafts: 1000);
+        Equal<decimal?>(750, Child(Child(largeOwned, ore), potion).RequiredQuantity);
+        Equal(Child(unassisted, ore).RequiredQuantity, Child(largeOwned, ore).RequiredQuantity);
+        Equal(true, largeOwned.TotalDuration < unassisted.TotalDuration);
+        var switchRoute = Forecast(1000, crafts: 1000, weakerOwned: 750);
+        var noSwitch = Forecast(1_000_000, crafts: 1000, weakerOwned: 750);
+        var miningSupplies = Child(switchRoute, ore).Ingredients!;
+        Equal(true, miningSupplies.Select(row => row.Id).SequenceEqual([second, potion]));
+        Equal<decimal?>(750, miningSupplies[0].InventoryUsed);
+        Equal(true, switchRoute.TotalDuration < noSwitch.TotalDuration);
+    }
+
+    private static void SmithingOptimizerProbesIntermediateFundedStock()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var potion = ProductionChainCalculator.SmithingPotionIds[0];
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var target = new ProductionTarget("Dagger", 100) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        var stats = wrapper.Stats! with { Steps = 3, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new([new(potion, 0, 0, 1)], new(0, 0, 1000, 800, 0, 10, 11)) };
+        var brew = Recipe("Brew", potion, 25, [new("Herb", 1)], interval: 10000);
+        var request = new ProductionPlanRequest(target, Inventory(("Bar", 100), ("Herb", 6), (potion, 100)),
+            [wrapper with { EntityId = skill, Stats = stats }, brew.Wrapper], [recipe with { SkillId = skill }, brew.Definition])
+            { Model = CalculationModel.Expected };
+        var result = ProductionChainCalculator.Calculate(request).Expected;
+        Equal(true, result.TotalDuration <= TimeSpan.FromSeconds(242));
+        Equal(true, Child(result, potion).ShortageQuantity > 0);
+    }
+
+    private static void MiningOptimizerComparesProcurementAndPartialCoverage()
+    {
+        var potion = ProductionChainCalculator.MiningPotionIds[1];
+        var rock = MiningOptimizationRock(potion);
+        var baseline = ProductionChainCalculator.Calculate(new("MelvorBase:Mining", "Rock", 100), rock, Inventory()).Expected;
+        var cheap = Recipe("Brew", potion, 100, [new("Herb", 1)]);
+        var expensive = Recipe("Brew", potion, 100, [new("Herb", 1)], interval: 1000000);
+        var partial = Recipe("Brew", potion, 1, [new("Herb", 1)], interval: 100);
+        ProductionChainNode Forecast((ArtisanRecipeSnapshot Definition, EffectiveArtisanRecipeSnapshot Wrapper) recipe, int herbs)
+        {
+            var request = new ProductionPlanRequest(new("Ore", 100), Inventory(("Herb", herbs)), [recipe.Wrapper], [recipe.Definition]);
+            return ProductionChainCalculator.OptimizeMiningReward(request, [rock], 100, false, "Rock").Plan!;
+        }
+        var winner = Forecast(cheap, 10);
+        Equal(true, winner.TotalDuration < baseline.TotalDuration);
+        Equal(true, winner.PreparationDuration > TimeSpan.Zero);
+        Equal(true, winner.Ingredients!.Any(row => row.Id == potion));
+        Equal(baseline.TotalDuration, Forecast(expensive, 10).TotalDuration);
+        var limited = Forecast(partial, 10);
+        Equal(true, limited.TotalDuration < baseline.TotalDuration);
+        Equal(true, limited.Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void MiningOptimizerCombinesOwnedSuppliesForLevelAndGold()
+    {
+        var potion = ProductionChainCalculator.MiningPotionIds[1];
+        var splint = ProductionChainCalculator.MiningSplint;
+        var rock = MiningOptimizationRock(potion, splint);
+        var inventory = Inventory((potion, 1000), (splint, 1000));
+        var request = new ProductionPlanRequest(new("Ore", 100), inventory, [], []);
+        var baseline = ProductionChainCalculator.ForecastMiningLevel([new("Rock", 0, new(10, new(1000, (MiningCycle)rock.Cycle!)))],
+            inventory, 0, 1000, 10000, "Rock")!;
+        var level = ProductionChainCalculator.OptimizeMiningLevel(request, [new(rock, 0, 10)], 0, 1000, 10000, "Rock")!;
+        Equal(true, level.Duration < baseline.Duration);
+        Equal("Rock", level.Steps[0].ActivityId);
+        Equal(true, level.Steps[0].Materials.Any(row => row.Id == potion));
+        Equal(true, level.Steps[0].Materials.Any(row => row.Id == splint));
+        var gold = ProductionChainCalculator.OptimizeMiningReward(request, [rock], 100, true).Plan!;
+        Equal(true, gold.Ingredients!.Any(row => row.Id == potion));
+        Equal(true, gold.Ingredients!.Any(row => row.Id == splint));
+    }
+
+    private static void MiningOptimizerCreditsProcurementXp()
+    {
+        var potion = ProductionChainCalculator.MiningPotionIds[1];
+        var rock = MiningOptimizationRock(potion);
+        var brew = Recipe("Brew", potion, 100, [new("IngredientOre", 1)]);
+        ProductionChainCalculator.MiningLevelRoute Forecast(double target, double award, bool unlock = false, bool shatter = false)
+        {
+            var source = new GatheringActivitySnapshot("IngredientRock", "IngredientOre", true, 1000, 1, 1, shatter ? 1 : 0,
+                new MiningCycle(1, 0, shatter ? 1 : 0, 0) { BreakXp = award })
+                { Identity = new("MelvorBase:Mining", "Mining", "IngredientRock") };
+            var request = new ProductionPlanRequest(new("Ore", 1), Inventory(), [brew.Wrapper], [brew.Definition], [source])
+                { Model = CalculationModel.Expected };
+            var cycle = (MiningCycle)rock.Cycle!;
+            var fast = rock with { ActivityId = "FastRock", IsAvailable = false,
+                Cycle = cycle with { Optimization = cycle.Optimization! with { Ordinary = cycle.Optimization.Ordinary with { BreakXp = 100 } } } };
+            return ProductionChainCalculator.OptimizeMiningLevel(request, unlock ? [new(rock, 0, 10), new(fast, 150, 100)] : [new(rock, 0, 10)],
+                0, target, 10000, unlock ? null : "Rock")!;
+        }
+        var baseline = Forecast(1000, 0);
+        var credited = Forecast(1000, 50);
+        Equal(true, credited.Duration < baseline.Duration);
+        Equal(true, credited.Steps[0].StartXp > 0);
+        Equal(true, credited.Steps.Sum(step => step.Actions) < baseline.Steps.Sum(step => step.Actions));
+        var completed = Forecast(100, 100);
+        Equal(TimeSpan.FromSeconds(2), completed.Duration);
+        Equal(0d, completed.Steps.Sum(step => step.Actions));
+        Equal(true, completed.Steps[0].Materials.Any(row => row.Id == potion));
+        var unlocked = Forecast(1000, 200, unlock: true);
+        Equal("FastRock", unlocked.Steps[0].ActivityId);
+        Equal(true, unlocked.Steps[0].StartXp >= 150);
+        var shatter = Forecast(1000, 50, shatter: true);
+        var acquired = shatter.Steps[0].Materials.Single(row => row.Id == potion).Ingredients!.Single(row => row.Id == "IngredientOre");
+        Equal(100d * acquired.Gathering!.CyclesRequired!.Value, shatter.Steps[0].StartXp);
+        Console.WriteLine($"Mining procurement XP fixture: {baseline.Duration} -> {credited.Duration}; preparation-only {completed.Duration}");
+    }
+
+    private static void CookingOptimizerCreditsProcurementXp()
+    {
+        var mitts = new ProductionChainCalculator.CookingSupply(ProductionChainCalculator.CookingMitts, 0, 30);
+        var train = CookLevel("Train", "Raw", 10, 0, 0, 69) with { OptionalSupplies = [mitts] };
+        var make = Recipe("Make", mitts.Id, 10, [new("Ingredient", 1)]);
+        ProductionChainCalculator.LevelForecast Forecast(double target, double award, bool unlock = false)
+        {
+            var prep = CookLevel("Make", "Ingredient", award, null, 0, 69);
+            var wrapper = make.Wrapper with { Stats = make.Wrapper.Stats! with { Cooking = new(.5, 0) } };
+            var request = new ProductionPlanRequest(new("Cooked", 1), Inventory(("Raw", 1000), ("Ingredient", 1000)),
+                [wrapper], [make.Definition]) { Model = CalculationModel.Expected };
+            var fast = CookLevel("Fast", "Raw", 10, 40, 0, 69, 100) with { OptionalSupplies = [mitts] };
+            return ProductionChainCalculator.ForecastCookingLevel(request, unlock ? [train, prep, fast] : [train, prep],
+                [new(1, 0)], 0, target, 10000, unlock ? null : "Train")!;
+        }
+        var ordinary = Forecast(100, 0);
+        var credited = Forecast(100, 20);
+        Equal(true, credited.Plan.TotalDuration < ordinary.Plan.TotalDuration);
+        Equal(40d, credited.Steps[0].StartXp);
+        Equal(6L, credited.Steps.Sum(step => step.Actions));
+        var completed = Forecast(30, 30);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), completed.Plan.TotalDuration);
+        Equal(0L, completed.Steps.Sum(step => step.Actions));
+        Equal(30d, completed.Steps[0].EndXp);
+        Equal(true, completed.Steps[0].Materials.Any(row => row.Id == mitts.Id));
+        var unlocked = Forecast(100, 40, true);
+        Equal("Fast", unlocked.Steps[0].RecipeId);
+        Equal(true, unlocked.Steps[0].StartXp >= 40);
+        Equal(false, unlocked.Plan.IsLocked);
+        Console.WriteLine($"Cooking procurement XP fixture: {ordinary.Plan.TotalDuration} -> {credited.Plan.TotalDuration}; preparation-only {completed.Plan.TotalDuration}");
+    }
+
+    private static void MiningOptimizerUsesSuperPotionForGeodes()
+    {
+        var potion = ProductionChainCalculator.MiningPotionIds[5];
+        var rock = MiningOptimizationRock(potion);
+        var cycle = (MiningCycle)rock.Cycle!;
+        var ordinary = cycle.Optimization!.Ordinary.Cycle with
+        {
+            RewardItemId = "MelvorBase:Geode",
+            Rewards = new(1, [new("MelvorBase:Geode", GatheringRewardCadence.OnHit, 1, .005, 0)])
+        };
+        rock = rock with { Cycle = ordinary with { Optimization = cycle.Optimization with { Ordinary = cycle.Optimization.Ordinary with { Cycle = ordinary } } } };
+        var inventory = Inventory((potion, 1000));
+        var request = new ProductionPlanRequest(new("MelvorBase:Geode", 5), inventory, [], []);
+        var result = ProductionChainCalculator.OptimizeMiningReward(request, [rock], 5, false);
+        Equal(true, result.Plan!.Ingredients!.Any(row => row.Id == potion));
+        Equal(true, result.Plan.TotalDuration < ProductionChainCalculator.Calculate(new("MelvorBase:Mining", "Rock", 5), rock, inventory).Expected.TotalDuration);
+    }
+
+    private static MiningFiniteProfile MiningCombinationProfile()
+    {
+        MiningFiniteSupply[] supplies = [new("Potion", 1, 0, false), new("Splint", 1, 0, false), new("Nails", 2, 0, true)];
+        var profiles = Enumerable.Range(0, 8).Select(mask => new MiningDepletedStats((mask & 2) != 0 ? 900 : 1000,
+            10, (mask & 1) != 0 ? 2 : 1, 0, new MiningCycle(1, (mask & 4) != 0 ? .03 : 0, 0, 0)
+                { Rewards = new(1, []) })).ToArray();
+        return new(supplies, profiles);
+    }
+
+    private static void MiningFiniteCombinationRetainsFinalRewardsAndTimer()
+    {
+        var profile = MiningCombinationProfile();
+        var rock = profile.Profiles[7].Cycle with { FiniteSupplies = profile, SightingsLogs = new("Log", 3) };
+        var source = new GatheringActivitySnapshot("Rock", "Ore", true, 900, 2, 2, 0, rock);
+        var estimate = GatheringCalculator.Calculate(source, 4, false);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2800), estimate.Duration);
+        Equal<decimal?>(4, estimate.Output);
+        Equal<long?>(3, estimate.MiningHitsRequired);
+        Equal(1L, estimate.MiningSupplyDosesUsed!["Potion"]);
+        Equal(1L, estimate.MiningSupplyDosesUsed["Splint"]);
+        Equal(2L, estimate.MiningSupplyDosesUsed["Nails"]);
+        var refill = GatheringCalculator.Calculate(source with { Cycle = rock with { SightingsLogs = new("Log", 1) } }, 4, false);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2900), refill.Duration);
+        var gold = GatheringCalculator.Calculate(source, 4, false, countGoldValue: true, countActions: true);
+        Equal<TimeSpan?>(estimate.Duration, gold.Duration);
+        var prefix = GatheringCalculator.ForecastMiningGoldPrefix(source, 2, default);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1800), prefix.Duration);
+        Equal<decimal?>(3, prefix.Output);
+        var preserved = profile with { Supplies = [profile.Supplies[0] with { Preservation = .5 }, profile.Supplies[1], profile.Supplies[2]] };
+        var withPreservation = GatheringCalculator.Calculate(source with { Cycle = rock with { FiniteSupplies = preserved } }, 5, false);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2800), withPreservation.Duration);
+        Equal(1L, withPreservation.MiningSupplyDosesUsed!["Potion"]);
+    }
+
+    private static void MiningFiniteNailsCarryFinalProspectingAndShareLogs()
+    {
+        var ordinary = new MiningCycle(.5, 0, 0, 0);
+        var assisted = ordinary with { RawMinimumProspecting = .5 };
+        var profile = new MiningFiniteProfile([new("Nails", 1, 0, true)],
+            [new(1000, 10, 1, 0, ordinary), new(1000, 10, 1, 0, assisted)]);
+        var source = new GatheringActivitySnapshot("Rock", "Ore", true, 1000, 1, 1, 0,
+            assisted with { FiniteSupplies = profile, SightingsLogs = new("Log", 4) });
+        var result = GatheringCalculator.Calculate(source, 3, true, countActions: true);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), result.Duration);
+        Equal<long?>(4, result.MiningHitsRequired);
+        Equal(1L, result.MiningSupplyDosesUsed!["Nails"]);
+    }
+
+    private static void MiningLevelSwitchesAtDepletion()
+    {
+        var ordinary = new MiningCycle(1, 0, 0, 0);
+        var finite = new MiningFiniteProfile([new("Potion", 4, 0, true)],
+            [new(2000, 10, 1, 0, ordinary), new(1000, 10, 1, 0, ordinary)]);
+        var fast = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>(
+            "Fast", 0, new(10, new(1000, ordinary with { FiniteSupplies = finite })));
+        var steady = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>(
+            "Steady", 0, new(10, new(1500, ordinary)));
+        var route = ProductionChainCalculator.ForecastMiningLevel([fast, steady], Inventory(), 0, 100, 100)!;
+        Equal(TimeSpan.FromSeconds(13), route.Duration);
+        Equal(true, route.Steps.SequenceEqual([new("Fast", 4, 0, 40), new("Steady", 6, 40, 100)]));
+        Equal(4d, route.FiniteSpent["Potion"]);
+    }
+
+    private static void MiningFiniteCombinationCarriesAcrossLevelAndAcquisition()
+    {
+        var profile = MiningCombinationProfile();
+        var cycle = profile.Profiles[7].Cycle with { FiniteSupplies = profile, SightingsLogs = new("Log", 3) };
+        var method = new ProgressionMethod<ProductionChainCalculator.MiningLevelStats>("Rock", 0, new(10, new(900, cycle)),
+            [new(10, new(10, new(900, cycle)))]);
+        var route = ProductionChainCalculator.ForecastMiningLevel([method], Inventory(), 0, 30, 100, "Rock")!;
+        Equal(TimeSpan.FromMilliseconds(2800), route.Duration);
+        Equal(3L, route.Logs["Log"].Required);
+        var source = new GatheringActivitySnapshot("Rock", "Ore", true, 900, 2, 2, 0,
+            cycle with { SightingsLogs = null });
+        var plan = CalculateWithGathering("Kit", 1, Inventory(), [source],
+            Recipe("Kit", "Kit", 1, [new("PartA", 1), new("PartB", 1)]),
+            Recipe("PartA", "PartA", 1, [new("Ore", 2)]), Recipe("PartB", "PartB", 1, [new("Ore", 2)])).Expected;
+        var first = Child(Child(plan, "PartA"), "Ore");
+        var second = Child(Child(plan, "PartB"), "Ore");
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(900), first.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), second.ProductionDuration);
+    }
+
+    private static void MiningFiniteGeodeRewardStopsWhenEffectExpires()
+    {
+        var ordinary = new MiningCycle(1, 0, 0, 0) { Rewards = new(1,
+            [new("Geode", GatheringRewardCadence.OnHit, 1, 0, 1)]) };
+        var assisted = ordinary with { Rewards = new(1, [new("Geode", GatheringRewardCadence.OnHit, 1, 1, 1)]) };
+        var profile = new MiningFiniteProfile([new("SuperMiningPotionP2B", 1, 0, false)],
+            [new(1000, 10, 1, 0, ordinary), new(1000, 10, 1, 0, assisted)]);
+        var source = new GatheringActivitySnapshot("Rock", "Geode", true, 1000, 1, 1, 0,
+            assisted with { RewardItemId = "Geode", FiniteSupplies = profile });
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), GatheringCalculator.Calculate(source, 1, false).Duration);
+        Equal<TimeSpan?>(null, GatheringCalculator.Calculate(source, 2, false).Duration);
+    }
+
     private static void MiningTrainingUsesFinalDoseAndEffectiveShatterXp()
     {
         var ordinary = new MiningCycle(1, 0, 0, 0);
@@ -2024,22 +2523,281 @@ internal static partial class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(5), guaranteedWeakSpot.Expected.TotalDuration);
     }
 
-    private static void WoodcuttingCreditsOnlyTheStrongestStandaloneModifier()
+    private static void WoodcuttingCombinesNativeDamageRolls()
     {
         ProductionChainEstimates Plan(double doubleDamage, double instantCut, double weakSpot) =>
             CalculateWithGathering("Log", 4, Inventory(),
                 [new("Tree", "Log", true, 1_000, 3, 2, 0.5, new WoodcuttingCycle(9, doubleDamage, instantCut, weakSpot))]);
 
-        var weakWins = Plan(0.5, 0.125, 0.5);
-        Equal<TimeSpan?>(Plan(0, 0, 0.5).Expected.TotalDuration, weakWins.Expected.TotalDuration);
-        Equal(new GatheringActivityEstimate("Tree", 1), weakWins.Expected.Gathering);
-        Equal<decimal?>(4, weakWins.Expected.Outputs!.Single().Quantity);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(18), weakWins.Conservative.TotalDuration);
+        var combined = Plan(0.5, 0.125, 0.5);
+        Equal(true, combined.Expected.TotalDuration < Plan(0, 0, 0.5).Expected.TotalDuration);
+        Equal(new GatheringActivityEstimate("Tree", 1), combined.Expected.Gathering);
+        Equal<decimal?>(4, combined.Expected.Outputs!.Single().Quantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(18), combined.Conservative.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Plan(1, 0, 1).Expected.TotalDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), Plan(1, 1, 1).Expected.TotalDuration);
+        Equal<double?>(1.265625, GatheringCalculator.HitsPerTree(new WoodcuttingCycle(3, .5, .5, .5), false));
+    }
 
-        var instantWins = Plan(0.5, 0.5, 0.5);
-        Equal<TimeSpan?>(Plan(0, 0.5, 0).Expected.TotalDuration, instantWins.Expected.TotalDuration);
-        var doubleDamageWins = Plan(1, 0.0625, 0.0625);
-        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), doubleDamageWins.Expected.TotalDuration);
+    private static GatheringActivitySnapshot WoodcuttingFiniteFixture(string id, string output)
+    {
+        var ordinary = new WoodcuttingCycle(5, 0, 0, 0);
+        var assisted = ordinary with { RawDoubleDamage = 1 };
+        var profile = new WoodcuttingFiniteProfile([new("Potion", 1, 0), new("Stake", 2, 0)],
+            [ordinary, assisted, assisted, assisted]);
+        return new(id, output, true, 1000, 1, 1, 0, assisted with { FiniteSupplies = profile });
+    }
+
+    private static void WoodcuttingFiniteSuppliesCarryHpAndAllocateAcrossStages()
+    {
+        var first = WoodcuttingFiniteFixture("First", "FirstLog");
+        var second = WoodcuttingFiniteFixture("Second", "SecondLog");
+        var estimate = GatheringCalculator.Calculate(first, 2, false, countActions: true);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8), estimate.Duration);
+        Equal(1L, estimate.WoodcuttingSupplyDosesUsed!["Potion"]);
+        Equal(2L, estimate.WoodcuttingSupplyDosesUsed["Stake"]);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(10), GatheringCalculator.Calculate(first, 2, true, countActions: true).Duration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), GatheringCalculator.Calculate(first, 6, false,
+            countActions: true, countWoodcuttingDamage: true).Duration);
+        var combined = Recipe("Combine", "Result", 1, [new("FirstLog", 1), new("SecondLog", 1)]);
+        var plan = CalculateWithGathering("Result", 1, Inventory(), [first, second], combined).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(9), plan.TotalDuration);
+        var route = WoodcuttingRoutes.Level([new(first, 1, 0), new(second, 10, 1)], 0, 11, null)!;
+        Equal(TimeSpan.FromSeconds(8), route.Duration);
+        Equal(true, route.LevelSteps!.Select(step => step.ActivityId).SequenceEqual(["First", "Second"]));
+        var current = (WoodcuttingCycle)first.Cycle!;
+        var preserved = first with { Cycle = current with { FiniteSupplies = current.FiniteSupplies! with
+            { Supplies = [new("Potion", 1, 1), new("Stake", 2, 0)] } } };
+        var extended = GatheringCalculator.Calculate(preserved, 2, false, countActions: true);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), extended.Duration);
+        Equal(0L, extended.WoodcuttingSupplyDosesUsed!["Potion"]);
+    }
+
+    private static void WoodcuttingFiniteFinalHitRetainsOvergrowthButExpiresBeforeCutReward()
+    {
+        var rows = new GatheringReward[]
+        {
+            new("Log", GatheringRewardCadence.PrimaryProduct, 2, 1, 1, 1) { NewOvergrowthQuantity = 1 },
+            new("Stick", GatheringRewardCadence.OnHit, 2, 0, 1, 1) { NewOvergrowthQuantity = 1 },
+            new("Nest", GatheringRewardCadence.OnCompletion, 1, 0, 1, 0) { NewOvergrowthQuantity = 0 }
+        };
+        var ordinary = new WoodcuttingCycle(1, 0, 0, 0) { Rewards = new(1, rows) };
+        var assisted = ordinary with { Rewards = new(1, [rows[0], rows[1] with { Chance = 1 }, rows[2] with { Chance = 1 }]) };
+        var source = new GatheringActivitySnapshot("Bush", "Log", true, 1000, 2, 1, 0,
+            assisted with { FiniteSupplies = new([new("Potion", 1, 0)], [ordinary, assisted]) });
+        var final = GatheringCalculator.Calculate(source, 4, false, countGoldValue: true);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), final.Duration);
+        Equal(1L, final.OvergrowthSpent);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), GatheringCalculator.Calculate(source, 5, false, countGoldValue: true).Duration);
+    }
+
+    private static GatheringActivitySnapshot WoodcuttingOptimizationTree(string id, params string[] ids)
+    {
+        var ordinary = new WoodcuttingCycle(10, 0, 0, 0) { Rewards = new(0, [new("Log", GatheringRewardCadence.PrimaryProduct, 1, 1, 1)]) };
+        return new(id, "Log", true, 1000, 1, 1, 0, ordinary with { Optimization = new(ordinary,
+            ids.Select(id => new WoodcuttingSupply(id, 0, 0)).ToArray(), [0]) });
+    }
+
+    private static void RecursiveFishingRetainsFiniteCookingParentSupply()
+    {
+        const string bait = "MelvorBase:BasicBait";
+        const string potion = "MelvorBase:CookingPotionP2B";
+        var rates = new FishingRates(1000, 1000, .7, 0, .3, 0);
+        var baitOption = new FishingSupplyOption(bait, false, 0, 0, FlatFish: .25);
+        var cycle = new FishingCycle(rates, [new("Fish", 1, 1, 1)])
+        {
+            Optimization = new(rates, [baitOption], .7, 0, 0, 0, 0, [], 1000, 0, 0, 1000, 0, 0)
+        };
+        var source = new GatheringActivitySnapshot("Spot", "Fish", true, null, null, null, null, cycle);
+        var other = source with
+        {
+            ItemId = "OtherFish", ActivityId = "OtherSpot",
+            Cycle = cycle with { Catches = [new("OtherFish", 1, 1, 1)], Optimization = null }
+        };
+        var (recipe, wrapper) = Recipe("Cook", "Meal", 1, [new("Fish", 1), new("OtherFish", 1)], interval: 2000);
+        wrapper = wrapper with { EntityId = "MelvorBase:Cooking", Stats = wrapper.Stats! with
+        {
+            Cooking = new(ProductionChainCalculator.CookingSuccess(320, 340), 0)
+            { Optimization = new(300, 340, [new(potion, 1000, 20)]) }
+        } };
+        var target = new ProductionTarget("Meal", 100) { SourceSkillId = "MelvorBase:Cooking", SourceRecipeId = "Cook" };
+        ProductionChainNode Forecast(int stock) => ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(target, Inventory((bait, stock)), [wrapper], [recipe],
+                gatheringActivities: [source, other]) { Model = CalculationModel.Expected }).Expected;
+        var baseline = Forecast(0);
+        var combined = Forecast(1000);
+        Equal(true, Child(baseline, "OtherFish").HasConfidenceFallback);
+        Equal(true, Child(combined, "OtherFish").HasConfidenceFallback);
+        Equal(true, combined.TotalDuration < baseline.TotalDuration);
+        Equal(Child(baseline, potion).RequiredQuantity, Child(combined, potion).RequiredQuantity);
+        Equal(true, Child(combined, "Fish").Ingredients!.Any(row => row.Id == bait));
+    }
+
+    private static void RecursiveFishingUsesOwnedPotionAndPreservesPriority()
+    {
+        var potion = ProductionChainCalculator.FishingPotionIds[1];
+        const string bait = "MelvorBase:BasicBait";
+        var rates = new FishingRates(1000, 1000, .7, 0, .3, 0);
+        var option = new FishingSupplyOption(potion, true, 0, 0, Doubling: .10);
+        var baitOption = new FishingSupplyOption(bait, false, 0, 0, FlatFish: .25);
+        var profile = new FishingOptimizationProfile(rates, [option, baitOption], .7, 0, 0, 0, 0, [], 1000, 0, 0, 1000, 0, 0);
+        var cycle = new FishingCycle(rates, [new("Fish", 5, 1, 1), new("Other", 5, 1, 1)])
+        { PriorityItemId = "Fish", Optimization = profile };
+        var source = new GatheringActivitySnapshot("Spot", "Fish", true, null, null, null, null, cycle);
+        var (recipe, wrapper) = Recipe("Make", "Product", 1, [new("Fish", 10)]);
+        var target = new ProductionTarget("Product", 10) { SourceRecipeId = wrapper.RecipeId };
+        ProductionChainNode Forecast(int doses, int baitStock) => ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(target, Inventory((potion, doses), (bait, baitStock)), [wrapper], [recipe],
+                gatheringActivities: [source])).Expected;
+
+        var ordinary = Forecast(0, 0);
+        var assisted = Forecast(1000, 0);
+        var combined = Forecast(1000, 1000);
+        Equal(true, assisted.TotalDuration < ordinary.TotalDuration);
+        Equal(true, combined.TotalDuration < assisted.TotalDuration);
+        var supplies = Child(combined, "Fish").Ingredients!;
+        Equal(1, supplies.Count(row => row.Id == potion));
+        Equal(1, supplies.Count(row => row.Id == bait));
+    }
+
+    private static void RecursiveArtisanUsesBankedRunePotionAndSharesStock()
+    {
+        const string potion = "MelvorBase:RunecraftingPotionP2B";
+        const string rune = "WaterRune";
+        var (definition, wrapper) = Recipe(rune, rune, 1, [new("Essence", 1)], interval: 2000);
+        var option = new ProductionChainCalculator.SmithingStepSupply(potion, 0, 0, 0)
+        { OrdinaryProduct = new(rune, 1, 1), BoostedQuantity = 2 };
+        wrapper = wrapper with { EntityId = "MelvorBase:Runecrafting", Stats = wrapper.Stats! with
+            { SmithingOptimization = new([option], null) { Runecrafting = true, Crafting = true } } };
+        var (parent, parentWrapper) = Recipe("Parent", "Product", 1, [new(rune, 20), new(potion, 4)]);
+        var target = new ProductionTarget("Product", 1) { SourceRecipeId = parentWrapper.RecipeId };
+        ProductionChainNode Forecast(int stock) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(target,
+            Inventory(("Essence", 100), (potion, stock)), [parentWrapper, wrapper], [parent, definition])).Expected;
+        var competing = Forecast(4);
+        var assisted = Forecast(24);
+        Equal(true, assisted.TotalDuration < competing.TotalDuration);
+        Equal<decimal?>(0, Child(assisted, potion).ShortageQuantity);
+        Equal(true, Child(assisted, rune).Ingredients!.Any(row => row.Id == potion));
+        Equal(false, Child(competing, rune).Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void RecursiveFireflyComparesEventSupply()
+    {
+        const string firefly = "MelvorBase:Firefly";
+        var potion = ProductionChainCalculator.FiremakingSupplyIds[0];
+        var (burn, eventWrapper) = Recipe("Burn/event/Firefly", firefly, 1, [new("Log", 1)], interval: 1000);
+        burn = burn with { IsFiremakingEventAcquisition = true, SkillId = "MelvorBase:Firemaking" };
+        var profile = new FiremakingOptimizationSnapshot(1000, 100, 0, 0, 0, 0, [],
+            [new(new(potion, 0, 0, true), Flat: -200)]) { EventItem = firefly, EventQuantity = 1, EventChance = 1 };
+        eventWrapper = eventWrapper with { Stats = eventWrapper.Stats! with
+        { SmithingOptimization = new([], null) { Firemaking = profile } } };
+        var (parent, wrapper) = Recipe("Make", "Jar", 1, [new(firefly, 10)]);
+        var target = new ProductionTarget("Jar", 1) { SourceRecipeId = wrapper.RecipeId };
+        ProductionChainNode Forecast(int stock) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(target,
+            Inventory(("Log", 100), (potion, stock)), [wrapper, eventWrapper], [parent, burn])).Expected;
+        var ordinary = Forecast(0);
+        var assisted = Forecast(100);
+        Equal(true, assisted.TotalDuration < ordinary.TotalDuration);
+        Equal(true, Child(assisted, firefly).Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void RecursiveThievingComparesItemYieldWithOwnedPotion()
+    {
+        var potion = ProductionChainCalculator.ThievingSupplyIds[0];
+        var method = ThievingOptimizationMethod([new(new(potion, 0, 1))]);
+        var basis = method.Optimization!;
+        method = method with
+        {
+            Optimization = basis with { Gold = false, Primary = basis.Primary with
+            { Loot = basis.Primary.Loot with { CommonChance = 1, Common = [new("Loot", 1, 1, 1, 0)] } } },
+            Phases = method.Phases.Select(rate => rate with { ItemYield = 1, Receipt = 1 }).ToArray()
+        };
+        var source = ThievingOptimizationActivity(method) with { ItemId = "Loot", IsIncidental = true };
+        source = source with { Cycle = (ThievingCycle)source.Cycle! with { ItemYield = new(1, 0) } };
+        var (recipe, wrapper) = Recipe("Make", "Kit", 1, [new("Loot", 10)]);
+        var target = new ProductionTarget("Kit", 1) { SourceRecipeId = wrapper.RecipeId };
+        ProductionChainNode Forecast(int stock) => ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(target, Inventory((potion, stock)), [wrapper], [recipe], gatheringActivities: [source])).Expected;
+        var ordinary = Forecast(0);
+        var assisted = Forecast(100);
+        Equal(true, assisted.TotalDuration < ordinary.TotalDuration);
+        Equal(1, Child(assisted, "Loot").Ingredients!.Count(row => row.Id == potion));
+    }
+
+    private static void RecursiveWoodcuttingComparesWholeParent()
+    {
+        var potion = ProductionChainCalculator.WoodcuttingSupplyIds[1];
+        var tree = WoodcuttingOptimizationTree("Tree", potion);
+        var (recipe, wrapper) = Recipe("Make", "Product", 1, [new(tree.ItemId, 10)]);
+        var target = new ProductionTarget("Product", 10) { SourceRecipeId = wrapper.RecipeId };
+        ProductionChainNode Forecast(int? supply)
+        {
+            var request = new ProductionPlanRequest(target, Inventory((potion, supply ?? 0)), [wrapper], [recipe],
+                gatheringActivities: [tree]);
+            return ProductionChainCalculator.Calculate(request).Expected;
+        }
+        var ordinary = Forecast(null);
+        var assisted = Forecast(1000);
+        Equal(true, assisted.TotalDuration < ordinary.TotalDuration);
+        Equal(true, Child(assisted, tree.ItemId).Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void WoodcuttingOptimizerComparesOwnedAndProcurement()
+    {
+        var potion = ProductionChainCalculator.WoodcuttingSupplyIds[1];
+        var stake = ProductionChainCalculator.WoodcuttingStake;
+        var tree = WoodcuttingOptimizationTree("Tree", potion, stake);
+        var baseline = WoodcuttingRoutes.Gold([tree], 100, "Tree")!;
+        var owned = new ProductionPlanRequest(new("Log", 1), Inventory((potion, 1000), (stake, 1000)), [], []);
+        var combined = ProductionChainCalculator.OptimizeWoodcuttingReward(owned, [tree], 100, "GP", "Tree")!;
+        Equal(true, combined.Duration < baseline.Duration);
+        Equal(true, combined.Supplies!.Any(row => row.Id == potion));
+        Equal(true, combined.Supplies!.Any(row => row.Id == stake));
+        var all = ProductionChainCalculator.WoodcuttingSupplyIds.ToArray();
+        var allOwned = new ProductionPlanRequest(new("Log", 1), Inventory(all.Select(id => (id, 1000)).ToArray()), [], []);
+        var ranking = ProductionChainCalculator.OptimizeWoodcuttingReward(allOwned, [WoodcuttingOptimizationTree("Tree", all)], 100, "cuts", "Tree")!;
+        Equal(true, ranking.Supplies!.Any(row => row.Id == ProductionChainCalculator.WoodcuttingSupplyIds[4]));
+        Equal(2, ranking.Supplies!.Count);
+        Equal("Tree", ranking.ActivityId);
+
+        WoodcuttingRoutes.Route Forecast(int interval, int lot, int stock)
+        {
+            var brew = Recipe("Brew", potion, lot, [new("Herb", 1)], interval: interval);
+            var request = new ProductionPlanRequest(new("Log", 1), Inventory(("Herb", stock)), [brew.Wrapper], [brew.Definition]);
+            return ProductionChainCalculator.OptimizeWoodcuttingReward(request, [tree], 100, "GP", "Tree")!;
+        }
+        var cheap = Forecast(1000, 1000, 2);
+        Equal(true, cheap.Duration < baseline.Duration);
+        Equal(true, cheap.Supplies!.Single().ShortageQuantity > 0);
+        Equal(baseline.Duration, Forecast(1000000, 1000, 2).Duration);
+        var partial = Forecast(10, 1, 30);
+        Equal(true, partial.Duration < baseline.Duration);
+        Equal(true, partial.Supplies!.Single().RequiredQuantity <= 30);
+    }
+
+    private static void WoodcuttingOptimizerCreditsProcurementXpAndOvergrowth()
+    {
+        var potion = ProductionChainCalculator.WoodcuttingSupplyIds[1];
+        var tree = WoodcuttingOptimizationTree("Tree", potion);
+        var brew = Recipe("Brew", potion, 1000, [new("IngredientLog", 1)]);
+        var source = new GatheringActivitySnapshot("IngredientTree", "IngredientLog", true, 1000, 1, 1, 0,
+            new WoodcuttingCycle(1, 0, 0, 0) { CutXp = 100, OvergrowthGeneration = new(1, ["Bush"]) });
+        var request = new ProductionPlanRequest(new("Log", 1) { SourceSkillId = "MelvorBase:Woodcutting" }, Inventory(),
+            [brew.Wrapper], [brew.Definition], [source]) { Model = CalculationModel.Expected };
+        var completed = ProductionChainCalculator.OptimizeWoodcuttingLevel(request, [new(tree, 10, 0)], 0, 100, 1000, "Tree")!;
+        Equal(TimeSpan.FromSeconds(2), completed.Duration);
+        Equal(0d, completed.LevelSteps!.Single().Cuts);
+        Equal(100d, completed.LevelSteps!.Single().EndXp);
+        Equal(true, completed.Supplies!.Any(row => row.Id == potion));
+
+        var bushOrdinary = new WoodcuttingCycle(1, 0, 0, 0) { Rewards = new(0,
+            [new("Log", GatheringRewardCadence.PrimaryProduct, 1, 1, 100, 0) { NewOvergrowthQuantity = 1 }]) };
+        var bush = new GatheringActivitySnapshot("Bush", "Log", true, 10000, 1, 1, 0,
+            bushOrdinary with { Optimization = new(bushOrdinary, [new(potion, 0, 0)], [0]) });
+        var baseline = WoodcuttingRoutes.Gold([bush], 200, "Bush")!;
+        var boosted = ProductionChainCalculator.OptimizeWoodcuttingReward(request, [bush], 200, "GP", "Bush")!;
+        Equal(true, boosted.Duration < baseline.Duration);
+        Equal(TimeSpan.FromSeconds(12), boosted.Duration);
     }
 
     private static void WoodcuttingDistinguishesMissingChancesFromZero()
@@ -2200,7 +2958,7 @@ internal static partial class ProductionChainTests
             Rewards = rewards, Journal = new(0, 1, 10, []), RawTrappingSuccessChance = 1,
             TraplessEnabled = true, TrapItemId = null, RawSurveySuccessChance = 0.5
         };
-        // Primary GP is 100 × 1.2 × 2; surveys add 100 × .1 × (1 + .45 + .45²) × 1.2.
+        // Primary GP is 100 Ãƒâ€” 1.2 Ãƒâ€” 2; surveys add 100 Ãƒâ€” .1 Ãƒâ€” (1 + .45 + .45Ã‚Â²) Ãƒâ€” 1.2.
         Equal<long?>(1, PlanHuntingGold(hunt, 259).Gathering!.CyclesRequired);
         Equal<long?>(2, PlanHuntingGold(hunt, 260).Gathering!.CyclesRequired);
     }
@@ -2947,6 +3705,155 @@ internal static partial class ProductionChainTests
         Equal(trapless, HuntingRanking.FindBest([candidate, trapless], shortShop.Inventory, 2, default, shortShop, countGoldValue: false)!.Setup);
     }
 
+    private static void HuntingOptimizerComparesCompatibleOwnedEquipment()
+    {
+        var potion = "MelvorBase:SuperHuntingPotionP2B";
+        var knife = ProductionChainCalculator.HuntingKnife;
+        var net = ProductionChainCalculator.HuntingNet;
+        var reward = new GatheringReward("Loot", GatheringRewardCadence.OnCompletion, 10, 1, 100);
+        var cycle = ChickenHunt with
+        {
+            RawSurveyInterval = 0, RawSurveySuccessChance = 1, RawTrappingSuccessChance = .5, RawFreshTrappingChance = .5,
+            RawConsecutiveFailureBonus = 0, RawTrappingReattemptChance = 0, TrackingSteps = (1, 1),
+            TrackingInterval = (1000, 1000), TrappingInterval = (1000, 1000), TrapItemId = null, TraplessEnabled = true,
+            JournalLevel = 25, Journal = new(0, 0, 10, []),
+            Rewards = new([reward], [], new(25, 0, .2), 0) { HasRareSpecies = true, RawRareChance = .2, RareBaseChance = .2 },
+            Optimization = new([new(potion, 0, 0), new(knife, 0, 0), new(net, 0, 0)], 0, 0, [reward], [])
+        };
+        var activity = new GatheringActivitySnapshot("Animal", "", true, null, null, null, null, cycle)
+            { Identity = new("Hunting", "Hunting", "Animal") };
+        var target = new GatheringObjectiveTarget("Hunting", "Animal", 100000) { CountGoldValue = true };
+        var stock = Inventory((potion, 200), (knife, 200), (net, 200));
+        var request = new ProductionPlanRequest(new(potion, 1), stock, [], []);
+        var baseline = ProductionChainCalculator.CalculateHuntingPlan(target, activity with
+            { Cycle = cycle with { Optimization = null } }, stock, request);
+        var optimized = ProductionChainCalculator.CalculateHuntingPlan(target, activity, stock, request);
+        Equal(true, optimized.TotalDuration < baseline.TotalDuration);
+        foreach (var id in new[] { potion, knife, net })
+            Equal(true, Child(optimized, id).ManualCookingSupply);
+        Equal(true, Child(optimized, potion).RequiredQuantity is > 0 and < 200);
+        var limitedStock = Inventory((potion, 2));
+        var limitedRequest = new ProductionPlanRequest(new(potion, 1), limitedStock, [], []);
+        var limited = ProductionChainCalculator.CalculateHuntingPlan(target, activity, limitedStock, limitedRequest);
+        Equal(true, limited.TotalDuration < baseline.TotalDuration);
+        Equal<decimal?>(2, Child(limited, potion).RequiredQuantity);
+
+        var expensive = Recipe("SlowBrew", potion, 1, [new("CostlyIngredient", 1)]);
+        var noStock = new ProductionPlanRequest(new(potion, 1), Inventory(), [expensive.Wrapper], [expensive.Definition]);
+        Equal(baseline.TotalDuration, ProductionChainCalculator.CalculateHuntingPlan(target, activity, Inventory(), noStock).TotalDuration);
+
+        var brew = Recipe("Brew", potion, 12, [new("Herb", 1)], interval: 4000);
+        var intermediateStock = Inventory((potion, 30), ("Herb", 6));
+        var intermediateRequest = new ProductionPlanRequest(new(potion, 1), intermediateStock, [brew.Wrapper], [brew.Definition])
+            { Model = CalculationModel.Expected };
+        var intermediateActivity = activity with { Cycle = cycle with { Optimization = cycle.Optimization! with { Options = [new(potion, 0, 0)] } } };
+        var intermediate = ProductionChainCalculator.CalculateHuntingPlan(target, intermediateActivity, intermediateStock, intermediateRequest);
+        Equal(true, intermediate.TotalDuration <= TimeSpan.FromSeconds(244.667));
+        Equal(true, Child(intermediate, potion).ShortageQuantity > 0);
+
+        var incompatible = ProductionChainCalculator.ConfiguredHunting(activity,
+            [new(potion, 5, 1), new("MelvorBase:HuntingPotionP1A", 5, 1)]);
+        Equal<GatheringActivitySnapshot?>(null, incompatible);
+    }
+
+    private static void HuntingOptimizerCreditsPreparationXpAndAnimalJournal()
+    {
+        var potion = "MelvorBase:SuperHuntingPotionP2B";
+        var reward = new GatheringReward("Loot", GatheringRewardCadence.OnCompletion, 10, 1, 1);
+        var future = new HuntingJournalTiming(10, (0, 0), (0, 0), (1000, 1000), null, 1)
+            { Level = 2, RawFreshTrappingChance = 1, Rewards = new(2, 0, 0) };
+        var cycle = ChickenHunt with
+        {
+            RawSurveyInterval = 0, RawSurveySuccessChance = 1, RawTrappingSuccessChance = .9, RawFreshTrappingChance = .9,
+            RawConsecutiveFailureBonus = 0, RawTrappingReattemptChance = 0, TrackingSteps = (0, 0),
+            TrackingInterval = (0, 0), TrappingInterval = (10000, 10000), TrapItemId = null, TraplessEnabled = true,
+            JournalLevel = 1, Journal = new(0, 0, 10, [future]),
+            Rewards = new([reward], [], new(1, 0, 0), 0),
+            Optimization = new([new(potion, 0, 0)], 0, 0, [reward], [])
+        };
+        var activity = new GatheringActivitySnapshot("Animal", "", true, null, null, null, null, cycle);
+        var method = new ProductionChainCalculator.HuntingLevelMethod("Animal", 0, 100, activity);
+        var source = new GatheringActivitySnapshot("Animal", "Loot", true, null, 10, null, null,
+            cycle with { Optimization = null, PreparationAward = 100, RawTrappingSuccessChance = 1,
+                RawFreshTrappingChance = 1, TrappingInterval = (1000, 1000), RawRewardChance = 1 });
+        var brew = Recipe("Brew", potion, 10, [new("Loot", 1)]);
+        var request = new ProductionPlanRequest(new(potion, 1), Inventory(), [brew.Wrapper], [brew.Definition], [source]);
+        var baseline = ProductionChainCalculator.ForecastHuntingLevel(request, [method with
+            { Activity = activity with { Cycle = cycle with { Optimization = null } } }], 0, 450, true, default)!;
+        var optimized = ProductionChainCalculator.ForecastHuntingLevel(request, [method], 0, 450, true, default)!;
+        Equal(true, optimized.Plan.TotalDuration < baseline.Plan.TotalDuration);
+        Equal(true, Child(optimized.Plan, potion).ManualCookingSupply);
+        Equal(4L, optimized.Stages.Sum(stage => stage.Captures));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), optimized.Plan.ProductionDuration);
+
+        // A different animal's preparation journal must never accelerate this animal's production.
+        var other = new ProductionPlanRequest(new(potion, 1), Inventory(), [brew.Wrapper], [brew.Definition],
+            [source with { ActivityId = "Other" }]);
+        var otherPlan = ProductionChainCalculator.ForecastHuntingLevel(other, [method], 0, 450, true, default)!;
+        Equal(true, otherPlan.Plan.TotalDuration >= optimized.Plan.TotalDuration);
+
+        var highXp = new ProductionPlanRequest(new(potion, 1), Inventory(), [brew.Wrapper], [brew.Definition],
+            [source with { Cycle = ((HuntingCycle)source.Cycle!) with { PreparationAward = 1000 } }]);
+        var completed = ProductionChainCalculator.ForecastHuntingLevel(highXp, [method], 0, 450, true, default) ?? throw new Exception("Preparation-only plan unavailable");
+        Equal(0L, completed.Stages.Sum(stage => stage.Captures));
+        Equal<TimeSpan?>(TimeSpan.Zero, completed.Plan.ProductionDuration);
+        Equal(true, completed.Plan.PreparationDuration > TimeSpan.Zero);
+
+        var baited = method with { Activity = activity with { Cycle = cycle with
+            { Optimization = null, Bait = new("Loot", (10000, 10000)), Journal = cycle.Journal! with
+                { FutureLevels = [future with { BaitedInterval = (1000, 1000) }] } } } };
+        var baitPlan = ProductionChainCalculator.ForecastHuntingLevel(request, [baited], 0, 450, true, default) ?? throw new Exception("Bait preparation plan unavailable");
+        Equal(4L, baitPlan.Stages.Sum(stage => stage.Captures));
+    }
+
+    private static void HuntingFiniteEquipmentDepletesIndependently()
+    {
+        var reward = new GatheringReward("Loot", GatheringRewardCadence.OnCompletion, 2, 1, 100);
+        var cycle = ChickenHunt with
+        {
+            RawSurveySuccessChance = 1, RawTrappingSuccessChance = 1, RawFreshTrappingChance = 1,
+            TrackingSteps = (0, 0), TrappingInterval = (4000, 4000),
+            TrapItemId = null, TraplessEnabled = true, JournalLevel = 25, Journal = new(0, 1, 10, []),
+            Rewards = new([reward], [], new(25, .04, 0), 0),
+            FiniteEquipment = new([new("Potion", 1, 0), new("Knife", 2, 0), new("Net", 3, 1)],
+                Enumerable.Range(0, 8).Select(mask => new HuntingFinitePhase(
+                    (mask & 1) == 0 ? -.05 : 0, (mask & 4) == 0 ? -.02 : 0,
+                    (mask & 2) == 0 ? -.04 : 0, 0,
+                    [reward with { Quantity = (mask & 1) == 0 ? 1 : 2 }], [])).ToArray())
+        };
+        var forecast = HuntingProgressionForecaster.Calculate(cycle, cycle.Journal!, 4, 0, false);
+        if (forecast is not { } result) throw new Exception("Finite Hunting forecast unavailable");
+        Equal(4L, result.Hunts);
+        Equal(1L, result.FiniteSpent!["Potion"]);
+        Equal(2L, result.FiniteSpent["Knife"]);
+        Equal(0L, result.FiniteSpent["Net"]);
+        var training = HuntingProgressionForecaster.Calculate(cycle, cycle.Journal!, long.MaxValue, 0, false,
+            skillXpTarget: 340, baseAward: 100);
+        Equal<long?>(3, training?.Hunts);
+        Equal<double?>(345, Math.Round(training!.Value.SkillXp, 8));
+        var item = HuntingProgressionForecaster.Calculate(cycle, cycle.Journal!, long.MaxValue, 0, false,
+            finiteItemId: "Loot", finiteItemTarget: 3);
+        var gold = HuntingProgressionForecaster.Calculate(cycle, cycle.Journal!, long.MaxValue, 0, false, goldTarget: 300);
+        Equal(item!.Value.Hunts, gold!.Value.Hunts);
+        Equal(Math.Round(item.Value.ItemOutput * 100, 8), Math.Round(gold.Value.Gold, 8));
+        Equal(1L, gold.Value.FiniteSpent!["Potion"]);
+        var first = new GatheringActivitySnapshot("Animal", "Loot", true, null, 2, null, null, cycle);
+        var second = first with { ItemId = "Second", Cycle = cycle with
+        {
+            FiniteEquipment = cycle.FiniteEquipment! with
+            {
+                Profiles = cycle.FiniteEquipment.Profiles.Select(phase => phase with
+                { Products = phase.Products.Select(product => product with { ItemId = "Second" }).ToArray() }).ToArray()
+            }
+        } };
+        var chain = CalculateWithGathering("Kit", 1, Inventory(), [first, second],
+            Recipe("Kit", "Kit", 1, [new("Loot", 1), new("Second", 1)])).Expected;
+        Equal<decimal?>(1, Child(Child(chain, "Loot"), "Potion").RequiredQuantity);
+        Equal(false, Child(chain, "Second").Ingredients!.Any(node => node.Id == "Potion"));
+        var capped = HuntingFailureBonusResolver.FreshChance(1, .4, .4, 2, .1, .5);
+        Equal<double?>(.8, Math.Round(capped.Value!.Value, 8));
+    }
+
     private static void HuntingPotionFinishesTheFinalBoostedCapture()
     {
         var baseReward = new GatheringReward("Loot", GatheringRewardCadence.OnCompletion, 1, 1, 80);
@@ -3133,7 +4040,7 @@ internal static partial class ProductionChainTests
         ProductionChainNode Plan(HuntingCycle cycle) =>
             ProductionChainCalculator.Calculate(target, activity with { Cycle = cycle }, stock).Expected;
 
-        // Fresh captures each average 1 + .5 + (.5 × .25) attempts. Both have a guaranteed first attempt.
+        // Fresh captures each average 1 + .5 + (.5 Ãƒâ€” .25) attempts. Both have a guaranteed first attempt.
         var plan = Plan(hunt);
         Equal<decimal?>(4, Child(plan, "Snare").RequiredQuantity);
         Equal<decimal?>(2, Child(plan, "Bait").RequiredQuantity);
@@ -3190,7 +4097,7 @@ internal static partial class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(47), stocked.TotalDuration);
         Equal(true, stocked.Gathering!.UsesHuntingBait);
         Equal(0, stocked.DataGaps.Count);
-        Equal("Includes journal bonuses gained while hunting.", ProductionPlanLabels.HuntingCompletionTooltip(true));
+        Equal<string?>(null, ProductionPlanLabels.HuntingCompletionTooltip(true));
         Equal<string?>(null, ProductionPlanLabels.HuntingCompletionTooltip(false));
         // With two captures and three bait, early completion on attempt two has probability .25.
         var two = Plan(2, 3, hunt);
@@ -3276,7 +4183,7 @@ internal static partial class ProductionChainTests
             FlatHuntingChance, IncreasedHuntingChance, 0, 1);
         Equal<double?>(null, conditional.Value);
         Equal("The selected trap has a conditional or scaled failure chance modifier.", conditional.Reason);
-        Equal<double?>(null, HuntingFailureBonusResolver.Resolve(modifiers, FlatHuntingChance, IncreasedHuntingChance, 0.1, 1).Value);
+        Equal<double?>(0.03, HuntingFailureBonusResolver.Resolve(modifiers, FlatHuntingChance, IncreasedHuntingChance, 0.1, 1).Value);
         Equal<double?>(0, HuntingFailureBonusResolver.Resolve([], FlatHuntingChance, IncreasedHuntingChance, null, null).Value);
         Equal<double?>(0, HuntingFailureBonusResolver.ReadTotal(null, 0));
         Equal<double?>(null, HuntingFailureBonusResolver.ReadTotal(null, 1));
@@ -3641,6 +4548,208 @@ internal static partial class ProductionChainTests
         Equal<long?>(1, Plan(107, converted with { Rates = rates with { RawJunkConversion = 13.9 } }).Gathering!.CyclesRequired);
     }
 
+    private static GatheringActivitySnapshot FishingOptimizationSpot(string id, double interval, params FishingSupplyOption[] options)
+    {
+        var ordinary = new FishingRates(interval, interval, 1, 0, 0, 0)
+            { SpecialRewards = [], RawSecondSpecialChance = 0, RawJunkConversion = 0 };
+        return new(id, "Fish", true, null, null, null, null, new FishingCycle(ordinary, [new("Fish", 1, 1, 1, 1)])
+        {
+            Optimization = new(ordinary, options, 1, 0, 0, 0, 0, [], interval, 0, 0, interval, 0, 0)
+        });
+    }
+
+    private static void FishingOptimizerRanksOwnedAndTimedPartialSupplies()
+    {
+        var potion = ProductionChainCalculator.FishingPotionIds[4];
+        var bait = "GiantBait";
+        var options = ProductionChainCalculator.FishingPotionIds.Select(id =>
+        {
+            var effect = ProductionChainCalculator.FishingPotionEffect(id);
+            return new FishingSupplyOption(id, true, 0, 0, effect.Doubling, effect.Special, effect.Minimum);
+        }).Append(new(bait, false, 0, 0, Doubling: .08)).ToArray();
+        var spot = FishingOptimizationSpot("Spot", 10_000, options);
+        ProductionChainCalculator.FishingRewardRoute Forecast(ProductionPlanRequest request, string? manual = null) =>
+            ProductionChainCalculator.OptimizeFishingReward(request, [spot], 100, true, "Spot", manual)!;
+        var baseline = Forecast(new(new("Fish", 1), Inventory(), [], []));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1000), baseline.Plan.TotalDuration);
+        var owned = Forecast(new(new("Fish", 1), Inventory(options.Select(option => (option.ItemId, 1000)).ToArray()), [], []));
+        Equal(potion, owned.Loadout!.PotionId);
+        Equal(bait, owned.Loadout.BaitId);
+        Equal(true, owned.Plan.TotalDuration < baseline.Plan.TotalDuration);
+        Equal(2, owned.Plan.Ingredients!.Count);
+        var manualNone = Forecast(new(new("Fish", 1), Inventory((potion, 1000), (bait, 1000)), [], []), "");
+        Equal<string?>(null, manualNone.Loadout!.BaitId);
+        Equal(true, owned.Plan.TotalDuration < manualNone.Plan.TotalDuration);
+
+        ProductionChainCalculator.FishingRewardRoute Brew(int interval, int lot, int stock)
+        {
+            var brew = Recipe("Brew", potion, lot, [new("Herb", 1)], interval: interval);
+            return Forecast(new(new("Fish", 1), Inventory(("Herb", stock)), [brew.Wrapper], [brew.Definition]));
+        }
+        var cheap = Brew(10, 1000, 1);
+        Equal(true, cheap.Plan.TotalDuration < baseline.Plan.TotalDuration);
+        Equal(true, Child(cheap.Plan, potion).ShortageQuantity > 0);
+        Equal(baseline.Plan.TotalDuration, Brew(1_000_000, 1000, 1).Plan.TotalDuration);
+        var partial = Brew(10, 1, 30);
+        Equal(true, partial.Plan.TotalDuration < baseline.Plan.TotalDuration);
+        Equal(true, Child(partial.Plan, potion).RequiredQuantity <= 30);
+
+        var potionRecipe = Recipe("Potion", potion, 1000, [new("Shared", 1)], interval: 10);
+        var baitRecipe = Recipe("Bait", bait, 1000, [new("Shared", 1)], interval: 10);
+        var shared = Forecast(new(new("Fish", 1), Inventory(("Shared", 1)), [potionRecipe.Wrapper, baitRecipe.Wrapper],
+            [potionRecipe.Definition, baitRecipe.Definition]));
+        Equal(true, shared.Plan.TotalDuration < baseline.Plan.TotalDuration);
+        Equal(1, shared.Plan.Ingredients!.Count);
+
+        var basic = new FishingSupplyOption("BasicBait", false, 0, 0, FlatFish: .03);
+        var chanceSpot = FishingOptimizationSpot("Chance", 1000, options[4], basic);
+        var chanceCycle = (FishingCycle)chanceSpot.Cycle!;
+        var chanceRate = chanceCycle.Rates with { RawFishChance = .5, RawJunkChance = .5 };
+        chanceSpot = chanceSpot with { Cycle = chanceCycle with { Rates = chanceRate,
+            Optimization = chanceCycle.Optimization! with { Ordinary = chanceRate, BaseFish = .5 } } };
+        var catchRequest = new ProductionPlanRequest(new("Fish", 1), Inventory((potion, 1000), (basic.ItemId, 1000)), [], []);
+        var catches = ProductionChainCalculator.OptimizeFishingReward(catchRequest, [chanceSpot], 100, false, "Chance", basic.ItemId)!;
+        var noBait = ProductionChainCalculator.OptimizeFishingReward(catchRequest, [chanceSpot], 100, false, "Chance", "")!;
+        Equal(basic.ItemId, catches.Loadout!.BaitId);
+        Equal<string?>(null, noBait.Loadout!.BaitId);
+        Equal(true, catches.Plan.TotalDuration < noBait.Plan.TotalDuration);
+    }
+
+    private static void FishingOptimizerConsidersIntermediateBankFundedRockyShoresBait()
+    {
+        const string bait = "MelvorBase:BasicBait";
+        const string shrimp = "MelvorBase:RawShrimp";
+        const string sardine = "MelvorBase:RawSardine";
+        const string lobster = "MelvorBase:RawLobster";
+        const string rocky = "MelvorBase:RockyShores";
+        var ordinary = new FishingRates(5580, 14879, .92, .27, .08, .2)
+        {
+            SpecialRewards = [], RawSecondSpecialChance = .2, RawJunkConversion = 0
+        };
+        var option = new FishingSupplyOption(bait, false, 0, .16, FlatFish: .03);
+        var profile = new FishingOptimizationProfile(ordinary, [option], .9, .02, 0, 0, .55,
+            [], 6000, 0, -.07, 22000, -6000, -.07);
+        var baited = profile.Rates(null, option);
+        var cycle = new FishingCycle(baited, [new(sardine, 4, 1, 1, 13), new(lobster, 5, 1, 1, 80)])
+        {
+            Bait = new(bait, 1916, 1, ordinary, .16), Optimization = profile
+        };
+        var activity = new GatheringActivitySnapshot(rocky, "", true, null, null, null, null, cycle)
+            { Identity = new("MelvorBase:Fishing", "Fishing", "Rocky Shores") };
+        var recipe = Recipe(bait, bait, 12, [new(shrimp, 1), new(sardine, 1)], interval: 3000, doubling: .05, preservation: .11);
+        var definition = recipe.Definition with { IsCookingRecipe = true, Products = [new(bait, 8, 1)] };
+        var wrapper = recipe.Wrapper with
+        {
+            EntityId = "MelvorBase:Cooking", Stats = recipe.Wrapper.Stats! with { Cooking = new(1, .5) }
+        };
+        var request = new ProductionPlanRequest(new(bait, 1), Inventory((bait, 1916), (shrimp, 214), (sardine, 1642)),
+            [wrapper], [definition]) { Model = CalculationModel.Expected };
+        var unassisted = ProductionChainCalculator.OptimizeFishingReward(request, [activity], 4500, false, rocky)!;
+        var ownedDuration = TimeSpan.FromSeconds(48_582.2574477);
+        var supply = Child(unassisted.Plan, bait);
+        Equal(true, supply.RequiredQuantity > 1916 && supply.RequiredQuantity < 4484);
+        Equal(true, supply.ShortageQuantity > 0);
+        Equal(true, unassisted.Plan.PreparationDuration > TimeSpan.Zero);
+        Equal(true, unassisted.Plan.TotalDuration < ownedDuration);
+        Equal(true, supply.Ingredients!.All(material => material.ShortageQuantity == 0));
+
+        var prioritized = ProductionChainCalculator.OptimizeFishingReward(request,
+            [activity with { Cycle = cycle with { PriorityItemId = lobster } }], 4500, false, rocky)!;
+        Equal<decimal?>(1916, Child(prioritized.Plan, bait).RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.Zero, prioritized.Plan.PreparationDuration);
+        Equal<long?>(4617, prioritized.Plan.Gathering!.CyclesRequired);
+        Equal(true, Math.Abs(prioritized.Plan.TotalDuration!.Value.TotalSeconds - 47_221.0356143) < .01);
+    }
+
+    private static void FishingOptimizerCreditsPreparationXpAndUnlocks()
+    {
+        var potion = ProductionChainCalculator.FishingPotionIds[4];
+        var option = new FishingSupplyOption(potion, true, 0, 0, .10, MinimumInterval: -.08);
+        var spot = FishingOptimizationSpot("Spot", 10_000, option);
+        var brew = Recipe("Brew", potion, 1000, [new("IngredientFish", 1)]);
+        var source = new GatheringActivitySnapshot("Gather", "IngredientFish", true, null, null, null, null,
+            new FishingCycle(new(1000, 1000, .8, 0, .2, 0), [new("IngredientFish", 1, 1, 1)]) { XpPerCast = 80 });
+        var request = new ProductionPlanRequest(new("Fish", 1), Inventory(), [brew.Wrapper], [brew.Definition], [source])
+            { Model = CalculationModel.Expected };
+        var result = ProductionChainCalculator.OptimizeFishingLevel(request,
+            [new(spot, 0, 10, new(10_000))], 0, 100, 1000, "Spot")!;
+        Equal(TimeSpan.FromMilliseconds(2250), result.Duration);
+        Equal(0L, result.Steps.Single().Actions);
+        Equal(100d, result.Steps.Single().EndXp);
+        Equal(potion, result.Supplies!.Single().Id);
+
+        var unlocked = FishingOptimizationSpot("Unlocked", 2000, option);
+        var projected = ProductionChainCalculator.OptimizeFishingLevel(request,
+            [new(spot, 0, 10, new(10_000)), new(unlocked, 100, 20, new(2000))], 0, 120, 1000)!;
+        Equal("Unlocked", projected.Steps.Single().ActivityId);
+        Equal(100d, projected.Steps.Single().StartXp);
+        Equal(TimeSpan.FromMilliseconds(4170), projected.Duration);
+    }
+
+    private static void FishingFinitePotionAndBaitDepleteIndependently()
+    {
+        var ordinary = new FishingRates(2_000, 2_000, 1, 0, 0, 0)
+            { SpecialRewards = [], RawSecondSpecialChance = 0 };
+        var potionOnly = ordinary with { RawMinimumInterval = 1_000, RawMaximumInterval = 1_000 };
+        var baitOnly = ordinary with { RawDoubling = 1 };
+        var both = potionOnly with { RawDoubling = 1 };
+        var cycle = new FishingCycle(both, [new("Fish", 1, 1, 1, 3)])
+        {
+            Bait = new("Bait", 2, 1, potionOnly, 0),
+            Potion = new("Potion", 1, 0, baitOnly, ordinary)
+        };
+        var spot = new GatheringActivitySnapshot("Spot", "Fish", true, null, null, null, null, cycle);
+        var expected = GatheringCalculator.Calculate(spot, 5, false);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), expected.Duration);
+        Equal<long?>(3, expected.Cycles);
+        Equal(2L, expected.BaitRequired);
+        Equal(1L, expected.FishingDosesUsed);
+        var preserved = cycle with { Potion = cycle.Potion! with { Preservation = 0.5 } };
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4),
+            GatheringCalculator.Calculate(spot with { Cycle = preserved }, 5, false).Duration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5),
+            GatheringCalculator.Calculate(spot with { Cycle = preserved }, 5, false, noPreservation: true).Duration);
+        var other = cycle with { Bait = cycle.Bait! with { Stock = 1 }, Potion = cycle.Potion! with { Equipped = 2 } };
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6),
+            GatheringCalculator.Calculate(spot with { Cycle = other }, 5, false).Duration);
+
+        // Junk still spends the last dose; a guaranteed special award uses the active rates.
+        var junk = both with { RawFishChance = 0, RawJunkChance = 1, RawJunkConversion = 0,
+            SpecialRewards = [new("Special", GatheringRewardCadence.OnCompletion, 1, 1, 10)] };
+        var junkCycle = cycle with { Rates = junk, JunkSellValueGp = 0 };
+        var gold = GatheringCalculator.Calculate(spot with { Cycle = junkCycle }, 10, false, countGoldValue: true);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), gold.Duration);
+        Equal(1L, gold.FishingDosesUsed);
+        Equal(1L, gold.BaitRequired);
+
+        Equal<double?>(0.825, Math.Round(FishingBaitRates.ChangeFishChance(0.5, 0.1, 0.5, 0.9, -0.05)!.Value, 3));
+        Equal<double?>(0.7, Math.Round(FishingBaitRates.ChangeSpecialChance(0.5, 0.1, 0.5, 0.85, -0.3)!.Value, 3));
+    }
+
+    private static void FishingLevelSwitchesAtDepletion()
+    {
+        var fast = new ProgressionMethod<ProductionChainCalculator.FishingLevelStats>(
+            "Fast", 0, new(10, new(1000) { Potion = new("Potion", 4, 0, 2000) }));
+        var steady = new ProgressionMethod<ProductionChainCalculator.FishingLevelStats>(
+            "Steady", 0, new(10, new(1500)));
+        var route = ProductionChainCalculator.ForecastFishingLevel([fast, steady], Inventory(), 0, 100, 100)!;
+        Equal(TimeSpan.FromSeconds(13), route.Duration);
+        Equal(true, route.Steps.SequenceEqual([new("Fast", 4, 0, 40), new("Steady", 6, 40, 100)]));
+        Equal(4L, route.FiniteSpent!["Potion"]);
+    }
+
+    private static void FishingLevelPotionExpiresBeforeNextCast()
+    {
+        var start = new ProgressionMethod<ProductionChainCalculator.FishingLevelStats>("Start", 0,
+            new(3, new(500, "Bait", 500) { Potion = new("Potion", 2, 0, 1_000) }));
+        var next = new ProgressionMethod<ProductionChainCalculator.FishingLevelStats>("Next", 3,
+            new(5, new(400, "Bait", 400) { Potion = new("Potion", 2, 0, 800) }));
+        var route = ProductionChainCalculator.ForecastFishingLevel([start, next], Inventory(("Bait", 3)), 0, 13, 20)!;
+        Equal(TimeSpan.FromMilliseconds(1700), route.Duration);
+        Equal(3L, route.BaitUsed["Bait"]);
+        Equal(true, route.Steps.Select(step => step.ActivityId).SequenceEqual(["Start", "Next"]));
+    }
+
     private static void FishingGoldUsesFiniteBaitAndRefreshesBothRewardTables()
     {
         var unbaited = new FishingRates(2_000, 2_000, 1, 0, 0, 0)
@@ -3748,6 +4857,19 @@ internal static partial class ProductionChainTests
             ActivityId = "PerchSpot", ItemId = "Perch", Cycle = ((FishingCycle)trout.Cycle!) with { Catches = [new("Perch", 1, 1, 1)] }
         };
         var recipe = Recipe("Meal", "Meal", 1, [new("Trout", 4), new("Perch", 4)]);
+        var potionRate = new FishingRates(500, 500, 1, 0);
+        var ordinary = new FishingRates(2_000, 2_000, 1, 0);
+        GatheringActivitySnapshot WithPotion(GatheringActivitySnapshot source)
+        {
+            var cycle = (FishingCycle)source.Cycle!;
+            return source with { Cycle = cycle with { Rates = cycle.Rates with
+                { RawMinimumInterval = 500, RawMaximumInterval = 500 },
+                Bait = bait with { UnbaitedRates = potionRate },
+                Potion = new("Potion", 3, 0, cycle.Rates, ordinary) } };
+        }
+        var combined = ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Meal", 1),
+            Inventory(("Bait", 2)), [recipe.Wrapper], [recipe.Definition], [WithPotion(trout), WithPotion(perch)])).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(7500), combined.PreparationDuration);
         foreach (var enabled in new[] { false, true })
         {
             var request = new ProductionPlanRequest(new("Meal", 1), Inventory(("Bait", 2)), [recipe.Wrapper],
@@ -3957,7 +5079,7 @@ internal static partial class ProductionChainTests
             Cycle = new WoodcuttingCycle(2, 0, 0, 0)
                 { Rewards = new(0, [new("Stick", GatheringRewardCadence.OnHit, 1, .25, 0)]) }
         };
-        var combat = new Dictionary<string, string> { ["Stick"] = "Combat · Golbin Scout (Golbin Forest)" };
+        var combat = new Dictionary<string, string> { ["Stick"] = "Combat Ã‚Â· Golbin Scout (Golbin Forest)" };
         var fresh = new ProductionPlanRequest(new("Snare", 46), Inventory(("Stone", 46)), [], [snare, thread], [hunter, flax, sticks],
             accessibleUntimedSources: combat);
         var crafted = ProductionChainCalculator.Calculate(fresh).Expected;
@@ -4438,6 +5560,26 @@ internal static partial class ProductionChainTests
         Equal(false, plan.HasConfidenceFallback);
     }
 
+    private static void RunecraftingPackUsesFinalDoseAndCountsOnlyTargetRune()
+    {
+        const string potion = "MelvorBase:RunecraftingPotionP2B";
+        RecipeProduct[] ordinary = [new("Air", 1, .5), new("Fire", 1, 1)];
+        RecipeProduct[] boosted = [new("Air", 3, .5), new("Fire", 3, 1)];
+        var (definition, wrapper) = Recipe("SmokePack", "Air", 1, [new("PureEssence", 1)], interval: 1000);
+        definition = definition with { Products = ordinary };
+        wrapper = wrapper with { Stats = wrapper.Stats! with
+        {
+            Products = boosted,
+            RuneSupply = new(potion, 1, 0, ordinary[0], 3)
+            { OrdinaryProducts = ordinary, BoostedProducts = boosted }
+        } };
+        var target = new ProductionTarget("Air", 3) { SourceRecipeId = wrapper.RecipeId };
+        var estimate = Budget(target, CalculationModel.Expected, Inventory(("PureEssence", 100)), (definition, wrapper));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), estimate.ProductionDuration);
+        Equal<decimal?>(1, Child(estimate, potion).RequiredQuantity);
+        Equal(true, Child(estimate, "PureEssence").RequiredQuantity > 3);
+    }
+
     private static void RunecraftingPotionRetainsBoostedFinalDoseAndDoublesOutput()
     {
         var rune = Recipe("Fire Rune", "Fire", 6, [new("Essence", 1)], interval: 2_000);
@@ -4457,7 +5599,86 @@ internal static partial class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Plan(12, 0, 1).ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(6), Plan(12, 0, 0).ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(5), Plan(12, .5, 0).ProductionDuration);
-        Equal<decimal?>(3, Child(Plan(12, .5, 0), "Essence").RequiredQuantity);
+        var finite = Plan(12, .5, 0);
+        Equal<decimal?>(3, Child(finite, "Essence").RequiredQuantity);
+        var potion = Child(finite, "P1A");
+        Equal<decimal?>(1, potion.RequiredQuantity);
+        Equal<decimal?>(1, potion.AvailableStock);
+        Equal(true, potion.EquippedConsumable);
+    }
+
+    private static void RunecraftingRunegrafterSharesFinalRewardAndDepletesIndependently()
+    {
+        var (fire, fireWrapper) = Recipe("Fire Rune", "Fire", 7, [new("Essence", 1)]);
+        var (water, waterWrapper) = Recipe("Water Rune", "Water", 7, [new("Essence", 1)]);
+        var kit = Recipe("Kit", "Kit", 1, [new("Fire", 14), new("Water", 12)]);
+        EffectiveArtisanRecipeSnapshot WithSupplies(EffectiveArtisanRecipeSnapshot wrapper, string item, bool consumes = true) =>
+            wrapper with
+            {
+                Stats = wrapper.Stats! with
+                {
+                    RawDoubling = 1,
+                    RuneSupply = new("P1A", 1, 0, new(item, 5, 1), 6),
+                    RuneToolSupply = new("MeteoriteRunegrafter", 1, 0, new(item, 5, 1), 6)
+                        { DoublingBonus = 1, ConsumesOnRecipe = consumes }
+                }
+            };
+        var both = Budget(new ProductionTarget("Fire", 14) { SourceRecipeId = fire.RecipeId },
+            CalculationModel.Conservative, Inventory(("Essence", 10)), (fire, WithSupplies(fireWrapper, "Fire")));
+        Equal<long?>(1, both.CraftsRequired);
+        Equal<decimal?>(3, Child(both, "Essence").RequiredQuantity);
+        var spent = Budget(new("Kit", 1), CalculationModel.Conservative, Inventory(("Essence", 10)),
+            kit, (fire, WithSupplies(fireWrapper, "Fire")), (water, WithSupplies(waterWrapper, "Water")));
+        Equal<long?>(1, Child(spent, "Fire").CraftsRequired);
+        Equal<long?>(3, Child(spent, "Water").CraftsRequired);
+        var retained = Budget(new("Kit", 1), CalculationModel.Conservative, Inventory(("Essence", 10)),
+            kit, (fire, WithSupplies(fireWrapper, "Fire", false)), (water, WithSupplies(waterWrapper, "Water")));
+        Equal<long?>(1, Child(retained, "Water").CraftsRequired);
+        var completions = Budget(new ProductionTarget("Fire", 2)
+            { SourceRecipeId = fire.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts },
+            CalculationModel.Conservative, Inventory(("Essence", 10)), (fire, WithSupplies(fireWrapper, "Fire")));
+        Equal<long?>(2, completions.CraftsRequired);
+    }
+
+    private static void RunecraftingOptimizerCombinesOwnedToolAndProcurementXp()
+    {
+        const string skill = "MelvorBase:Runecrafting";
+        const string potionId = "MelvorBase:RunecraftingPotionP2A";
+        const string toolId = "MelvorBase:MeteoriteRunegrafter";
+        var (fire, makeFire) = Recipe("Fire Rune", "Fire", 5, [new("Essence", 1)], interval: 100_000);
+        var (mind, makeMind) = Recipe("Mind Rune", "Mind", 1, [new("Essence", 1)]);
+        var (brew, makeBrew) = Recipe("Brew", potionId, 10, [new("Mind", 1)], interval: 100);
+        var ordinary = new RecipeProduct("Fire", 5, 1);
+        var potion = new ProductionChainCalculator.SmithingStepSupply(potionId, 0, 0, 0)
+            { OrdinaryProduct = ordinary, BoostedQuantity = 7, CombinedRuneQuantity = 8 };
+        var tool = new RuneOutputSupply(toolId, 0, 0, ordinary, 6) { DoublingBonus = 1 };
+        var stats = makeFire.Stats! with
+        {
+            SmithingOptimization = new([potion], null) { Runecrafting = true, Crafting = true, RuneTool = tool }
+        };
+        var target = new ProductionTarget("Fire", 13) { SourceSkillId = skill, SourceRecipeId = fire.RecipeId };
+        var request = new ProductionPlanRequest(target, Inventory(("Essence", 20), (toolId, 1)),
+            [makeFire with { EntityId = skill, Stats = stats }, makeMind with { EntityId = skill }, makeBrew],
+            [fire with { SkillId = skill }, mind with { SkillId = skill }, brew]) { Model = CalculationModel.Expected };
+        var plan = ProductionChainCalculator.RankRecipes(request, [new(0, target)], default, allowSingleCompleteRoute: true)!.Estimate;
+        Equal<long?>(1, plan.CraftsRequired);
+        Equal<decimal?>(1, Child(plan, toolId).InventoryUsed);
+        Equal(true, Child(plan, potionId).ShortageQuantity > 0);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(101.1), plan.TotalDuration);
+
+        var gp = ProductionTarget.FromItemValue("Fire", 0, 130, 10, skill, fire.RecipeId)!;
+        var gpPlan = ProductionChainCalculator.RankRecipes(request, [new(0, gp)], default, allowSingleCompleteRoute: true)!.Estimate;
+        Equal(plan.TotalDuration, gpPlan.TotalDuration);
+
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new(fire.RecipeId, "Fire", 10, 0, stats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new(mind.RecipeId, "Mind", 10, 0, makeMind.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 }
+        ];
+        var level = ProductionChainCalculator.ForecastLevel(request, methods, 0, 10, 100, fire.RecipeId)!;
+        Equal(0L, level.Steps.Sum(stage => stage.Actions));
+        Equal(10d, level.Steps.Last().EndXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.1), level.Plan.TotalDuration);
     }
 
     private static void RunecraftingWizardHatAndBootsBreakTiesByXpThenGp()
@@ -4487,7 +5708,7 @@ internal static partial class ProductionChainTests
             (fire, WithPotion(fireWrapper, "Fire")), (water, WithPotion(waterWrapper, "Water")));
         Equal<TimeSpan?>(TimeSpan.FromSeconds(2), Child(plan, "Fire").ProductionDuration);
         Equal<TimeSpan?>(TimeSpan.FromSeconds(4), Child(plan, "Water").ProductionDuration);
-        Equal<decimal?>(8, Child(Child(plan, "Water"), "Essence").AvailableStock);
+        Equal<decimal?>(9, Child(Child(plan, "Water"), "Essence").AvailableStock);
     }
 
     private static void BeastcraftingMasteryUsesCreditedItemAndSelectedRecipe()
@@ -4998,6 +6219,142 @@ internal static partial class ProductionChainTests
         Equal<ShopPurchaseEstimate?>(null, pinned.ShopPurchase);
     }
 
+    private static void FiremakingOptimizationCombinesThreeSlotsAndBuysPartialCoverage()
+    {
+        const string skill = "MelvorBase:Firemaking";
+        const string potion = "MelvorBase:FiremakingPotionP1A";
+        const string stone = ProductionChainCalculator.FiremakingBlackstone;
+        const string tool = ProductionChainCalculator.FiremakingTinderbox;
+        var (definition, wrapper) = FiremakingLog("Log", "Log");
+        var profile = new FiremakingOptimizationSnapshot(3000, 1, 0, 0, 0, 0, [],
+            [new(new(potion, 0, 0, true), Percent: -.25), new(new(stone, 0, 0, true), Flat: -300),
+                new(new(tool, 0, 0, true), Percent: -.125)]);
+        wrapper = wrapper with { Stats = wrapper.Stats! with
+        { SmithingOptimization = new([], null) { Firemaking = profile, Crafting = true } } };
+        var brew = Recipe("Brew", potion, 2, [new("Herb", 1)], interval: 100);
+        var target = new ProductionTarget("Log", 6) { SourceSkillId = skill, SourceRecipeId = "Log", Unit = ProductionTargetUnit.CompletedCrafts };
+        var plan = Budget(target, CalculationModel.NoPreservation, Inventory(("Log", 20), ("Herb", 1), (stone, 6), (tool, 6)),
+            (definition, wrapper), brew);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(100), plan.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(12822), plan.ProductionDuration);
+        Equal<decimal?>(2, Child(plan, potion).RequiredQuantity);
+        Equal<decimal?>(6, Child(plan, stone).RequiredQuantity);
+        Equal<decimal?>(6, Child(plan, tool).RequiredQuantity);
+        var slowBrew = Recipe("Brew", potion, 2, [new("Herb", 1)], interval: 10_000);
+        var ownedOnly = Budget(target, CalculationModel.NoPreservation, Inventory(("Log", 20), ("Herb", 1), (stone, 6), (tool, 6)),
+            (definition, wrapper), slowBrew);
+        Equal<TimeSpan?>(TimeSpan.Zero, ownedOnly.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(14172), ownedOnly.TotalDuration);
+        Equal(false, ownedOnly.Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void FiremakingOptimizationCreditsTimedPreparationXp()
+    {
+        const string skill = "MelvorBase:Firemaking";
+        const string potion = "MelvorBase:FiremakingPotionP1A";
+        var ash = Recipe("AshBurn", "Ash", 1, [new("SpareLog", 1)], interval: 100);
+        ash = (ash.Definition with { SkillId = skill }, ash.Wrapper with { EntityId = skill,
+            Stats = ash.Wrapper.Stats! with { FiremakingXp = 20 } });
+        var brew = Recipe("Brew", potion, 2, [new("Ash", 1)], interval: 100);
+        var (definition, wrapper) = FiremakingLog("Log", "Log");
+        var profile = new FiremakingOptimizationSnapshot(3000, 1, 0, 0, 0, 0, [],
+            [new(new(potion, 0, 0, true), Percent: -.2)]);
+        var stats = wrapper.Stats! with { SmithingOptimization = new([], null) { Firemaking = profile, Crafting = true } };
+        wrapper = wrapper with { Stats = stats };
+        var request = new ProductionPlanRequest(new("Log", 1) { SourceSkillId = skill },
+            Inventory(("Log", 20), ("Ash", 0), ("SpareLog", 10), (potion, 0)), [wrapper, ash.Wrapper, brew.Wrapper],
+            [definition, ash.Definition, brew.Definition]) { Model = CalculationModel.NoPreservation };
+        var forecast = ProductionChainCalculator.ForecastLevel(request, [new("Log", "Log", 10, 0, stats, [])], 0, 20, 100)!;
+        Equal<long?>(0, forecast.Plan.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(200), forecast.Plan.TotalDuration);
+    }
+
+    private static void FiremakingFiniteSuppliesRetainTheirFinalBurn()
+    {
+        var (definition, wrapper) = FiremakingLog("Log", "Log");
+        var phases = Enumerable.Range(0, 8).Select(mask => new FiremakingPhase(
+            3000 - ((mask & 1) != 0 ? 600 : 0) - ((mask & 2) != 0 ? 500 : 0) - ((mask & 4) != 0 ? 100 : 0),
+            (mask & 1) != 0 ? 1 : 0, 0, [])).ToArray();
+        var supply = new FiremakingSupplySnapshot(
+            [new("MelvorBase:FiremakingPotionP2B", 1, 0, true), new("MelvorBase:Blackstone", 1, .5, true),
+                new("MelvorBase:ShadowflameTinderbox", 3, 0, true)], phases);
+        wrapper = wrapper with { Stats = wrapper.Stats! with { FiremakingSupply = supply } };
+        var target = new ProductionTarget("Log", 4)
+        { Unit = ProductionTargetUnit.CompletedCrafts, SourceSkillId = "MelvorBase:Firemaking", SourceRecipeId = "Log" };
+        var inventory = Inventory(("Log", 100));
+        var plan = Budget(target, CalculationModel.Expected, inventory, (definition, wrapper));
+        Equal<long?>(4, plan.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(10100), plan.ProductionDuration);
+        Equal<decimal?>(3, Child(plan, "Log").RequiredQuantity);
+        var method = new ProductionChainCalculator.LevelRecipe("Log", "Log", 10, 0, wrapper.Stats, []);
+        var level = ProductionChainCalculator.ForecastLevel(
+            new(target, inventory, [wrapper], [definition]), [method], 0, 40, 100);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(10100), level?.Plan.ProductionDuration);
+    }
+
+    private static void FiremakingFiniteRewardKeepsWholeLotStoppingTime()
+    {
+        Check("Cinder", 1, 16, .005, .08, 16000, 15520, 50);
+        Check("Cinder", 5, 16, .005, .08, 16000, 15520, 100);
+        Check("Soot", 1094, 6, .25, .08, 14000, 13580, 2);
+        // A longer mixed setup must still retain the whole-lot stationary count
+        // when only the timer and the depletion boundaries change.
+        Check("Soot", 1094, 6, .25, .08, 14000, 13580, 400, twoSlots: true);
+
+        static void Check(string item, int target, int lot, double chance, double doubling,
+            int interval, int assisted, long charges, bool twoSlots = false)
+        {
+            var (definition, wrapper) = Recipe("Burn", item, lot, [new("Log", 1)], interval: interval, chance: chance);
+            var ordinary = wrapper.Stats! with { RawDoubling = doubling };
+            var products = ordinary.Products!;
+            var phases = twoSlots
+                ? new FiremakingPhase[] { new(interval, 0, doubling, products), new(assisted, 0, doubling, products),
+                    new(interval - 100, 0, doubling, products), new(assisted - 100, 0, doubling, products) }
+                : [new(interval, 0, doubling, products), new(assisted, 0, doubling, products)];
+            FiremakingCharge[] supplies = twoSlots
+                ? [new("Potion", charges, .08, true), new("Tool", 200, 0, true)]
+                : [new("Potion", charges, .08, true)];
+            var finite = ordinary with { FiremakingSupply = new(supplies, phases) };
+            var inventory = Inventory(("Log", 100_000));
+            var objective = new ProductionTarget(item, target) { SourceRecipeId = definition.RecipeId };
+            var baseline = Budget(objective, CalculationModel.NoPreservation, inventory, (definition, wrapper with { Stats = ordinary }));
+            var result = Budget(objective, CalculationModel.NoPreservation, inventory, (definition, wrapper with { Stats = finite }));
+            Equal(baseline.CraftsRequired, result.CraftsRequired);
+            Equal(true, result.ProductionDuration < baseline.ProductionDuration);
+            var maximumSaving = TimeSpan.FromMilliseconds(Math.Ceiling(charges / .92) * (interval - assisted) +
+                (twoSlots ? 200 * 100 : 0));
+            Equal(true, baseline.ProductionDuration - result.ProductionDuration <= maximumSaving);
+            if (target <= lot)
+            {
+                var coverage = Math.Ceiling(charges / .92);
+                var expectedBoosted = (1 - Math.Pow(1 - chance, coverage)) / chance;
+                Equal<long?>(200, result.CraftsRequired);
+                Equal(true, Math.Abs(result.ProductionDuration!.Value.TotalMilliseconds -
+                    (interval / chance - expectedBoosted * (interval - assisted))) < .001);
+            }
+        }
+    }
+
+    private static void FiremakingFiniteFireflyLotsFollowTheCompletedTimer()
+    {
+        var (definition, wrapper) = Recipe("Willow/event/Fireflies", "Firefly", 16, [new("Willow Log", 1)],
+            interval: 8000, chance: .5);
+        definition = definition with { IsFiremakingEventAcquisition = true };
+        var finite = new FiremakingSupplySnapshot([new("Potion", 1, 0, true)],
+            [new(8000, 0, 0, [new("Firefly", 16, .5)]), new(7000, 0, 0, [new("Firefly", 14, .5)])], true);
+        wrapper = wrapper with { Stats = wrapper.Stats! with { FiremakingSupply = finite } };
+        var plan = Budget(new("Firefly", 16), CalculationModel.Expected, Inventory(("Willow Log", 100)), (definition, wrapper));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(23), plan.ProductionDuration);
+
+        var ash = Recipe("AshBurn", "Ash", 1, [new("Log", 1)], interval: 3000);
+        var blackstone = new FiremakingSupplySnapshot([new("Blackstone", 1, 0, true)],
+            [new(3000, 0, 0, [new("Ash", 1, 1)]), new(2500, 0, 1, [new("Ash", 1, 1)])]);
+        ash = (ash.Definition, ash.Wrapper with { Stats = ash.Wrapper.Stats! with { FiremakingSupply = blackstone } });
+        var reward = Budget(new("Ash", 2), CalculationModel.Expected, Inventory(("Log", 100)), ash);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2500), reward.ProductionDuration);
+        Equal<long?>(1, reward.CraftsRequired);
+    }
+
     private static void FiremakingBurnRecipeCountsBurnsAndGathersMissingLogs()
     {
         const string log = "MelvorBase:NormalLog";
@@ -5334,7 +6691,7 @@ internal static partial class ProductionChainTests
         Equal<decimal?>(6983, Child(Forecast(0, 0, true), "CakeBase").RequiredQuantity);
         Equal<decimal?>(6983, Child(Forecast(3650, 0, true, bonus: 0), "CakeBase").RequiredQuantity);
         // Independent binomial tails with 8% charge preservation bound coverage to
-        // 3,914–4,024 attempts and require 6,888 sets after reserving coverage risk.
+        // 3,914Ã¢â‚¬â€œ4,024 attempts and require 6,888 sets after reserving coverage risk.
         Equal<decimal?>(6888, Child(Forecast(3650, 0, true, slotPreservation: .08), "CakeBase").RequiredQuantity);
         Equal<TimeSpan?>(null, equipped.TotalDuration);
         Equal(true, equipped.ProductionDuration > legacy.ProductionDuration && equipped.ProductionDuration < ordinary.ProductionDuration);
@@ -5348,7 +6705,17 @@ internal static partial class ProductionChainTests
         Equal<decimal?>(1525, Child(extra, mitts).ShortageQuantity);
         Equal<decimal?>(61, Child(Child(extra, mitts), "RabbitFur").InventoryUsed);
         Equal<decimal?>(3650, Child(Forecast(0, 3650, true, fur: 61, mittInterval: 30_000), mitts).RequiredQuantity);
-        Equal<decimal?>(3650, Child(Forecast(0, 3650, true, fur: 61, competing: true), mitts).RequiredQuantity);
+        var sharedFur = Forecast(0, 3650, true, fur: 61, competing: true);
+        var sharedOwned = Forecast(0, 3650, true, fur: 61, competing: true, mittInterval: 30_000);
+        var sharedMitts = Child(sharedFur, mitts);
+        var sharedBases = Child(sharedFur, "CakeBase");
+        Equal<decimal?>(4794, sharedMitts.RequiredQuantity);
+        Equal<decimal?>(46, Child(sharedMitts, "RabbitFur").InventoryUsed);
+        Equal<decimal?>(7, Child(sharedBases, "RabbitFur").InventoryUsed);
+        Equal<decimal?>(3650, Child(sharedOwned, mitts).RequiredQuantity);
+        Equal(true, sharedFur.ProductionDuration + sharedMitts.TotalDuration + sharedBases.TotalDuration <
+            sharedOwned.ProductionDuration + Child(sharedOwned, "CakeBase").TotalDuration);
+        Equal(true, Child(sharedFur, "Carrot").RequiredQuantity <= Child(sharedOwned, "Carrot").RequiredQuantity);
         var expensiveBase = Forecast(3650, 0, true, fur: 61, baseInterval: 120_000);
         Equal<decimal?>(5175, Child(expensiveBase, mitts).RequiredQuantity);
         var fullBanked = Forecast(0, 3650, true, fur: 61, baseInterval: 120_000, recursive: true);
@@ -5362,7 +6729,9 @@ internal static partial class ProductionChainTests
         }
         var duplicate = ProductionChainCalculator.CookingCoverage([new(mitts, 0, 30)], Inventory((mitts, 3650)),
             5175, (_, _) => 1525).Select(setup => setup.Single().Equipped).ToArray();
-        Equal(true, duplicate.SequenceEqual([3650, 5175]));
+        Equal(true, duplicate.Take(2).SequenceEqual([3650, 5175]));
+        Equal(true, duplicate.Skip(2).Any(count => count > 3650 && count < 5175));
+        Equal(duplicate.Length, duplicate.Distinct().Count());
         var potionBanked = Forecast(0, 3650, true, backgroundProficiency: 20);
         var potionEquipped = Forecast(3650, 0, true, backgroundProficiency: 20);
         foreach (var route in new[] { potionBanked, potionEquipped })
@@ -5440,13 +6809,17 @@ internal static partial class ProductionChainTests
         ProductionChainCalculator.CookingSupply[] owned = [new(mitts, 3650, 30), new(p2b, 7883, 20)];
         var scheduled = ProductionChainCalculator.CookingCoverage(
             [new(mitts, 0, 30), new(p2b, 0, 20), new(super, 0, 40)], stock, 8530,
+            bankProduction: (supply, limit) => supply.Id == mitts ? limit : 0,
             bestOwned: () => owned, attemptsWith: held => held is [{ Id: p2b }] ? 8006 : 8530).ToArray();
-        var firstExtension = scheduled[1];
+        var firstFunded = Array.FindIndex(scheduled, setup => setup.Any(supply => supply.Id == mitts && supply.Equipped > 3650));
+        Equal(true, firstFunded > 0);
+        var firstExtension = scheduled[firstFunded];
         Equal(2, scheduled[0].Length);
+        Equal(true, scheduled.Take(firstFunded).Any(setup => setup is [{ Id: p2b }]));
         Equal(8006, firstExtension.Single(supply => supply.Id == mitts).Equipped);
         Equal(p2b, firstExtension.Single(supply => supply.Id != mitts).Id);
-        Equal(true, scheduled.Skip(2).Any(setup => setup is [{ Id: p2b }]));
-        Equal(true, scheduled.Skip(2).Any(setup => setup.Any(supply => supply.Id == super)));
+        Equal(true, scheduled.Skip(firstFunded + 1).Any(setup => setup is [{ Id: mitts, Equipped: 8530 }]));
+        Equal(true, scheduled.Any(setup => setup.Any(supply => supply.Id == super)));
         var replacement = CookLevel("CarrotCake", "Flour", 5, 0, 236, 340) with
         {
             Supplies = [new(p2b, 1, 20)],
@@ -5789,6 +7162,75 @@ internal static partial class ProductionChainTests
         Equal(true, inputs.SequenceEqual(ProductionChainCalculator.CaptureInputs(full)));
     }
 
+    private static void CookingLevelSwitchesAtSupplyDepletion()
+    {
+        var assisted = CookLevel("Assisted", "A", 10, 0, 0, 69) with { Supplies = [new("Potion", 4, 69)] };
+        var steady = CookLevel("Steady", "B", 10, 0, 0, 0, milliseconds: 1500);
+        var request = new ProductionPlanRequest(new("A", 1) { SourceSkillId = "MelvorBase:Cooking" },
+            Inventory(("A", 40), ("B", 40)), [], []);
+        var route = ProductionChainCalculator.ForecastCookingLevel(request, [assisted, steady], [new(1, 0)], 0, 100, 100)!;
+        Equal(true, route.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual([("Assisted", 4L), ("Steady", 6L)]));
+        Equal(40d, route.Steps[1].StartXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(13), route.Plan.TotalDuration);
+    }
+
+    private static void StepArtisanLevelsComparePreparationAtDepletion()
+    {
+        var brew = Recipe("Make A", "A", 1, [new("Raw", 1)], interval: 500);
+        var assisted = Recipe("Assisted", "Product", 1, [new("A", 1)], interval: 2000, steps: 2, skip: 1);
+        var steady = Recipe("Steady", "Product", 1, [new("B", 1)], interval: 3000);
+        foreach (var skill in new[] { "Smithing", "Crafting", "Beastcrafting", "Fletching" })
+        {
+            ProductionChainCalculator.LevelRecipe[] methods =
+            [
+                new("Assisted", "Product", 10, 0, assisted.Wrapper.Stats!, [])
+                {
+                    StepArtisan = true, OrdinaryXp = 10,
+                    SmithingSupply = new("Potion", 4, 0, 1) { IsCrafting = skill == "Crafting" }
+                },
+                new("Steady", "Product", 10, 0, steady.Wrapper.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 }
+            ];
+            var request = new ProductionPlanRequest(new("Product", 1) { SourceSkillId = "MelvorBase:" + skill },
+                Inventory(("Raw", 4), ("B", 10)), [brew.Wrapper], [brew.Definition]) { Model = CalculationModel.NoPreservation };
+            var route = ProductionChainCalculator.ForecastLevel(request, methods, 0, 100, 100)!;
+            Equal(true, route.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual([("Assisted", 4L), ("Steady", 6L)]));
+            Equal(40d, route.Steps[1].StartXp);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(2), route.Plan.PreparationDuration);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(28), route.Plan.TotalDuration);
+
+            var slower = Recipe("Make A", "A", 1, [new("Raw", 1)], interval: 1250);
+            var slowerSupply = new ProductionPlanRequest(request.Target, request.Inventory, [slower.Wrapper], [slower.Definition])
+                { Model = request.Model };
+            var incumbent = ProductionChainCalculator.ForecastLevel(slowerSupply, methods, 0, 100, 100)!;
+            Equal("Steady", incumbent.Steps.Single().RecipeId);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(30), incumbent.Plan.TotalDuration);
+        }
+    }
+
+    private static void FiremakingLevelSwitchesAtConsumableDepletion()
+    {
+        var assisted = Recipe("Assisted", "Ash", 1, [new("Log A", 1)], interval: 2_000);
+        var steady = Recipe("Steady", "Ash", 1, [new("Log B", 1)], interval: 1_500);
+        var ordinaryStats = assisted.Wrapper.Stats!;
+        var supply = new FiremakingSupplySnapshot([new("Potion", 2, 0, true), new("Tinderbox", 4, 0, true)],
+            [new(2_000, 0, 0, ordinaryStats.Products!), new(1_000, 0, 0, ordinaryStats.Products!),
+                new(1_000, 0, 0, ordinaryStats.Products!), new(1_000, 0, 0, ordinaryStats.Products!)]);
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new("Assisted", "Log A", 10, 0, ordinaryStats with { FiremakingSupply = supply }, []),
+            new("Steady", "Log B", 10, 0, steady.Wrapper.Stats!, [])
+        ];
+        var request = new ProductionPlanRequest(new("Log A", 1), Inventory(("Log A", 10), ("Log B", 10)),
+            [], []) { Model = CalculationModel.Expected };
+
+        var route = ProductionChainCalculator.ForecastLevel(request, methods, 0, 100, 100)!;
+        Equal(true, route.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual([("Assisted", 4L), ("Steady", 6L)]));
+        Equal(40d, route.Steps[1].StartXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(13), route.Plan.TotalDuration);
+        var pinned = ProductionChainCalculator.ForecastLevel(request, methods, 0, 100, 100, "Assisted")!;
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(16), pinned.Plan.TotalDuration);
+    }
+
     private static void FiremakingLevelCarriesXpAndCraftsFromSharedBankedInputs()
     {
         var normal = Recipe("NormalBurn", "Ash", 1, [new("Normal Log", 1)], interval: 4_000);
@@ -5893,7 +7335,31 @@ internal static partial class ProductionChainTests
         Equal(true, independent.Steps.Select(step => (step.RecipeId, step.Actions)).SequenceEqual(steps));
         Equal(true, stocked.Steps.SequenceEqual(independent.Steps));
         Equal(true, stocked.Plan.TotalDuration < independent.Plan.TotalDuration);
-        Equal<TimeSpan?>(expectedTotal, stocked.Plan.TotalDuration);
+        // Woodcutting now doubles Weak Spot damage independently. Verify every
+        // acquisition against the native per-hit recurrence, then the complete route.
+        var projected = TimeSpan.Zero;
+        foreach (var log in logs.Take(7))
+        {
+            var cost = stocked.Plan.Ingredients!.FirstOrDefault(row => row.Id == log.Id);
+            if (cost?.ShortageQuantity is not (> 0 and var shortage))
+                continue;
+            var hits = new double[log.Health + 1];
+            var weakDamage = 3 + log.Health / 10;
+            for (var hp = 1; hp <= log.Health; hp++)
+                hits[hp] = 1 + .96 * .72 * hits[hp - 1] +
+                    .96 * .28 * hits[Math.Max(0, hp - 2)] +
+                    .04 * .72 * hits[Math.Max(0, hp - weakDamage)] +
+                    .04 * .28 * hits[Math.Max(0, hp - 2 * weakDamage)];
+            var cycles = (long)decimal.Ceiling(shortage); // Dependable floor is one log per cut.
+            Equal<long?>(cycles, cost.Gathering?.CyclesRequired);
+            var ticks = (long)Math.Ceiling(hits[log.Health] * cycles * TimeSpan.TicksPerSecond);
+            Equal(true, Math.Abs(cost.TotalDuration!.Value.Ticks - ticks) <= 1);
+            projected += TimeSpan.FromTicks(ticks);
+        }
+        var training = TimeSpan.FromMilliseconds(steps.Sum(step => step.Item2 * logs.Single(log => log.Id == step.Item1).Interval));
+        Equal<TimeSpan?>(training, stocked.Plan.ProductionDuration);
+        Equal(true, Math.Abs((training + projected - stocked.Plan.TotalDuration!.Value).Ticks) <= logs.Length);
+        Equal(true, stocked.Plan.TotalDuration < expectedTotal);
         Equal(independent.Plan.ProductionDuration, stocked.Plan.ProductionDuration);
         Equal<decimal?>(642, Child(stocked.Plan, "Willow").InventoryUsed);
         Equal<decimal?>(300, Child(stocked.Plan, "Yew").InventoryUsed);
@@ -5910,7 +7376,7 @@ internal static partial class ProductionChainTests
     private static void BlessedLogPrefersAccessibleUntimedCombatOverLockedCarpenter()
     {
         const string blessed = "MelvorBase:BlessedLog";
-        const string treant = "Combat · Treant (Misty Thicket)";
+        const string treant = "Combat Ã‚Â· Treant (Misty Thicket)";
         var burn = Recipe("Burn", "Ash", 1, [new(blessed, 2)], interval: 5_000);
         var carpenter = ThievingItemSource("Carpenter", blessed, 1, null) with
         {
@@ -6198,6 +7664,114 @@ internal static partial class ProductionChainTests
         Equal<TimeSpan?>(TimeSpan.FromTicks(113_272_924), doubled.ProductionDuration);
     }
 
+    private static void BeastcraftingFinitePreservationUsesOneLedger()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        var (shield, makeShield) = Recipe("Shield", "Shield", 1, [new("Part", 1)]);
+        var (part, makePart) = Recipe("MakePart", "Part", 1, [new("Raw", 1)]);
+        // Guaranteed preservation isolates completion ordering from the chance model.
+        var potion = new ProductionChainCalculator.SmithingStepSupply(
+            "MelvorBase:SuperBeastcraftingPotionP2B", 2, 0, .1, MaterialPreservationBonus: 1);
+        var shieldStats = makeShield.Stats! with
+        {
+            Steps = 1, RawStepSkipping = .1, RawPreservation = 1,
+            SkipOnEachStep = true, SmithingSupply = potion
+        };
+        var partStats = makePart.Stats! with
+        {
+            Steps = 1, RawStepSkipping = .1, RawPreservation = 1,
+            SkipOnEachStep = true, SmithingSupply = potion
+        };
+        var target = new ProductionTarget("Shield", 2)
+        {
+            SourceSkillId = skill, SourceRecipeId = shield.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts
+        };
+
+        ProductionChainNode Plan(ProductionInventory inventory, long doses) =>
+            ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, inventory,
+                [makeShield with { EntityId = skill, Stats = shieldStats with { SmithingSupply = potion with { Quantity = doses } } },
+                 makePart with { EntityId = skill, Stats = partStats with { SmithingSupply = potion with { Quantity = doses } } }],
+                [shield with { SkillId = skill }, part with { SkillId = skill }])).Expected;
+
+        Equal<decimal?>(2, Child(Plan(Inventory(("Part", 2)), 1), "Part").RequiredQuantity);
+        Equal<decimal?>(1, Child(Plan(Inventory(("Part", 2)), 2), "Part").RequiredQuantity);
+        var recursive = Plan(Inventory(("Raw", 2)), 2);
+        Equal<decimal?>(2, Child(recursive, "Part").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(2), recursive.ProductionDuration);
+        var levelTarget = new ProductionPlanRequest(target, Inventory(("Part", 2)),
+            [makeShield with { EntityId = skill, Stats = shieldStats }], [shield with { SkillId = skill }]);
+        var method = new ProductionChainCalculator.LevelRecipe(shield.RecipeId, "Shield", 1, 0, shieldStats, [])
+            { StepArtisan = true, OrdinaryXp = 1, SmithingSupply = potion };
+        var level = ProductionChainCalculator.ForecastLevel(levelTarget, [method], 0, 2, 1000, "Shield")!;
+        Equal<decimal?>(1, Child(level.Plan, "Part").RequiredQuantity);
+
+    }
+
+    private static void BeastcraftingOptimizerUsesPartialSupplyAndPreparationXp()
+    {
+        const string skill = "MelvorBase:Beastcrafting";
+        const string potionId = "MelvorBase:BeastcraftingPotionP2A";
+        var (shield, craft) = Recipe("Shield", "Shield", 1, [new("Hide", 1)], interval: 100000, steps: 4);
+        var (arrow, fletch) = Recipe("Arrow", "Arrow", 1, [new("Feather", 1)]);
+        var (brew, brewing) = Recipe("Brew", potionId, 10, [new("Arrow", 1)], interval: 100);
+        var option = new ProductionChainCalculator.SmithingStepSupply(potionId, 0, 0, 1);
+        var stats = craft.Stats! with
+        {
+            Steps = 3, SkipOnEachStep = true, SmithingOptimization = new([option], null) { Crafting = true }
+        };
+        var steps = new ProductionTarget("Shield", 80)
+        {
+            SourceSkillId = skill, SourceRecipeId = shield.RecipeId, Unit = ProductionTargetUnit.CreditedSteps
+        };
+        var request = new ProductionPlanRequest(steps, Inventory(("Hide", 20), ("Feather", 1), (potionId, 1)),
+            [craft with { EntityId = skill, Stats = stats }, fletch with { EntityId = skill }, brewing],
+            [shield with { SkillId = skill }, arrow with { SkillId = skill }, brew]) { Model = CalculationModel.Expected };
+        var ranked = ProductionChainCalculator.RankRecipes(request, [new(0, steps)], default, allowSingleCompleteRoute: true)!;
+        Equal(true, ranked.IsRecommended);
+        Equal<long?>(20, ranked.Estimate.CraftsRequired);
+        Equal<decimal?>(11, Child(ranked.Estimate, potionId).RequiredQuantity);
+        Equal<decimal?>(10, Child(ranked.Estimate, potionId).ShortageQuantity);
+        Equal(true, ranked.Estimate.TotalDuration < TimeSpan.FromSeconds(6000));
+        Equal<decimal?>(20, Child(ranked.Estimate, "Hide").RequiredQuantity);
+
+        var gp = ProductionTarget.FromItemValue("Shield", 0, 200, 10, skill, shield.RecipeId)!;
+        var gpRoute = ProductionChainCalculator.RankRecipes(request, [new(0, gp)], default,
+            allowSingleCompleteRoute: true)!;
+        Equal<decimal?>(11, Child(gpRoute.Estimate, potionId).RequiredQuantity);
+
+        var methods = new ProductionChainCalculator.LevelRecipe[]
+        {
+            new(shield.RecipeId, "Shield", 10, 0, stats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new(arrow.RecipeId, "Arrow", 10, 0, fletch.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 }
+        };
+        var level = ProductionChainCalculator.ForecastLevel(request, methods, 0, 10, 100, shield.RecipeId)!;
+        Equal(0L, level.Steps.Sum(stage => stage.Actions));
+        Equal(10d, level.Steps.Last().EndXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.1), level.Plan.TotalDuration);
+    }
+
+    private static void AstrologyOptimizerComparesOwnedAndTimedPartialCoverage()
+    {
+        const string potion = ProductionChainCalculator.AstrologyIntervalPotion;
+        AstrologyLevelForecast.Method[] methods = [new("opening", 0, 1, 60, 58), new("later", 50, 2, 60, 58)];
+        AstrologyLevelForecast.Route Forecast(int interval, bool routeAvailable)
+        {
+            var (definition, recipe) = Recipe("Brew", potion, 10, [new("Ingredient", 1)], interval);
+            var request = new ProductionPlanRequest(new(potion, 1), Inventory((potion, 1), ("Ingredient", 2)),
+                routeAvailable ? [recipe] : [], routeAvailable ? [definition] : []) { Model = CalculationModel.Expected };
+            return ProductionChainCalculator.OptimizeAstrologyLevel(request, methods, 0, 100, 100, 50, 1, 0)!;
+        }
+        var owned = Forecast(100, false);
+        Equal(2L, owned.Stages.Where(stage => stage.Boosted).Sum(stage => stage.Study.Actions));
+        Equal(TimeSpan.Zero, owned.Preparation);
+        var funded = Forecast(100, true);
+        Equal(22L, funded.Stages.Where(stage => stage.Boosted).Sum(stage => stage.Study.Actions));
+        Equal(true, funded.Preparation > TimeSpan.Zero);
+        Equal(true, funded.Duration < owned.Duration);
+        Equal(50d, funded.Stages.First(stage => stage.Study.ActivityId == "later").Study.StartXp);
+        Equal(owned.Duration, Forecast(100_000, true).Duration);
+    }
+
     private static void BeastcraftingRankRecipesIncludesHuntingAndPreparation()
     {
         const string skill = "MelvorBase:Beastcrafting";
@@ -6370,6 +7944,23 @@ internal static partial class ProductionChainTests
         var always = ProductionChainCalculator.ForecastLevel(request, [method with { SmithingSupply = null }], 0, 100, 100, "Forge")!.Plan.ProductionDuration;
         Equal(true, timed > always && timed < TimeSpan.FromSeconds(100));
     }
+
+    private static void SmithingLevelBudgetsPostDepletionPreservation()
+    {
+        var (definition, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stats = wrapper.Stats! with { Steps = 5, RawInterval = 2000, RawStepSkipping = .1,
+            RawPreservation = .1, RawDoubling = .1, SkipOnEachStep = true };
+        var method = new ProductionChainCalculator.LevelRecipe("Forge", "Dagger", 10, 0, stats, [])
+            { Smithing = true, OrdinaryXp = 10, SmithingSupply = new("Potion", 1, 0, .1, .1, .1) };
+        var request = new ProductionPlanRequest(new("Dagger", 1), Inventory(("Bar", 100)), [wrapper], [definition])
+            { Model = CalculationModel.Conservative };
+        var ordinary = method with { SmithingSupply = null,
+            Stats = stats with { RawPreservation = 0, RawDoubling = 0, RawStepSkipping = 0 } };
+        var assistedPlan = ProductionChainCalculator.ForecastLevel(request, [method], 0, 100, 100, "Forge")!.Plan;
+        var ordinaryPlan = ProductionChainCalculator.ForecastLevel(request, [ordinary], 0, 100, 100, "Forge")!.Plan;
+        Equal(ordinaryPlan.Ingredients!.Single().RequiredQuantity, assistedPlan.Ingredients!.Single().RequiredQuantity);
+        Equal(true, assistedPlan.ProductionDuration < ordinaryPlan.ProductionDuration);
+    }
     private static void FletchingForecastChangesWithEffectiveStatsAndStock()
     {
         const string skill = "MelvorBase:Fletching";
@@ -6398,6 +7989,225 @@ internal static partial class ProductionChainTests
         var boosted = ProductionChainCalculator.ForecastLevel(Request(baseline), [method with { Xp = 10 }], 0, 40, 100)!;
         Equal(8L, normal.Steps.Sum(step => step.Actions));
         Equal(4L, boosted.Steps.Sum(step => step.Actions));
+    }
+
+    private static void CraftingOptimizerComparesOwnedAndProcuredCombinations()
+    {
+        const string skill = "MelvorBase:Crafting";
+        const string potion = "MelvorBase:CraftingPotionP2A";
+        const string chisel = "MelvorBase:ElkAntlerChisel";
+        var (recipe, wrapper) = Recipe("Craft", "Product", 1, [new("Raw", 1)]);
+        var (brew, brewing) = Recipe("Brew", potion, 25, [new("Herb", 1)], interval: 100);
+        var (carve, carving) = Recipe("Carve", chisel, 25, [new("Antler", 1)], interval: 100);
+        var stats = wrapper.Stats! with { Steps = 3, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new([new(potion, 0, 0, 1) { IsCrafting = true }], null)
+            { Crafting = true, Chisels = [new(0, 0, 1000, 1000, 1, 5, 5) { SupplyId = chisel }] } };
+        var target = new ProductionTarget("Product", 100) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId,
+            Unit = ProductionTargetUnit.SingleProductItems };
+        ProductionChainNode Forecast(ProductionInventory inventory) => ProductionChainCalculator.Calculate(
+            new ProductionPlanRequest(target, inventory,
+                [wrapper with { EntityId = skill, Stats = stats }, brewing, carving],
+                [recipe with { SkillId = skill }, brew, carve]) { Model = CalculationModel.Expected }).Expected;
+        var owned = Forecast(Inventory(("Raw", 100), (potion, 300), (chisel, 100)));
+        Equal(true, owned.TotalDuration < TimeSpan.FromSeconds(150));
+        Equal(true, Child(owned, potion).RequiredQuantity > 0);
+        Equal(true, Child(owned, chisel).RequiredQuantity > 0);
+        var procured = Forecast(Inventory(("Raw", 100), ("Herb", 12), ("Antler", 4)));
+        Equal(true, procured.TotalDuration < TimeSpan.FromSeconds(150));
+        Equal(true, Child(procured, potion).ShortageQuantity > 0);
+        Equal(true, Child(procured, chisel).ShortageQuantity > 0);
+        Equal(true, procured.PreparationDuration > TimeSpan.Zero);
+
+        var slowBrew = brewing with { Stats = brewing.Stats! with { RawInterval = 10000 } };
+        var partial = ProductionChainCalculator.Calculate(new ProductionPlanRequest(
+            target with { Unit = ProductionTargetUnit.CompletedCrafts },
+            Inventory(("Raw", 100), ("Herb", 6), (potion, 100)),
+            [wrapper with { EntityId = skill, Stats = stats with
+                { SmithingOptimization = stats.SmithingOptimization! with { Chisels = [] } } }, slowBrew],
+            [recipe with { SkillId = skill }, brew]) { Model = CalculationModel.Expected }).Expected;
+        Equal(true, partial.TotalDuration <= TimeSpan.FromSeconds(242));
+        Equal(true, Child(partial, potion).RequiredQuantity is > 100 and < 250);
+    }
+
+    private static void CraftingOptimizerCreditsPreparationXpAndSingleStepPreservation()
+    {
+        const string skill = "MelvorBase:Crafting";
+        const string potion = "MelvorBase:CraftingPotionP2B";
+        var (recipe, wrapper) = Recipe("Trap", "Trap", 1, [new("Raw", 1)], interval: 100000);
+        var (stringRecipe, stringWrapper) = Recipe("String", "String", 1, [new("Flax", 1)]);
+        var (brew, brewing) = Recipe("Brew", potion, 10, [new("String", 1)], interval: 100);
+        var supply = new ProductionChainCalculator.SmithingStepSupply(potion, 0, 0, .05, 0, .1)
+            { IsCrafting = true, ConsumesOnRecipe = false };
+        var stats = wrapper.Stats! with { Steps = 1, SkipOnEachStep = true,
+            SmithingOptimization = new([supply], null) { Crafting = true } };
+        var request = new ProductionPlanRequest(new("Trap", 1) { SourceSkillId = skill }, Inventory(("Raw", 100), ("Flax", 10)),
+            [wrapper with { EntityId = skill, Stats = stats }, stringWrapper with { EntityId = skill }, brewing],
+            [recipe with { SkillId = skill }, stringRecipe with { SkillId = skill }, brew]) { Model = CalculationModel.Expected };
+        var methods = new ProductionChainCalculator.LevelRecipe[]
+        {
+            new("Trap", "Trap", 10, 0, stats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new("String", "String", 10, 0, stringWrapper.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 }
+        };
+        var level = ProductionChainCalculator.ForecastLevel(request, methods, 0, 10, 100, "Trap")!;
+        Equal(true, level.Plan.TotalDuration < TimeSpan.FromSeconds(100));
+        Equal(0L, level.Steps.Sum(step => step.Actions));
+        Equal(true, Child(level.Plan, potion).RequiredQuantity > 0);
+
+        // The non-consuming dose reduces a repeated single-step recipe's preparation.
+        var (raw, rawWrapper) = Recipe("Raw", "Raw", 1, [new("Source", 1)], interval: 1000);
+        var completion = new ProductionTarget("Trap", 101) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId,
+            Unit = ProductionTargetUnit.CompletedCrafts };
+        var funded = ProductionChainCalculator.Calculate(new ProductionPlanRequest(completion,
+            Inventory(("Source", 101), ("Flax", 10)), [wrapper with { EntityId = skill, Stats = stats }, rawWrapper,
+                stringWrapper with { EntityId = skill }, brewing],
+            [recipe with { SkillId = skill }, raw, stringRecipe with { SkillId = skill }, brew])
+            { Model = CalculationModel.Expected }).Expected;
+        Equal<decimal?>(1, Child(funded, potion).RequiredQuantity);
+        Equal(true, Child(funded, "Raw").RequiredQuantity < 101);
+        var rankingRequest = new ProductionPlanRequest(completion, Inventory(("Raw", 100), (potion, 1)),
+            [wrapper with { EntityId = skill, Stats = stats }], [recipe with { SkillId = skill }])
+            { Model = CalculationModel.Expected };
+        var ranked = ProductionChainCalculator.RankRecipes(rankingRequest, [new(0, completion)],
+            default, allowSingleCompleteRoute: true)!;
+        Equal(true, ranked.IsRecommended);
+        Equal(true, Child(ranked.Estimate, "Raw").RequiredQuantity <= 100);
+    }
+
+    private static void FletchingOptimizerUsesCombinedCoverageAndPreparationXp()
+    {
+        const string skill = "MelvorBase:Fletching";
+        const string potionId = "MelvorBase:FletchingPotionP2B";
+        const string carverId = "MelvorBase:ElkAntlerCarver";
+        var (arrow, craft) = Recipe("Arrow", "Arrow", 1, [new("Raw", 1)], interval: 100_000);
+        var (shaft, makeShaft) = Recipe("Shaft", "Shaft", 1, [new("Wood", 1)]);
+        var (brew, brewing) = Recipe("Brew", potionId, 10, [new("Shaft", 1)], interval: 100);
+        var potion = new ProductionChainCalculator.SmithingStepSupply(potionId, 0, 0, .05)
+            { ConsumesOnRecipe = false, OrdinaryProduct = new("Arrow", 1, 1), BoostedQuantity = 2 };
+        var carver = new SmithingScarstoneSupply(0, 0, 100_000, 100_000, 1, 10, 10)
+            { SupplyId = carverId };
+        var stats = craft.Stats! with { SkipOnEachStep = true,
+            SmithingOptimization = new([potion], null) { Crafting = true, Chisels = [carver] } };
+        var target = new ProductionTarget("Arrow", 9)
+            { SourceSkillId = skill, SourceRecipeId = arrow.RecipeId, Unit = ProductionTargetUnit.SingleProductItems };
+        ProductionPlanRequest Request(ProductionInventory inventory, EffectiveArtisanRecipeSnapshot brewer) =>
+            new(target, inventory, [craft with { EntityId = skill, Stats = stats }, makeShaft with { EntityId = skill }, brewer],
+                [arrow with { SkillId = skill }, shaft with { SkillId = skill }, brew]) { Model = CalculationModel.Expected };
+        var owned = Request(Inventory(("Raw", 20), (carverId, 2), (potionId, 1)), brewing);
+        Equal<long?>(3, ProductionChainCalculator.Calculate(owned).Expected.CraftsRequired);
+        var request = Request(Inventory(("Raw", 20), ("Wood", 1), (carverId, 2)), brewing);
+        var ranked = ProductionChainCalculator.RankRecipes(request, [new(0, target)], default, allowSingleCompleteRoute: true)!;
+        Equal(true, ranked.IsRecommended);
+        Equal<long?>(3, ranked.Estimate.CraftsRequired);
+        Equal<decimal?>(1, Child(ranked.Estimate, potionId).RequiredQuantity);
+        Equal<decimal?>(2, Child(ranked.Estimate, carverId).RequiredQuantity);
+        Equal(true, ranked.Estimate.PreparationDuration > TimeSpan.Zero);
+
+        ProductionChainCalculator.LevelRecipe[] methods =
+        [
+            new(arrow.RecipeId, "Arrow", 10, 0, stats, []) { StepArtisan = true, OrdinaryXp = 10 },
+            new(shaft.RecipeId, "Shaft", 10, 0, makeShaft.Stats!, []) { StepArtisan = true, OrdinaryXp = 10 }
+        ];
+        var level = ProductionChainCalculator.ForecastLevel(request, methods, 0, 10, 100, arrow.RecipeId)!;
+        Equal(0L, level.Steps.Sum(stage => stage.Actions));
+        Equal(10d, level.Steps.Last().EndXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.1), level.Plan.TotalDuration);
+    }
+
+    private static void FletchingFinalDoseOutputAndIndependentCarver()
+    {
+        const string skill = "MelvorBase:Fletching";
+        var (recipe, wrapper) = Recipe("Arrow", "Arrow", 1, [new("Shaft", 1)], steps: 2);
+        var potion = new ProductionChainCalculator.SmithingStepSupply("MelvorBase:FletchingPotionP2B", 2, 0, 0)
+            { OrdinaryProduct = new("Arrow", 1, 1) };
+        var tool = new SmithingScarstoneSupply(1, 0, 1000, 1000, 1, 5, 5)
+            { SupplyId = "MelvorBase:ElkAntlerCarver" };
+        var stats = wrapper.Stats! with
+        {
+            Products = [new("Arrow", 2, 1)], RawDoubling = 1, SkipOnEachStep = true,
+            SmithingSupply = potion, SmithingScarstone = tool
+        };
+        var target = new ProductionTarget("Arrow", 3)
+            { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.SingleProductItems };
+
+        ProductionChainNode Plan(EffectiveArtisanRecipeStats effective) =>
+            ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, Inventory(("Shaft", 10)),
+                [wrapper with { EntityId = skill, Stats = effective }], [recipe with { SkillId = skill }])).Expected;
+
+        Equal<long?>(2, Plan(stats).CraftsRequired); // Final potion dose drops the lot to one before the Carver doubles it.
+        Equal<long?>(1, Plan(stats with { SmithingSupply = potion with { Quantity = 3 } }).CraftsRequired);
+        Equal<long?>(1, Plan(stats with { Steps = 1, SmithingSupply = potion with { Quantity = 1, ConsumesOnRecipe = false } }).CraftsRequired);
+        Equal<long?>(3, Plan(stats with { RawDoubling = 0, SmithingScarstone = null }).CraftsRequired);
+
+        var (part, makePart) = Recipe("MakeShaft", "Shaft", 1, [new("Raw", 1)]);
+        var prepared = ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, Inventory(("Raw", 10)),
+            [wrapper with { EntityId = skill, Stats = stats },
+             makePart with { EntityId = skill, Stats = makePart.Stats! with { RawDoubling = 1, SmithingScarstone = tool } }],
+            [recipe with { SkillId = skill }, part with { SkillId = skill }])).Expected;
+        Equal<long?>(3, prepared.CraftsRequired); // Shaft preparation spends the only Carver.
+    }
+
+    private static void CraftingSingleStepPreservationAndRecursiveDepletion()
+    {
+        const string skill = "MelvorBase:Crafting";
+        var potion = new ProductionChainCalculator.SmithingStepSupply("MelvorBase:CraftingPotionP2B", 1, 0, .05, 0, .10)
+            { IsCrafting = true, ConsumesOnRecipe = false };
+        var (trap, makeTrap) = Recipe("Trap", "Trap", 1, [new("Part", 1)]);
+        var effective = makeTrap.Stats! with { Steps = 1, RawPreservation = .10, RawStepSkipping = .05,
+            SkipOnEachStep = true, SmithingSupply = potion };
+        var target = new ProductionTarget("Trap", 101) { SourceSkillId = skill, SourceRecipeId = trap.RecipeId,
+            Unit = ProductionTargetUnit.CompletedCrafts };
+        var owned = ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, Inventory(("Part", 101)),
+            [makeTrap with { EntityId = skill, Stats = effective }], [trap with { SkillId = skill }])).Expected;
+        Equal<decimal?>(91, Child(owned, "Part").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(101), owned.ProductionDuration);
+
+        var (part, makePart) = Recipe("MakePart", "Part", 1, [new("Raw", 1)]);
+        var partStats = makePart.Stats! with { Steps = 2, SkipOnEachStep = true, RawStepSkipping = .05,
+            SmithingSupply = potion with { ConsumesOnRecipe = true, MaterialPreservationBonus = 0 } };
+        var recursive = ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, Inventory(("Part", 90), ("Raw", 100)),
+            [makeTrap with { EntityId = skill, Stats = effective }, makePart with { EntityId = skill, Stats = partStats }],
+            [trap with { SkillId = skill }, part with { SkillId = skill }])).Expected;
+        Equal<decimal?>(101, Child(recursive, "Part").RequiredQuantity);
+        Equal(true, recursive.PreparationDuration > TimeSpan.Zero);
+
+        var lvl = new ProductionChainCalculator.LevelRecipe("Trap", "Trap", 1, 0, effective with { RawPreservation = 0 }, [])
+            { StepArtisan = true, OrdinaryXp = 1, SmithingSupply = potion };
+        var level = ProductionChainCalculator.ForecastLevel(new ProductionPlanRequest(target, Inventory(("Part", 101)),
+            [makeTrap with { EntityId = skill, Stats = effective }], [trap with { SkillId = skill }])
+            { Model = CalculationModel.Expected }, [lvl], 0, 101, 1000, "Trap")!;
+        Equal(true, Child(level.Plan, "Part").RequiredQuantity < 101);
+    }
+
+    private static void CraftingGemFinalDoseAndChiselCombination()
+    {
+        const string skill = "MelvorBase:Crafting";
+        var (gem, cut) = Recipe("Gem", "Gem", 1, [new("Uncut", 1)]);
+        // Deterministic preservation makes the final-dose ordering observable.
+        var potion = new ProductionChainCalculator.SmithingStepSupply("MelvorBase:SuperCraftingPotionP2B", 1, 0, .1, 0, 1)
+            { IsCrafting = true };
+        var stats = cut.Stats! with { Steps = 1, RawStepSkipping = .1, RawPreservation = 1,
+            SkipOnEachStep = true, SmithingSupply = potion };
+        ProductionChainNode Plan(EffectiveArtisanRecipeStats effective, ProductionTargetUnit unit, int target) =>
+            ProductionChainCalculator.Calculate(new ProductionPlanRequest(new("Gem", target)
+                { SourceSkillId = skill, SourceRecipeId = gem.RecipeId, Unit = unit },
+                Inventory(("Uncut", 100)), [cut with { EntityId = skill, Stats = effective }], [gem with { SkillId = skill }])).Expected;
+        Equal<decimal?>(2, Child(Plan(stats, ProductionTargetUnit.CompletedCrafts, 2), "Uncut").RequiredQuantity);
+        Equal<decimal?>(1, Child(Plan(stats with { SmithingSupply = potion with { Quantity = 2 } },
+            ProductionTargetUnit.CompletedCrafts, 2), "Uncut").RequiredQuantity);
+
+        var chisel = new SmithingScarstoneSupply(1, 0, 1000, 1000, 1, 5, 5)
+            { SupplyId = "MelvorBase:ElkAntlerChisel" };
+        var combined = stats with { Steps = 3, RawStepSkipping = 1, RawPreservation = 0, RawDoubling = 1,
+            SmithingSupply = potion with { SkipBonus = 1, MaterialPreservationBonus = 0 },
+            SmithingScarstone = chisel };
+        var result = Plan(combined, ProductionTargetUnit.SingleProductItems, 3);
+        Equal<decimal?>(2, result.ExpectedCrafts);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(5), result.ProductionDuration);
+        var real = Plan(stats with { SmithingSupply = null, RawPreservation = 0, RawStepSkipping = 0,
+            RawDoubling = .04, SmithingScarstone = chisel with { DoublingBonus = .04 } },
+            ProductionTargetUnit.SingleProductItems, 2);
+        Equal<decimal?>(1.96m, real.ExpectedCrafts);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1.96), real.ProductionDuration);
     }
 
     private static void CraftingLevelCreditsPreparationAndFiniteStepPotions()
@@ -6429,6 +8239,37 @@ internal static partial class ProductionChainTests
         Equal(true, sized.Steps.Single().EndXp >= 100);
         var locked = ProductionChainCalculator.ForecastLevel(request, [tan, make with { UnlockXp = 20 }], 0, 10, 100)!;
         Equal(true, locked.Steps.All(step => step.RecipeId == "Tan"));
+    }
+
+    private static void SmithingLevelReservesCompetingPotionForFasterCompletion()
+    {
+        const string skill = "MelvorBase:Smithing";
+        const string potionId = "MelvorBase:SmithingPotionP2B";
+        var potion = new ProductionChainCalculator.SmithingStepSupply(potionId, 4, 0, 1);
+        var forge = Recipe("Forge", "Product", 1, [new("Bar", 1)], steps: 3, skip: 1);
+        foreach (var prepSteps in new[] { 1, 2 })
+        {
+            var smelt = Recipe("Smelt", "Bar", 1, [new("Ore", 1)], interval: 5_000, steps: prepSteps, skip: 1);
+            var smelting = smelt.Wrapper with { EntityId = skill, Stats = smelt.Wrapper.Stats! with { SmithingSupply = potion } };
+            var forging = forge.Wrapper with { EntityId = skill, Stats = forge.Wrapper.Stats! with { SmithingSupply = potion } };
+            ProductionChainCalculator.LevelRecipe[] methods =
+            [
+                new("Smelt", "Bar", 1, 0, smelting.Stats!, []) { Smithing = true, OrdinaryXp = 1, SmithingSupply = potion },
+                new("Forge", "Product", 10, 0, forging.Stats!, []) { Smithing = true, OrdinaryXp = 10, SmithingSupply = potion }
+            ];
+            var request = new ProductionPlanRequest(new("Product", 1) { SourceSkillId = skill }, Inventory(("Ore", 8)),
+                [smelting, forging], [smelt.Definition with { SkillId = skill }, forge.Definition with { SkillId = skill }])
+                { Model = CalculationModel.Expected };
+            var route = ProductionChainCalculator.ForecastLevel(request, methods, 0, 44, 100, "Forge")!;
+            Equal(4L, route.Steps.Single().Actions);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(20), route.Plan.PreparationDuration);
+            Equal<TimeSpan?>(TimeSpan.FromSeconds(prepSteps == 1 ? 30 : 32), route.Plan.TotalDuration);
+            var bars = Child(route.Plan, "Bar");
+            Equal<decimal?>(4, Child(bars, "Ore").RequiredQuantity);
+            var holder = prepSteps == 1 ? route.Plan : bars;
+            Equal<decimal?>(4, Child(holder, potionId).RequiredQuantity);
+            Equal(false, (prepSteps == 1 ? bars : route.Plan).Ingredients!.Any(row => row.Id == potionId));
+        }
     }
 
     private static void SmithingLevelCreditsBarPreparationAndLocksFutureRecipes()
@@ -6669,6 +8510,320 @@ internal static partial class ProductionChainTests
         Equal<long?>(1, Forecast(2, 0).CraftsRequired);
         Equal<decimal?>(2, Child(Forecast(1, 0), "Ore").RequiredQuantity);
         Equal<long?>(2, Forecast(2, 0, anvil: true).CraftsRequired);
+    }
+
+    private static void SmithingScarstoneRetainsFinalRewardAndTimer()
+    {
+        var (recipe, wrapper) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)]);
+        var stone = new SmithingScarstoneSupply(1, 0, 1000, 900, 1, 10, 11);
+        var stats = wrapper.Stats! with { RawInterval = 900, Steps = 1, RawDoubling = 1, SmithingScarstone = stone };
+        var target = ProductionTarget.FromItemValue("Bar", 0, 100, 50, wrapper.EntityId, recipe.RecipeId)!;
+        ProductionChainNode Forecast(ProductionTarget objective, SmithingScarstoneSupply supply) =>
+            ProductionChainCalculator.Calculate(new ProductionPlanRequest(objective, Inventory(("Ore", 20)),
+                [wrapper with { Stats = stats with { SmithingScarstone = supply } }], [recipe])
+                { Model = CalculationModel.Expected }).Expected;
+        var rewarded = Forecast(target, stone);
+        Equal<long?>(1, rewarded.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(900), rewarded.ProductionDuration);
+        var anvil = Forecast(target with { SacrificialAnvil = new(100, 50) }, stone);
+        Equal<long?>(2, anvil.CraftsRequired);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1800), anvil.ProductionDuration);
+        Equal(0, anvil.Outputs!.Count);
+        var crafts = new ProductionTarget("Bar", 3) { SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2800), Forecast(crafts, stone).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2750), Forecast(crafts, stone with { Preservation = .5 }).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(2700), Forecast(crafts, stone with { Preservation = 1 }).ProductionDuration);
+
+        ProductionChainNode Combined(long doses) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(target,
+            Inventory(("Ore", 20)), [wrapper with { Stats = stats with { SmithingScarstone = stone with { DoublingBonus = .5 },
+                SmithingSupply = new("Potion", doses, 0, 0, .5) } }], [recipe]) { Model = CalculationModel.Expected }).Expected;
+        // Scarstone retains its final charge's doubling, but the final potion charge expires first.
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1350), Combined(1).ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(900), Combined(2).ProductionDuration);
+    }
+
+    private static void SmithingScarstoneAndPotionShareIndependentDepletion()
+    {
+        var (smelt, smelting) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)]);
+        var (forge, forging) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stone = new SmithingScarstoneSupply(1, 0, 1000, 900, 0, 10, 11);
+        var potion = new ProductionChainCalculator.SmithingStepSupply("Potion", 2, 0, 1);
+        smelting = smelting with { Stats = smelting.Stats! with { RawInterval = 900, Steps = 1, SmithingScarstone = stone, SmithingSupply = potion } };
+        forging = forging with { Stats = forging.Stats! with { RawInterval = 900, Steps = 3, RawStepSkipping = 1,
+            SkipOnEachStep = true, SmithingScarstone = stone, SmithingSupply = potion } };
+        var target = new ProductionTarget("Dagger", 2) { SourceRecipeId = forge.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        ProductionChainNode Forecast(int bars) => ProductionChainCalculator.Calculate(new(target,
+            Inventory(("Ore", 2), ("Bar", bars)), [smelting, forging], [smelt, forge])).Expected;
+        var prepared = Forecast(0);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1800), prepared.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), prepared.ProductionDuration);
+        // Both supplies survive the first skipped step; the potion ends on the first completion.
+        // Scarstone retains both accelerated steps and the next timer interval.
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(4700), Forecast(2).ProductionDuration);
+
+        var preserved = forging with { Stats = forging.Stats! with
+        {
+            SmithingScarstone = stone with { Preservation = .5 }, SmithingSupply = potion with { Quantity = 3 }
+        } };
+        var three = new ProductionTarget("Dagger", 3) { SourceRecipeId = forge.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        var stochastic = ProductionChainCalculator.Calculate(new(three, Inventory(("Bar", 3)), [preserved], [forge])).Expected;
+        // Conditional on the Scarstone depleting on crafts one, two, or later, the accelerated
+        // prefix takes two, four, or seven ticks respectively. Carryover adds 0.75 ticks.
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(6550), stochastic.ProductionDuration);
+    }
+
+    private static void SmithingScarstoneLevelCreditsFinitePreparationXp()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var (smelt, smelting) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)]);
+        var (forge, forging) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stone = new SmithingScarstoneSupply(1, 0, 1000, 900, 0, 10, 11);
+        var barStats = smelting.Stats! with { RawInterval = 900, Steps = 1, SmithingScarstone = stone };
+        var daggerStats = forging.Stats! with { RawInterval = 900, Steps = 1, SmithingScarstone = stone };
+        var methods = new ProductionChainCalculator.LevelRecipe[]
+        {
+            new("Smelt", "Bar", 11, 0, barStats, []) { Smithing = true, OrdinaryXp = 10 },
+            new("Forge", "Dagger", 11, 0, daggerStats, []) { Smithing = true, OrdinaryXp = 10 }
+        };
+        var request = new ProductionPlanRequest(new("Dagger", 1), Inventory(("Ore", 10)),
+            [smelting with { EntityId = skill, Stats = barStats }, forging with { EntityId = skill, Stats = daggerStats }],
+            [smelt with { SkillId = skill }, forge with { SkillId = skill }]) { Model = CalculationModel.NoPreservation };
+        var forecast = ProductionChainCalculator.ForecastLevel(request, methods, 0, 21, 100, "Forge")!;
+        Equal(1L, forecast.Steps.Single().Actions);
+        Equal(21d, forecast.Steps.Single().EndXp);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(900), forecast.Plan.PreparationDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(1), forecast.Plan.ProductionDuration);
+        var anvil = ProductionChainCalculator.ForecastLevel(request,
+            [methods[0], methods[1] with { Xp = 22, Sacrificed = true }], 0, 31, 100, "Forge")!;
+        Equal(1L, anvil.Steps.Single().Actions);
+        Equal(31d, anvil.Steps.Single().EndXp);
+    }
+
+    private static void SmithingOptimizerComparesOwnedVariantsAndScarstone()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var first = ProductionChainCalculator.SmithingPotionIds[5];
+        var second = ProductionChainCalculator.SmithingPotionIds[0];
+        var stone = new SmithingScarstoneSupply(0, 0, 1000, 800, 0, 10, 11);
+        var stats = wrapper.Stats! with
+        {
+            Steps = 3, RawInterval = 1000, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new(ProductionChainCalculator.SmithingPotionIds.Select((id, index) =>
+                new ProductionChainCalculator.SmithingStepSupply(id, 0, 0, index == 5 ? 1 : .1 * (index + 1))).ToArray(), stone)
+        };
+        var target = new ProductionTarget("Dagger", 4) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        var stock = ProductionChainCalculator.SmithingPotionIds.Select(id => (id, id == first ? 8 : 12))
+            .Concat([("Bar", 4), (SmithingScarstoneSupply.ItemId, 4)]).ToArray();
+        var request = new ProductionPlanRequest(target, Inventory(stock),
+            [wrapper with { EntityId = skill, Stats = stats }], [recipe with { SkillId = skill }]);
+        var plan = ProductionChainCalculator.Calculate(request).Expected;
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(6400), plan.TotalDuration);
+        Equal<decimal?>(8, Child(plan, first).InventoryUsed);
+        Equal<decimal?>(4, Child(plan, SmithingScarstoneSupply.ItemId).InventoryUsed);
+        Equal(false, plan.Ingredients!.Any(child => child.Id == second));
+        var ranked = ProductionChainCalculator.RankRecipes(request, [new(0, target)], default, allowSingleCompleteRoute: true)!;
+        Equal(plan.TotalDuration, ranked.Estimate.TotalDuration);
+    }
+
+    private static void SmithingOptimizerProcuresPotionsAndRejectsCircularInputs()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var potion = ProductionChainCalculator.SmithingPotionIds[0];
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stats = wrapper.Stats! with { Steps = 3, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new([new(potion, 0, 0, 1)], null) };
+        var target = new ProductionTarget("Dagger", 10) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        ProductionChainNode Forecast(string ingredient)
+        {
+            var (brew, brewing) = Recipe("Brew", potion, 5, [new(ingredient, 1)]);
+            var request = new ProductionPlanRequest(target, Inventory(("Bar", 10), ("Herb", 10), ("Dagger", 0), (potion, 0)),
+                [wrapper with { EntityId = skill, Stats = stats }, brewing with { Stats = brewing.Stats! with { RawInterval = 100 } }],
+                [recipe with { SkillId = skill }, brew]);
+            return ProductionChainCalculator.Calculate(request).Expected;
+        }
+        var assisted = Forecast("Herb");
+        Equal(true, assisted.TotalDuration < TimeSpan.FromSeconds(30));
+        Equal(true, Child(assisted, potion).ShortageQuantity > 0);
+        Equal(true, Child(Child(assisted, potion), "Herb").RequiredQuantity > 0);
+        var circular = Forecast("Dagger");
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(30), circular.TotalDuration);
+        Equal(false, circular.Ingredients!.Any(child => child.Id == potion));
+    }
+
+    private static void SmithingOptimizerUsesPartialCoverageAndSharesPreparationStock()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var potion = ProductionChainCalculator.SmithingPotionIds[0];
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var target = new ProductionTarget("Dagger", 10) { SourceSkillId = skill, SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        var stone = new SmithingScarstoneSupply(0, 0, 1000, 800, 0, 10, 11);
+        var stats = wrapper.Stats! with { Steps = 3, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingOptimization = new([new(potion, 0, 0, 1)], stone) };
+        ProductionChainNode Forecast(string input)
+        {
+            var (brew, brewing) = Recipe("Brew", potion, 1, [new(input, 1)]);
+            return ProductionChainCalculator.Calculate(new ProductionPlanRequest(target,
+                Inventory(("Bar", 10), ("Herb", 4), (potion, 0), (SmithingScarstoneSupply.ItemId, 0)),
+                [wrapper with { EntityId = skill, Stats = stats }, brewing with { Stats = brewing.Stats! with { RawInterval = 100 } }],
+                [recipe with { SkillId = skill }, brew], accessibleUntimedSources: new Dictionary<string, string>
+                { [SmithingScarstoneSupply.ItemId] = "Combat" })).Expected;
+        }
+        var partial = Forecast("Herb");
+        Equal(true, Child(partial, potion).RequiredQuantity is > 0 and <= 4);
+        Equal(true, partial.TotalDuration < TimeSpan.FromSeconds(30));
+        Equal(false, partial.Ingredients!.Any(row => row.Id == SmithingScarstoneSupply.ItemId));
+        var shared = Forecast("Bar");
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(30), shared.TotalDuration);
+        Equal(false, shared.Ingredients!.Any(row => row.Id == potion));
+    }
+
+    private static void RecursiveFiniteRewardBudgetsShareArtisanAndGatheringPhases()
+    {
+        var parent = Recipe("Final", "Final", 1, [new("Part", 8)]);
+        var part = Recipe("Part", "Part", 1, [new("Ore", 1)]);
+        var ordinary = part.Wrapper.Stats!;
+        var product = new RecipeProduct("Part", 1, 1);
+        (string Skill, EffectiveArtisanRecipeStats Stats)[] sources =
+        [
+            ("Fletching", ordinary with { RawDoubling = 1, SmithingScarstone = new(2, 0, 1000, 1000, 1, 1, 1)
+                { SupplyId = "MelvorBase:ElkAntlerCarver" } }),
+            ("Runecrafting", ordinary with { Products = [product with { Quantity = 2 }], RuneSupply = new("RunePotion", 2, 0, product, 2) }),
+            ("Herblore", ordinary with { Products = [product with { Quantity = 2 }], Herblore = new(10, 0, 0, 0, 1000),
+                HerbloreSupply = new("BrewPotion", 2, 0, product, 0, 0) }),
+            ("Firemaking", ordinary with { FiremakingSupply = new([new("Blackstone", 2, 0, true)],
+                [new(1000, 0, 0, [product]), new(1000, 0, 1, [product])]) })
+        ];
+        foreach (var (skill, stats) in sources)
+        {
+            var request = new ProductionPlanRequest(new("Final", 1), Inventory(("Ore", 8)),
+                [parent.Wrapper, part.Wrapper with { EntityId = "MelvorBase:" + skill, Stats = stats }],
+                [parent.Definition, part.Definition with { SkillId = "MelvorBase:" + skill }])
+                { Model = CalculationModel.Expected };
+            var plan = Child(ProductionChainCalculator.Calculate(request).Expected, "Part");
+            Equal<long?>(6, plan.CraftsRequired);
+            Equal<decimal?>(6, Child(plan, "Ore").RequiredQuantity);
+            Equal(false, plan.HasConfidenceFallback);
+        }
+
+        var fishing = new FishingCycle(new(1000, 1000, 1, 1), [new("Part", 1, 1, 1)])
+        {
+            Potion = new("FishPotion", 2, 0, new(1000, 1000, 1, 0), new(1000, 1000, 1, 0))
+        };
+        var spot = new GatheringActivitySnapshot("Spot", "Part", true, null, null, null, 1, fishing);
+        Equal<(long Bait, long Potion)?>( (0, 2), GatheringCalculator.BudgetFiniteFishingAcquisition(spot, 8, .05, default));
+        var rock = new MiningCycle(1, 0, 0, 0);
+        rock = rock with { FiniteSupplies = new([new("MiningPotion", 2, 0, false)],
+            [new(1000, 1, 1, 0, rock), new(1000, 1, 2, 0, rock)]) };
+        var mine = new GatheringActivitySnapshot("Rock", "Part", true, 1000, 1, 1, 0, rock);
+        Equal(2L, GatheringCalculator.BudgetFiniteMiningAcquisition(mine, 8, .05, default)!["MiningPotion"]);
+    }
+
+    private static void RecursiveCoveredArtisanDoublingBudgetsOutputAndRespectsFinalDose()
+    {
+        var forge = Recipe("Final", "Final", 1, [new("Part", 8)]);
+        var part = Recipe("Part", "Part", 1, [new("Ore", 1)]);
+        ProductionChainNode Forecast(string skill, bool tool, int doses, double doubling = 1, bool nested = false)
+        {
+            var stats = part.Wrapper.Stats! with
+            {
+                RawDoubling = doubling,
+                SmithingSupply = tool ? null : new("Potion", doses, 0, 0, doubling),
+                SmithingScarstone = tool ? new(doses, 0, 1000, 1000, doubling, 10, 10) { SupplyId = "Chisel" } : null
+            };
+            var ore = Recipe("Ore", "Ore", 1, [new("Raw", 1)]);
+            var wrappers = new List<EffectiveArtisanRecipeSnapshot> { forge.Wrapper, part.Wrapper with { EntityId = skill, Stats = stats } };
+            var definitions = new List<ArtisanRecipeSnapshot> { forge.Definition, part.Definition with { SkillId = skill } };
+            if (nested)
+            {
+                wrappers.Add(ore.Wrapper with { EntityId = skill, Stats = ore.Wrapper.Stats! with
+                    { SmithingSupply = new("Potion", doses, 0, 0) } });
+                definitions.Add(ore.Definition with { SkillId = skill });
+            }
+            var request = new ProductionPlanRequest(new("Final", 1), nested ? Inventory(("Raw", 8)) : Inventory(("Ore", 8)),
+                wrappers, definitions) { Model = CalculationModel.Expected };
+            return Child(ProductionChainCalculator.Calculate(request).Expected, "Part");
+        }
+
+        var smithing = Forecast("MelvorBase:Smithing", false, 5);
+        Equal<long?>(4, smithing.CraftsRequired);
+        Equal<decimal?>(4, Child(smithing, "Ore").RequiredQuantity);
+        Equal<decimal?>(4, Child(smithing, "Potion").RequiredQuantity);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(4), smithing.ProductionDuration);
+        var finalDose = Forecast("MelvorBase:Smithing", false, 4);
+        Equal<long?>(5, finalDose.CraftsRequired);
+        Equal<decimal?>(5, Child(finalDose, "Ore").RequiredQuantity);
+        Equal<decimal?>(4, Child(finalDose, "Potion").RequiredQuantity);
+        var crafting = Forecast("MelvorBase:Crafting", true, 4);
+        Equal<long?>(4, crafting.CraftsRequired);
+        Equal<decimal?>(4, Child(crafting, "Ore").RequiredQuantity);
+        Equal<decimal?>(4, Child(crafting, "Chisel").RequiredQuantity);
+
+        var stochastic = Forecast("MelvorBase:Smithing", false, 9, doubling: .5);
+        var materials = Child(stochastic, "Ore").RequiredQuantity;
+        Equal(true, stochastic.ExpectedCrafts < materials && materials < 8);
+        Equal(materials, Child(stochastic, "Potion").RequiredQuantity);
+
+        var rollback = Forecast("MelvorBase:Smithing", false, 5, nested: true);
+        Equal<long?>(8, rollback.CraftsRequired);
+        Equal<decimal?>(8, Child(Child(rollback, "Ore"), "Raw").InventoryUsed);
+        Equal<decimal?>(5, Child(Child(rollback, "Ore"), "Potion").RequiredQuantity);
+        Equal(false, rollback.Ingredients!.Any(row => row.Id == "Potion"));
+    }
+
+    private static void SmithingCombinedOutputForecastCreditsSequentialDoublingPhases()
+    {
+        var (recipe, wrapper) = Recipe("Smelt", "Bar", 1, [new("Ore", 1)], doubling: 1);
+        var target = new ProductionTarget("Bar", 8) { SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.SingleProductItems };
+        var stats = wrapper.Stats! with { RawInterval = 900, Steps = 2, RawStepSkipping = 0, SkipOnEachStep = true,
+            SmithingScarstone = new(4, 0, 1000, 900, .5, 10, 11), SmithingSupply = new("Potion", 5, 0, 0, .5) };
+        var result = ProductionChainCalculator.Calculate(new ProductionPlanRequest(target, Inventory(("Ore", 8)),
+            [wrapper with { Stats = stats }], [recipe]) { Model = CalculationModel.Expected }).Expected;
+        // Two crafts receive both bonuses, then two more retain the Scarstone bonus.
+        // A single-prefix comparison missed the second phase and estimated six crafts.
+        Equal<decimal?>(5, result.ExpectedCrafts);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(9100), result.ProductionDuration);
+
+        const string skill = "MelvorBase:Smithing";
+        var potion = ProductionChainCalculator.SmithingPotionIds[2];
+        var ordinary = stats with { RawInterval = 1000, RawDoubling = 0, SmithingScarstone = null, SmithingSupply = null,
+            SmithingOptimization = new([new(potion, 0, 0, 0, .5)], new(0, 0, 1000, 900, .5, 10, 11)) };
+        var gp = ProductionTarget.FromItemValue("Bar", 0, 8, 1, skill, recipe.RecipeId)!;
+        ProductionChainNode Optimized(ProductionTarget objective) => ProductionChainCalculator.Calculate(new ProductionPlanRequest(objective,
+            Inventory(("Ore", 8), (potion, 5), (SmithingScarstoneSupply.ItemId, 4)),
+            [wrapper with { EntityId = skill, Stats = ordinary }], [recipe with { SkillId = skill }]) { Model = CalculationModel.Expected }).Expected;
+        Equal<decimal?>(5, Optimized(gp).ExpectedCrafts);
+        Equal<decimal?>(8, Optimized(gp with { SacrificialAnvil = new(8, 1) }).ExpectedCrafts);
+    }
+
+    private static void SmithingLargeCoverageDoesNotAssumeFullBoostAtMeanDepletion()
+    {
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var target = new ProductionTarget("Dagger", 1000) { SourceRecipeId = recipe.RecipeId, Unit = ProductionTargetUnit.CompletedCrafts };
+        var stats = wrapper.Stats! with { RawInterval = 900, Steps = 1,
+            SmithingScarstone = new(500, .5, 1000, 900, 0, 10, 11) };
+        var plan = ProductionChainCalculator.Calculate(new(target, Inventory(("Bar", 1000)), [wrapper with { Stats = stats }], [recipe])).Expected;
+        // The old min(N, E[T]) approximation assigned every craft the accelerated interval.
+        Equal(true, plan.ProductionDuration > TimeSpan.FromSeconds(900));
+        Equal(true, plan.ProductionDuration < TimeSpan.FromSeconds(905));
+    }
+
+    private static void SmithingOptimizerLevelUsesBankedScarstonesAndKeepsFixedRecipe()
+    {
+        const string skill = "MelvorBase:Smithing";
+        var (recipe, wrapper) = Recipe("Forge", "Dagger", 1, [new("Bar", 1)]);
+        var stone = new SmithingScarstoneSupply(0, 0, 1000, 800, 0, 10, 11);
+        var stats = wrapper.Stats! with { Steps = 1, RawInterval = 1000, SmithingOptimization = new([], stone) };
+        var method = new ProductionChainCalculator.LevelRecipe("Forge", "Dagger", 10, 0, stats, []) { Smithing = true, OrdinaryXp = 10 };
+        var request = new ProductionPlanRequest(new("Dagger", 1), Inventory(("Bar", 10), (SmithingScarstoneSupply.ItemId, 10)),
+            [wrapper with { EntityId = skill, Stats = stats }], [recipe with { SkillId = skill }]);
+        var plan = ProductionChainCalculator.ForecastLevel(request, [method], 0, 110, 110, "Forge")!;
+        Equal(10L, plan.Steps.Single().Actions);
+        Equal(110d, plan.Steps.Single().EndXp);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8), plan.Plan.TotalDuration);
+        Equal<decimal?>(10, Child(plan.Plan, SmithingScarstoneSupply.ItemId).InventoryUsed);
+        Equal("Forge", plan.Steps.Single().RecipeId);
+        Equal(110d, plan.BankedXp);
     }
 
     private static void MasteryObjectiveHeaderUsesNativeActivityNames()
@@ -6991,6 +9146,207 @@ internal static partial class ProductionChainTests
         Equal("Thug", pickPlan.Gathering!.ActivityId);
     }
 
+    private static void RecursiveThievingSharesModifierFood()
+    {
+        var ordinary = new ThievingTraining.Rates(.25, 1_000, 0, 1, 0, 1, null, 1);
+        var boosted = ordinary with { Success = .5 };
+        var method = new ThievingTraining.Method("Target", 1, 1, [], [ordinary, boosted])
+        {
+            SelectedFood = new("Pizza", 1, 2, 2, 1, 2, 1, 0, true)
+        };
+        GatheringActivitySnapshot Source(string item)
+        {
+            var source = ThievingItemSource("Target", item, 1, null);
+            return source with { Cycle = ((ThievingCycle)source.Cycle!) with { Training = method } };
+        }
+        var kit = Recipe("Kit", "Kit", 1, [new("A", 2), new("B", 2)]);
+        ProductionPlanRequest Request(ProductionInventory inventory) =>
+            new(new("Kit", 1), inventory, [kit.Wrapper], [kit.Definition], [Source("A"), Source("B")]);
+        var request = Request(Inventory(("Pizza", 1)));
+        var dependencies = ProductionChainCalculator.CollectDependencies(request, [request.Target], [], []);
+        Equal(true, dependencies!.Items.Contains("Pizza"));
+        var plan = ProductionChainCalculator.Calculate(request).Expected;
+        var missingBalance = ProductionChainCalculator.Calculate(Request(new ProductionInventory(null,
+            itemBalances: new Dictionary<string, long> { ["Kit"] = 0, ["A"] = 0, ["B"] = 0 }))).Expected;
+        Equal(Child(plan, "A").ProductionDuration, Child(missingBalance, "A").ProductionDuration);
+        Equal(Child(plan, "B").ProductionDuration, Child(missingBalance, "B").ProductionDuration);
+        Equal<decimal?>(0, Child(Child(missingBalance, "B"), "Pizza").AvailableStock);
+        var depleted = ProductionChainCalculator.Calculate(Request(Inventory(("Pizza", 0)))).Expected;
+        Equal(Child(plan, "B").ProductionDuration, Child(depleted, "A").ProductionDuration);
+        var first = Child(plan, "A");
+        var second = Child(plan, "B");
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(6), first.ProductionDuration);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(8), second.ProductionDuration);
+        Equal<decimal?>(1, Child(first, "Pizza").InventoryUsed);
+        Equal<decimal?>(1, Child(first, "Pizza").AvailableStock);
+        Equal(false, first.DataGaps.Any(gap => gap.Reason.Contains("Survival is not estimated", StringComparison.OrdinalIgnoreCase)));
+        Equal(true, Child(first, "Pizza").ShortageQuantity > 0);
+        Equal<decimal?>(0, Child(second, "Pizza").InventoryUsed);
+        Equal<decimal?>(0, Child(second, "Pizza").AvailableStock);
+        Equal(true, Child(second, "Pizza").ShortageQuantity > 0);
+    }
+
+    private static ThievingTraining.Method ThievingOptimizationMethod(
+        ProductionChainCalculator.ThievingOption[] options, int damage = 0, double xp = 1)
+    {
+        var basic = new ThievingTraining.Rates(101d / 300, 1_000, 0, 1, 0, xp, 10);
+        var loot = new ThievingPickpocketRewards(basic.Success, 1, 10, 10, 0, [], 0, [], 0, 0);
+        var basis = new ProductionChainCalculator.ThievingRewardBasis(200, 0, 0, 0, 0, 0, 0, loot);
+        return new("NPC", 1, damage, [], [basic, basic])
+        {
+            SelectedFood = new("", 0, 100, 100, 90, 100, 1, 0, false),
+            Optimization = new(options, basis, [], 0, 1_000, 0, 0, 1, 0, xp, 1, 10, [], true)
+        };
+    }
+
+    private static GatheringActivitySnapshot ThievingOptimizationActivity(ThievingTraining.Method method) =>
+        new("NPC", "", true, null, null, null, null,
+            new ThievingCycle(101d / 300, 1_000, 0, 1, 0, method.Damage, 10, false, "District", null, null)
+            { Training = method }) { Identity = new("MelvorBase:Thieving", "Thieving", "NPC") };
+
+    private static void ThievingPresentationUsesCapturedFoodStockAndPreparation()
+    {
+        var method = ThievingOptimizationMethod([], damage: 10) with
+        {
+            SelectedFood = new("MelvorBase:GlowingSushi", 500, 100, 100, 50, 100, 25, 0, true)
+        };
+        var inventory = Inventory(("MelvorBase:GlowingSushi", 500));
+        var target = new GatheringObjectiveTarget("MelvorBase:Thieving", "NPC", 100);
+        var plan = ProductionChainCalculator.Calculate(target, ThievingOptimizationActivity(method), inventory).Expected;
+        var food = Child(plan, "MelvorBase:GlowingSushi");
+        Equal<decimal?>(500, food.AvailableStock);
+        Equal(food.RequiredQuantity, food.InventoryUsed);
+        Equal<decimal?>(0, food.ShortageQuantity);
+        Equal(false, ProductionPlanLabels.HasThievingLethalRisk(plan));
+        Equal(false, ProductionPlanLabels.ShowThievingPreparation(plan));
+        var funded = plan with { PreparationDuration = TimeSpan.FromSeconds(10),
+            TotalDuration = plan.ProductionDuration + TimeSpan.FromSeconds(10) };
+        Equal(true, ProductionPlanLabels.ShowThievingPreparation(funded));
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(10), ProductionPlanLabels.SummarizeTimings(funded).Preparation);
+        Equal(funded.TotalDuration, ProductionPlanLabels.SummarizeTimings(funded).Total);
+        var danger = ProductionChainCalculator.Calculate(target, ThievingOptimizationActivity(method with
+        {
+            SelectedFood = method.SelectedFood! with { Threshold = 10 }
+        }), inventory).Expected;
+        Equal(true, ProductionPlanLabels.HasThievingLethalRisk(danger));
+        Equal("Warning: Failed attempts can deal lethal damage.", ProductionPlanLabels.ThievingLethalWarning);
+        var unknown = ProductionChainCalculator.ThievingFoodSupply("Food", 5, null);
+        Equal<decimal?>(null, unknown.AvailableStock);
+        Equal<decimal?>(null, unknown.ShortageQuantity);
+        var shortage = ProductionChainCalculator.ThievingFoodSupply("Food", 5, 3);
+        Equal<decimal?>(3, shortage.AvailableStock);
+        Equal<decimal?>(3, shortage.InventoryUsed);
+        Equal<decimal?>(2, shortage.ShortageQuantity);
+    }
+
+    private static void ThievingOptimizerComparesOwnedCompatibleFoodAndGear()
+    {
+        const string potion = "MelvorBase:ThievingPotionP2A";
+        const string pizza = "MelvorBase:CombinationPizza";
+        const string hook = ProductionChainCalculator.ThievingHook;
+        const string coinbag = ProductionChainCalculator.ThievingCoinbag;
+        var food = new ThievingTraining.Food(pizza, 0, 100, 100, 90, 100, 184, 0, true);
+        var method = ThievingOptimizationMethod([new(new(potion, 0, 1)), new(new(hook, 0, 1)),
+            new(new(coinbag, 0, 1)), new(new(pizza, 0, 1), food)]);
+        var inventory = Inventory((potion, 100), (hook, 100), (coinbag, 100), (pizza, 1));
+        var request = new ProductionPlanRequest(new(pizza, 1), inventory, []);
+        var activity = ThievingOptimizationActivity(method);
+        var target = new GatheringObjectiveTarget("MelvorBase:Thieving", "NPC", 100) { CountGoldValue = true };
+        var result = ProductionChainCalculator.OptimizeThievingObjective(request, target, activity);
+        Equal(true, result.TotalDuration < ProductionChainCalculator.Calculate(target, activity, inventory).Expected.TotalDuration);
+        Equal(true, Child(result, pizza).ManualThievingFood);
+        Equal(true, Child(result, potion).ManualCookingSupply);
+        Equal(true, Child(result, hook).ManualCookingSupply);
+        Equal(true, Child(result, coinbag).ManualCookingSupply);
+        Equal<TimeSpan?>(TimeSpan.Zero, result.PreparationDuration);
+    }
+
+    private static void ThievingOptimizerUsesPartialBankFundedFoodAndRejectsSlowAcquisition()
+    {
+        const string pizza = "MelvorBase:CombinationPizza";
+        var food = new ThievingTraining.Food(pizza, 0, 20, 20, 19, 20, 1, 0, true);
+        var method = ThievingOptimizationMethod([new(new(pizza, 0, 1), food)], damage: 1);
+        var inventory = Inventory(("Ingredient", 1));
+        var activity = ThievingOptimizationActivity(method);
+        var target = new GatheringObjectiveTarget("MelvorBase:Thieving", "NPC", 50);
+        var baseline = ProductionChainCalculator.Calculate(target, activity, inventory).Expected;
+        ProductionPlanRequest Request(int interval) =>
+            new(new(pizza, 1), inventory, [Recipe("Pizza", pizza, 4, [new("Ingredient", 1)], interval).Wrapper],
+                [Recipe("Pizza", pizza, 4, [new("Ingredient", 1)], interval).Definition]);
+        var funded = ProductionChainCalculator.OptimizeThievingObjective(Request(100), target, activity);
+        Equal(true, funded.TotalDuration < baseline.TotalDuration);
+        var partialFood = Child(funded, pizza);
+        Equal(true, partialFood.RequiredQuantity > 4);
+        Equal(true, partialFood.UnresolvedQuantity > 0);
+        Equal<decimal?>(0, partialFood.AvailableStock);
+
+        var fullInventory = Inventory(("Ingredient", 100), (pizza, 1));
+        var fullRequest = new ProductionPlanRequest(new(pizza, 1), fullInventory,
+            [Recipe("Pizza", pizza, 4, [new("Ingredient", 1)], 100).Wrapper],
+            [Recipe("Pizza", pizza, 4, [new("Ingredient", 1)], 100).Definition]);
+        var complete = ProductionChainCalculator.OptimizeThievingObjective(fullRequest, target, activity);
+        Equal<decimal?>(0, Child(complete, pizza).UnresolvedQuantity);
+        Equal<decimal?>(1, Child(complete, pizza).AvailableStock);
+        Equal(true, complete.ProductionDuration < funded.ProductionDuration);
+        Equal(true, complete.PreparationDuration > TimeSpan.Zero);
+        Equal(true, complete.Gathering?.ThievingHealing is null);
+        Equal(true, funded.PreparationDuration > TimeSpan.Zero);
+        var rejected = ProductionChainCalculator.OptimizeThievingObjective(Request(100_000), target, activity);
+        Equal(baseline.TotalDuration, rejected.TotalDuration);
+    }
+
+    private static void ThievingOptimizerCreditsPreparationXp()
+    {
+        const string potion = "MelvorBase:ThievingPotionP2A";
+        var method = ThievingOptimizationMethod([new(new(potion, 0, 1))]);
+        var sourceRate = new ThievingTraining.Rates(1, 1_000, 0, 1, 0, 100, null, 1, 1);
+        var source = ThievingItemSource("Supplier", potion, 1, null);
+        source = source with { Cycle = ((ThievingCycle)source.Cycle!) with { Success = 1, StunInterval = 0,
+            Training = new("Supplier", 1, 0, [], [sourceRate, sourceRate]) } };
+        var request = new ProductionPlanRequest(new(potion, 1), Inventory(), [], gatheringActivities: [source]);
+        var result = ProductionChainCalculator.OptimizeThievingLevel(request, [method], 1, 2, 0, [0, 0, 10],
+            method.SelectedFood!);
+        Equal(true, result.PreparationXp >= 10);
+        Equal(0, result.Stages.Count);
+        Equal(result.Preparation, result.Duration);
+        Equal(true, result.Duration < TimeSpan.FromSeconds(20));
+    }
+
+    private static void ThievingPreparationXpUnlocksRemainingRoute()
+    {
+        const string pizza = "MelvorBase:CombinationPizza";
+        var food = new ThievingTraining.Food(pizza, 0, 100, 100, 90, 100, 184, 0, true);
+        ProductionChainCalculator.ThievingOption[] options = [new(new(pizza, 0, 1), food)];
+        var method = ThievingOptimizationMethod(options);
+        method = method with { Phases = [.. method.Phases, .. method.Phases] };
+        var later = ThievingOptimizationMethod(options, xp: 10) with { Id = "Unlocked", UnlockLevel = 2 };
+        var sourceRate = new ThievingTraining.Rates(1, 1_000, 0, 1, 0, 20, null, 1, 1);
+        var source = ThievingItemSource("Supplier", "Ingredient", 1, null);
+        source = source with { Cycle = ((ThievingCycle)source.Cycle!) with { Success = 1, StunInterval = 0,
+            Training = new("Supplier", 1, 0, [], [sourceRate, sourceRate]) } };
+        var recipe = Recipe("CookPizza", pizza, 1, [new("Ingredient", 1)]);
+        var request = new ProductionPlanRequest(new(pizza, 1), Inventory(), [recipe.Wrapper], [recipe.Definition], [source]);
+        var result = ProductionChainCalculator.OptimizeThievingLevel(request, [method, later], 1, 3, 0, [0, 0, 10, 40],
+            method.SelectedFood!);
+        Equal(20d, result.PreparationXp);
+        Equal(2, result.Stages[0].Level);
+        Equal("Unlocked", result.Stages[0].Method.Id);
+        Equal(40d, result.PreparationXp + result.Stages.Sum(stage => stage.Attempts * stage.Rates.Success * stage.Rates.Xp));
+    }
+
+    private static void ThievingHeistFirstDropCreditsCompletedRuns()
+    {
+        var rates = new ThievingTraining.Rates(1, 1_000, 0, 1, 0, 10, null, 0, 0)
+            { CompletionRate = 1d / 3, CompletionYield = 1, CompletionReceipt = 1 };
+        var source = ThievingItemSource("Heist", "Loot", 0, null, new(3, 0, 0, 0), 1);
+        source = source with { Cycle = ((ThievingCycle)source.Cycle!) with { Success = 1, StunInterval = 0,
+            Training = new("Heist", 1, 0, [], [rates, rates]),
+            ItemYield = new(0, 1) { FirstDrop = new(0, 1) } } };
+        var result = GatheringCalculator.Calculate(source, 1, false);
+        Equal<TimeSpan?>(TimeSpan.FromSeconds(3), result.Duration);
+        Equal<double?>(30, result.ThievingXp);
+    }
+
     private static GatheringActivitySnapshot ThievingItemSource(string id, string item, decimal? stage,
         ThievingLockpickSupply? picks, ThievingHeist? heist = null, decimal? completion = 0) =>
         new(id, item, true, null, null, null, null,
@@ -7171,6 +9527,156 @@ internal static partial class ProductionChainTests
     private static GatheringActivitySnapshot ThievingHeistActivity(ThievingCycle cycle) =>
         new("StolenGoods", "GoldQuiver", true, null, null, null, null, cycle)
         { Identity = new("Thieving", "Thieving", "Stolen Goods") };
+
+    private static void AgilityTechniqueTrainingCreditsCompletionAndMarkTargets()
+    {
+        var food = new ThievingTraining.Food("", 0, 100, 100, 40, 80, 20, 0, false);
+        AgilitySupplyProfile supplies = new([], food, null, 0);
+        AgilityProgressionTrack[] tracks = [new("Agility", 0, 1, 3, [10, 20], 1, []),
+            new("Jumping", 0, 1, 3, [10, 20], 10, [])];
+        var step = new AgilityObstacleStep(1000, .95, 0, 0, false) { MarkQuantity = 1 };
+        var path = new AgilityProgressionPath("Target", tracks,
+            [new(step, "Jumping", 2, 1000, 0, 0, null, 1, 0, [])], []) { Supplies = supplies };
+        var course = new AgilityCycle([step], [], null);
+        var completion = AgilityProgression.ForecastTechniqueTraining(path.Id, course, path, [], 20, default)!;
+        Equal<long?>(20, completion.Cycles);
+        Equal(2L, completion.AgilityTraining.Sum(batch => batch.Completions));
+        Equal(true, completion.Duration < AgilityCourseCalculator.Calculate(path.Id, course, 20, false).Duration);
+        var marks = course with { ObstacleReward = new(1, 0, 1) };
+        var reward = AgilityProgression.ForecastTechniqueTraining(path.Id, marks, path, [], 20, default)!;
+        Equal(2L, reward.AgilityTraining.Sum(batch => batch.Completions));
+        Equal(true, reward.Duration < AgilityCourseCalculator.Calculate(path.Id, marks, 20, false).Duration);
+        Equal(false, reward.AgilitySupplies!.Lethal);
+    }
+
+    private static void AgilityOptimizerFundsWholeHealingOrRejectsTheCandidate()
+    {
+        const string skill = "MelvorBase:Agility";
+        const string meal = "MelvorBase:MulletStew";
+        var opening = new ThievingTraining.Food("", 0, 70, 70, 30, 60, 10, 0, false);
+        var step = new AgilityObstacleStep(1000, .5, 0, 0, true) { MaximumDamage = 20, DamageAvoidance = 0 };
+        var path = new AgilityProgressionPath("Obstacle", [new(skill, 0, 1, 2, [500], 10, [])],
+            [new(step, null, 1, 1000, 0, 0, .5, 1, 0, []) { DamageBasis = 20, DamagePercent = 0, RawDamageAvoidance = 0 }], [])
+        {
+            Supplies = new([], opening, null, 0)
+            { Options = [new(new(meal, 0, 0, Retry: .02, Xp: .02), opening with { Id = meal })] }
+        };
+        var cycle = new AgilityCycle([step], [], null)
+        { Optimization = path, Finite = new([], opening, false, [new([step], null)]) };
+        var activity = new GatheringActivitySnapshot("Obstacle", "", true, null, null, null, null, cycle)
+        { Identity = new(skill, "Agility", "Obstacle") };
+        var objective = new GatheringObjectiveTarget(skill, "Obstacle", 50);
+        var (definition, recipe) = Recipe("Stew", meal, 1, [new("FoodInput", 1)], interval: 100);
+
+        ProductionChainNode Run(int stock) => ProductionChainCalculator.OptimizeAgilityObjective(
+            new(new(meal, 1), Inventory((meal, 0), ("FoodInput", stock)), [recipe], [definition])
+            { Model = CalculationModel.NoPreservation }, objective, activity);
+
+        var funded = Run(100);
+        var foodRow = Child(funded, meal);
+        Equal(true, foodRow.RequiredQuantity > 1);
+        Equal<decimal?>(0, foodRow.UnresolvedQuantity);
+        Equal(true, funded.PreparationDuration > TimeSpan.Zero);
+        Equal(0m, funded.Gathering!.AgilitySupplies!.Materials.Single().ShortageQuantity);
+        Equal(false, funded.Gathering.AgilityLethalRisk);
+        var unfunded = Run(1);
+        Equal(false, unfunded.Ingredients!.Any(row => row.Id == meal));
+        Equal(true, unfunded.Gathering!.AgilityLethalRisk);
+    }
+
+    private static void AgilityOptimizerComparesTimedSupplyAndRetainsManualPath()
+    {
+        const string agility = "MelvorBase:Agility";
+        const string potion = "MelvorBase:SuperAgilityPotionP2B";
+        const string utility = "MelvorBase:GlidingSol";
+        var opening = new ThievingTraining.Food("", 0, 100, 100, 40, 80, 20, 0, false);
+        var step = new AgilityObstacleStep(1000, 1, 0, 0, false);
+        var path = new AgilityProgressionPath("Manual", [new(agility, 0, 1, 2, [200], 1, [])],
+            [new(step, agility, 0, 1000, 0, 0, null, 1, 0, [])], [])
+        {
+            Supplies = new([], opening, null, 0)
+            {
+                Options = [new(new(potion, 0, 0, Interval: -.08)), new(new(utility, 0, 0, Xp: .03))],
+                UtilityPreservations = [0]
+            }
+        };
+        var (definition, recipe) = Recipe("Brew", potion, 50, [new("Herb", 1)], interval: 100);
+        var request = new ProductionPlanRequest(new(potion, 1),
+            Inventory(("Herb", 1), (potion, 0), (utility, 200)), [recipe], [definition]) { Model = CalculationModel.NoPreservation };
+        var result = ProductionChainCalculator.OptimizeAgilityLevel(request, [path],
+            new Dictionary<string, int> { [agility] = 2 }, manual: true);
+        Equal(true, result.ExpectedDuration < TimeSpan.FromSeconds(195));
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(100), result.PreparationDuration);
+        Equal(true, result.Batches.All(batch => batch.PathId == "Manual"));
+        Equal(true, result.Supplies!.Materials.Any(row => row.Id == utility));
+        Equal(true, result.Supplies.Materials.Any(row => row.Id == potion && row.RequiredQuantity == 50));
+    }
+
+    private static void AgilityFiniteFinalDoseChangesSkipAndCompletionXp()
+    {
+        var ordinary = new AgilityObstacleStep(1000, 1, 0, 0, false);
+        var charged = ordinary with { Interval = 900, Skip = 1 };
+        var phases = new AgilityFinitePhase[] { new([ordinary, ordinary], 0, .97), new([charged, charged], 0, 1) };
+        var food = new ThievingTraining.Food("MulletStew", 10, 100, 100, 40, 80, 20, 0, false);
+        var supply = new AgilityFiniteCourse([new("GlidingSol", 1, 0)], food, false, phases);
+        var course = new AgilityCycle([charged, charged], [], null) { UseDestinationSkip = true, Finite = supply };
+        var plan = AgilityCourseCalculator.Calculate("Course", course, 1, false);
+        // The first obstacle uses the last charge. The destination no longer skips,
+        // and the completion award reads the depleted state.
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1900), plan.Duration);
+        Equal(.97, plan.AgilitySupplies!.OverallXpFactor);
+        Equal(0d, plan.AgilitySupplies.Balance.Doses[0]);
+        Equal(10d, plan.AgilitySupplies.Balance.FoodStock);
+        Equal(false, plan.AgilitySupplies.Lethal);
+
+        var preserved = supply with { Charges = [new("GlidingSol", 2, 0)] };
+        var skips = AgilityCourseCalculator.Calculate("Course", course with { Finite = preserved }, 1, false);
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(900), skips.Duration);
+        Equal(1d, skips.AgilitySupplies!.Balance.Doses[0]);
+
+        var single = new AgilityObstacleStep(900, 1, 0, 0, false);
+        var track = new AgilityProgressionTrack("Agility", 0, 1, 3, [10, 20], 10.3, []);
+        var path = new AgilityProgressionPath("Course", [track],
+            [new(single, "Agility", 0, 1000, 0, 0, null, 1, -.1, [])], [])
+        {
+            Supplies = new([new("GlidingSol", 1, 0, Interval: -.1, Xp: .03)], food, null, .03)
+        };
+        var progression = AgilityProgression.Forecast(path, new Dictionary<string, int> { ["Agility"] = 3 });
+        Equal<TimeSpan?>(TimeSpan.FromMilliseconds(1900), progression.ExpectedDuration);
+        Equal(20d, Math.Round(progression.Experience["Agility"], 8));
+        Equal(0d, progression.Supplies!.Balance.Doses[0]);
+    }
+
+    private static void AgilityFiniteFoodReportsTheFullHealingShortage()
+    {
+        var food = new ThievingTraining.Food("MulletStew", 2, 100, 100, 40, 80, 20, 0, false);
+        var ordinary = new AgilityObstacleStep(1000, .5, 0, 0, true)
+        { MaximumDamage = 20, DamageAvoidance = 0 };
+        var selected = ordinary with { Interval = 900 };
+        var finite = new AgilityFiniteCourse([], food, true, [new([ordinary], null), new([selected], null)]);
+        var course = new AgilityCycle([selected], [], null) { Finite = finite };
+        var plan = AgilityCourseCalculator.Calculate("Course", course, 60, false);
+        var supplies = plan.AgilitySupplies!;
+        var material = supplies.Materials.Single();
+        Equal<decimal?>(2, material.AvailableStock);
+        Equal(true, material.RequiredQuantity > 2);
+        Equal(true, material.ShortageQuantity > 0);
+        Equal(0d, supplies.Balance.FoodStock);
+        Equal(true, plan.Duration > TimeSpan.FromSeconds(108));
+        Equal(true, plan.Duration < TimeSpan.FromSeconds(120));
+    }
+
+    private static void AgilityFiniteFoodReportsLethalHitsDespiteStock()
+    {
+        var step = new AgilityObstacleStep(1000, .5, .1, 0, true)
+        { MaximumDamage = 70, DamageAvoidance = 0 };
+        var food = new ThievingTraining.Food("SharkSoup", 100, 50, 100, 45, 85, 22, 0, false);
+        var course = new AgilityCycle([step], [], null) { Finite = new([], food, false, [new([step], null)]) };
+        var result = AgilityCourseCalculator.Calculate("Course", course, 50, false).AgilitySupplies!;
+        Equal(true, result.Lethal);
+        Equal(true, result.Materials.Single().RequiredQuantity > 0);
+        Equal<decimal?>(0, result.Materials.Single().ShortageQuantity);
+    }
 
     private static void AgilityArenaProgressionChoosesFastestRouteWithoutStockLimit()
     {

@@ -4,7 +4,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Data.Items;
 using GamesByMalcs.Melvor2.Components.Experience;
+using GamesByMalcs.Melvor2.Components.CombatFood;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Entities.Agility;
@@ -51,21 +55,21 @@ internal static class AgilityProgressionReader
     }
 
     internal static IReadOnlyList<AgilityProgressionPath> ReadCandidates(AgilityEntity skill, ProgressionBasis basis,
-        bool overall, bool includeArenas)
+        bool overall, bool includeArenas, Game? game = null)
     {
         if (GameAccess.IsComputingOffline)
             return [];
         return skill.Action.Courses.Values
             .Where(course => !overall || IsOverallCourse(course.Course, includeArenas))
             .SelectMany(course => course.ActivePaths.Values)
-            .Select(path => Read(skill, path, basis, includeArenas).Path)
+            .Select(path => Read(skill, path, basis, includeArenas, game).Path)
             .OfType<AgilityProgressionPath>()
             .OrderBy(path => path.Id, StringComparer.Ordinal)
             .ToArray();
     }
 
     internal static (AgilityProgressionPath? Path, string? Limitation) Read(AgilityEntity skill, ActiveAgilityCoursePath path,
-        ProgressionBasis basis, bool includeArenas)
+        ProgressionBasis basis, bool includeArenas, Game? game = null)
     {
         if (GameAccess.IsComputingOffline || !ReferenceEquals(path.Component, skill.Action) ||
             AgilityCourseReader.IsQuestCourse(path.Course.Course))
@@ -103,6 +107,7 @@ internal static class AgilityProgressionReader
         return (new(path.Path.Id, Array.AsReadOnly(tracks), obstacles.AsReadOnly(),
             [ReadGates(course.Requirements, skill), ReadGates(course.DisplayRequirements, skill)])
         {
+            Supplies = ReadSupplies(skill, path, game),
             ArenaEntry = arenaCost is null ? null : new(arenaCost, preservation), UseDestinationSkip = true,
             TickInterval = Constants.TickInterval,
             ActiveObstacleIndex = fundedObstacle,
@@ -130,7 +135,7 @@ internal static class AgilityProgressionReader
             _ => new AgilityProgressionGate(condition.IsOr, condition.IsMet)
         }).ToArray() ?? [];
 
-    private static AgilityProgressionObstacle? ReadObstacle(ActiveAgilityObstacle obstacle, ActiveAgilityTechnique[] techniques)
+    internal static AgilityProgressionObstacle? ReadObstacle(ActiveAgilityObstacle obstacle, ActiveAgilityTechnique[] techniques)
     {
         if (obstacle.Stats is not { } stats || stats.ObstacleDifficulty?.Value is not { } difficulty ||
             stats.ObstacleDifficultyRuntimeObject?.Value is not { } context ||
@@ -191,9 +196,119 @@ internal static class AgilityProgressionReader
         var success = obstacle.GetSuccessChance();
         var native = new AgilityObstacleStep(stats.Interval?.Value, success, nativeRetry, nativeSkip,
             success != 1 && (stats.Damage?.Value ?? obstacle.Obstacle.Damage) > 0 &&
-                FishingBaitReader.Total(stats.AvoidDamageChance) != 1, obstacle.ShortcutCreated);
+                FishingBaitReader.Total(stats.AvoidDamageChance) != 1, obstacle.ShortcutCreated)
+        {
+            MaximumDamage = stats.Damage?.Value,
+            DamageAvoidance = FishingBaitReader.Total(stats.AvoidDamageChance)
+        };
         return new(native, obstacle.Obstacle.Technique?.Id, difficulty, obstacle.Obstacle.BaseInterval,
             retry, skip, obstacle.Component.BaseTrapSuccessChance + trap, obstacle.Component.TrapSuccessChanceCap,
-            intervalPercent, bonuses.AsReadOnly(), flatInterval);
+            intervalPercent, bonuses.AsReadOnly(), flatInterval)
+        {
+            RawDamageAvoidance = FishingBaitReader.Total(stats.AvoidDamageChance),
+            DamageBasis = obstacle.Obstacle.Damage,
+            DamagePercent = FishingBaitReader.Total(stats.PercentDamageTaken)
+        };
+    }
+
+    internal static AgilitySupplyProfile? ReadSupplies(AgilityEntity skill, ActiveAgilityCoursePath path, Game? game = null)
+    {
+        var charges = new List<AgilityFiniteCharge>(3);
+        var arena = path.Course.Course.Location.Id == "MelvorBase:Arenas";
+        foreach (var slot in EffectiveArtisanRecipeReader.ReadConsumableSlots(skill.Toolbelt).OfType<ActiveToolbeltSlot>())
+        {
+            if (slot.Slot.UnlockRequirements?.AreMet == false || slot.Equipped?.Item is not { } item ||
+                slot.Equipped.Toolbelt?.Requirements?.AreMet == false ||
+                slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation) ||
+                skill.Toolbelt.GetActiveSetBonusesForItem(item).Count != 0)
+                continue;
+            var id = item.Id;
+            AgilityFiniteCharge charge = new(id, slot.Quantity, preservation);
+            var option = EquipmentEffect(charge, arena);
+            if (option is not null)
+                charges.Add(option);
+        }
+        var selected = skill.Food.SelectedFood?.Item;
+        var stats = skill.Food.Stats;
+        var maximum = Math.Max(1, skill.Health.Max);
+        var stock = selected is null ? 0 : skill.Food.Inventory.GetQuantity(selected);
+        var food = new ThievingTraining.Food(selected?.Id ?? "", stock, skill.Health.Current, maximum,
+            (int)Math.Round(maximum * (stats?.AutoEatThreshold?.Value ?? 0)),
+            maximum * (stats?.AutoEatLimit?.Value ?? 0), Math.Max(1, stats?.AutoEatHealing?.Value ?? 1),
+            FishingBaitReader.Total(stats?.FoodPreservationChance) ?? 0, false);
+        AgilityFiniteCharge? foodModifier = null;
+        if (stock > 0)
+        {
+            var charge = new AgilityFiniteCharge(food.Id, stock, food.Preservation);
+            foodModifier = FoodEffect(charge);
+        }
+        if (charges.Count > 3) return null;
+        var profile = new AgilitySupplyProfile(charges.AsReadOnly(), food, foodModifier,
+            path.Stats?.Experience?.PercentXPGained?.Total?.Value ?? 0);
+        if (game?.Data.GetDataRegistryOutput<Item>() is not { } items)
+            return profile;
+        var slots = skill.Toolbelt.Config.ToolbeltSlots.Select(definition =>
+            skill.Toolbelt.TryGetActiveSlot(definition, out var active) ? active : null).OfType<ActiveToolbeltSlot>()
+            .Where(slot => slot.Slot.UnlockRequirements?.AreMet != false &&
+                (slot.Equipped is null || charges.Any(charge => charge.Id == slot.Equipped.Item.Id)) &&
+                (slot.Stats?.PreservationChance?.Total?.Value ?? 0) is >= 0 and <= 1).ToArray();
+        var options = new List<AgilitySupplyOption>();
+        foreach (var id in ProductionChainCalculator.AgilityConsumableIds)
+        {
+            if (!items.TryGetObjectById(id, out var item)) continue;
+            if (FoodEffect(new(id, 0, food.Preservation)) is { } foodEffect)
+            {
+                if (stats is null || !item.Capabilities.TryGet<FoodCapability>(out var capability)) continue;
+                var manual = Math.Max(1, Math.Floor((capability.BaseHealing +
+                    (FishingBaitReader.Total(stats.FlatHealing) ?? 0)) * (1 + (FishingBaitReader.Total(stats.PercentHealing) ?? 0))));
+                var auto = Math.Max(1, (int)Math.Truncate(manual * (stats.AutoEatEfficiency?.Value ?? 0)));
+                options.Add(new(foodEffect, id == food.Id ? food : food with { Id = id, Healing = auto, Stock = 0 }));
+                continue;
+            }
+            if (!item.Capabilities.TryGet<ToolbeltCapability>(out var gear) || !gear.CanEquipQuantity ||
+                gear.Requirements?.AreMet == false || skill.Toolbelt.TryGetSetBonusesForItem(item, out var sets) && sets.Count > 0)
+                continue;
+            var slot = slots.FirstOrDefault(candidate => candidate.Slot.FitsType == gear.FitsInSlot &&
+                candidate.Equipped?.Item.Id == id) ?? slots.FirstOrDefault(candidate => candidate.Slot.FitsType == gear.FitsInSlot);
+            if (slot is null) continue;
+            if (EquipmentEffect(new(id, slot.Equipped?.Item.Id == id ? slot.Quantity : 0,
+                slot.Stats?.PreservationChance?.Total?.Value ?? 0), arena) is { } effect)
+                options.Add(new(effect));
+        }
+        return profile with { Options = options.AsReadOnly(), UtilityPreservations = slots
+            .Where(slot => slot.Slot.FitsType.Id == "MelvorBase:AgilityUtility")
+            .Select(slot => slot.Stats?.PreservationChance?.Total?.Value ?? 0).OrderDescending().ToArray() };
+    }
+
+    private static AgilityFiniteCharge? EquipmentEffect(AgilityFiniteCharge charge, bool arena)
+    {
+        var id = charge.Id;
+        return id switch
+            {
+                "MelvorBase:AgilityPotionP1A" => charge with { Avoidance = .05 },
+                "MelvorBase:AgilityPotionP2A" => charge with { Avoidance = .15 },
+                "MelvorBase:AgilityPotionP2B" => charge with { Avoidance = .05, Retry = .10 },
+                "MelvorBase:SuperAgilityPotionP1A" => charge with { Avoidance = .15, Retry = .10 },
+                "MelvorBase:SuperAgilityPotionP2A" => charge with { Avoidance = .30, Retry = .10 },
+                "MelvorBase:SuperAgilityPotionP2B" => charge with { Avoidance = .15, Retry = .10, Interval = -.08 },
+                "MelvorBase:JointPadding" => charge with { Damage = -.01 },
+                "MelvorBase:GlidingSol" => charge with { Xp = .03, Trap = .01, Entry = arena ? .05 : 0 },
+                "MelvorBase:ClimbingCheatSheet" or "MelvorBase:JumpingCheatSheet" or "MelvorBase:EvadingCheatSheet" or
+                "MelvorBase:BalancingCheatSheet" or "MelvorBase:RappellingCheatSheet" =>
+                    charge with { Difficulty = -1, Technique = id[..^"CheatSheet".Length] },
+                _ => null
+            };
+    }
+
+    private static AgilityFiniteCharge? FoodEffect(AgilityFiniteCharge charge)
+    {
+        return charge.Id switch
+            {
+                "MelvorBase:SeaBreamSoup" or "MelvorBase:SalmonSoup" => charge with { Damage = -.01 },
+                "MelvorBase:LionfishSoup" or "MelvorBase:SharkSoup" => charge with { Damage = -.02 },
+                "MelvorBase:VegetableSoup" => charge with { Damage = -.03 },
+                "MelvorBase:MulletStew" => charge with { Difficulty = -1, Xp = .02, Retry = .02 },
+                _ => null
+            };
     }
 }

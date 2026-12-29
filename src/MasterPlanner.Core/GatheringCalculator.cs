@@ -15,17 +15,32 @@ internal static class GatheringCalculator
         public decimal TrapsRequired { get; init; }
         public decimal ExpectedTrapsConsumed { get; init; }
         public long BaitRequired { get; init; }
+        internal long FishingDosesUsed { get; init; }
+        internal double? FishingExpectedCasts { get; init; }
         public long? HuntingPotionCharges { get; init; }
+        internal IReadOnlyDictionary<string, long>? HuntingEquipmentSpent { get; init; }
+        internal HuntingPreparationProgress? HuntingProgress { get; init; }
         public long OvergrowthSpent { get; init; }
         public decimal ProjectedOvergrowthSpent { get; init; }
         public long? MiningHitsRequired { get; init; }
         internal double? MiningExpectedHits { get; init; }
+        internal double? WoodcuttingExpectedHits { get; init; }
+        internal double? WoodcuttingFirstDepletionCuts { get; init; }
+        internal IReadOnlyDictionary<string, long>? WoodcuttingSupplyDosesUsed { get; init; }
         internal long MiningDosesUsed { get; init; }
+        internal IReadOnlyDictionary<string, long>? MiningSupplyDosesUsed { get; init; }
         internal MiningRewardPhases? MiningPhases { get; init; }
         public bool IsApproximate { get; init; }
         internal IReadOnlyList<(ThievingTraining.Supply Supply, long Used)> ThievingSupplies { get; init; } = [];
+        internal double? ThievingXp { get; init; }
+        internal (string Id, long Used, long Stock)? ThievingFood { get; init; }
+        internal bool ThievingLethalRisk { get; init; }
+        internal ThievingTraining.HealingRequirement? ThievingHealing { get; init; }
         internal decimal? DependableOutput { get; init; }
         internal DiscreteRewardStoppingTime.Bounds? FishingMilliseconds { get; init; }
+        public AgilitySupplyResult? AgilitySupplies { get; init; }
+        public decimal? AgilityMarksPerCompletion { get; init; }
+        public IReadOnlyList<AgilityProgressionBatch> AgilityTraining { get; init; } = [];
         public double? AgilityPaidEntries { get; init; }
         public AgilityTicketBudget? AgilityEntryBudget { get; init; }
         public double AgilityCompletionChance { get; init; }
@@ -40,6 +55,11 @@ internal static class GatheringCalculator
         string? requiredHuntingBaitId = null, System.Threading.CancellationToken cancellationToken = default,
         int fishingWorkLimit = 160_000, bool acquireHuntingTraps = false)
     {
+        if (activity.Cycle is WoodcuttingCycle { FiniteSupplyUnavailable: true })
+            return new Estimate(null, null, null, [new(activity.ActivityId, "Effective finite Woodcutting statistics are unavailable.")]);
+        if (activity.Cycle is WoodcuttingCycle { FiniteSupplies: not null })
+            return WoodcuttingTimeline.Forecast(activity, shortage, conservative, noPreservation, countActions,
+                countWoodcuttingDamage, countGoldValue, reservedOvergrowth, cancellationToken);
         if (countWoodcuttingDamage)
         {
             var damageDuration = activity.Cycle is WoodcuttingCycle tree && shortage is > 0 and <= long.MaxValue
@@ -50,6 +70,9 @@ internal static class GatheringCalculator
         }
         if (activity.Cycle is MiningCycle mining)
             return CalculateMining(activity, mining, shortage, conservative, countActions, countGoldValue, noPreservation, cancellationToken);
+        if (activity.Cycle is FishingCycle { Potion: not null } finiteFishing)
+            return CalculateFiniteFishing(activity, finiteFishing, shortage, conservative, noPreservation,
+                reservedBait, countActions, countGoldValue, cancellationToken, fishingWorkLimit);
         if (activity.Cycle is FishingCycle fishing)
             return CalculateFishing(activity, noPreservation && fishing.Bait is { } bait
                 ? fishing with { Bait = bait with { Preservation = 0 } } : fishing,
@@ -59,7 +82,7 @@ internal static class GatheringCalculator
                 noPreservation, availableHuntingBait, countGoldValue, requireFailureFreeCapture, requiredHuntingBaitId,
                 cancellationToken, acquireHuntingTraps);
         if (activity.Cycle is ThievingCycle thieving)
-            return CalculateThieving(activity, thieving, shortage, conservative, countGoldValue);
+            return CalculateThieving(activity, thieving, shortage, conservative, countGoldValue, cancellationToken);
         if (activity.Cycle is AgilityCycle agility)
             return AgilityCourseCalculator.Calculate(activity.ActivityId, agility, shortage, conservative);
         if (countGoldValue && activity.Cycle is not WoodcuttingCycle)
@@ -96,14 +119,17 @@ internal static class GatheringCalculator
     }
 
     private static Estimate CalculateThieving(GatheringActivitySnapshot activity, ThievingCycle cycle, decimal target,
-        bool conservative, bool goldValue)
+        bool conservative, bool goldValue, System.Threading.CancellationToken token)
     {
         var gaps = new List<ProductionDataGap>();
         var itemYield = cycle.ItemYield;
         if (cycle.SameAreaRewardsUnresolved && (goldValue || itemYield is not null))
             gaps.Add(new(activity.ActivityId, "Estimate excludes Ko’s extra pickpocket rewards."));
-        if (cycle.FailureCanDamage)
-            gaps.Add(new(activity.ActivityId, "Failed attempts can deal damage. Food and survival are not estimated."));
+        if ((conservative || cycle.Training is null) &&
+            (cycle.FailureCanDamage || cycle.Damage > 0 && cycle.Training?.Phases.Any(rate => rate.Success < 1 && rate.DamageAvoidance < 1) == true))
+            gaps.Add(new(activity.ActivityId, cycle.Training?.SelectedFood is { AddsStealth: true }
+                ? "Failed attempts can deal damage. Survival is not estimated."
+                : "Failed attempts can deal damage. Food and survival are not estimated."));
         if (conservative && itemYield is not null)
             return Unavailable("A guaranteed Thieving item yield is unavailable.");
         if (cycle.Success is not (> 0 and <= 1) || conservative && (cycle.Success != 1 || goldValue))
@@ -123,6 +149,7 @@ internal static class GatheringCalculator
             var success = (decimal)cycle.Success.Value;
             var hit = firstDrop.PerSuccess.Value;
             decimal? firstDropAttempts = null;
+            decimal? completedHeists = null;
             if (cycle.Heist is null || firstDrop.PerCompletion == 0)
             {
                 if (hit * success is > 0 and var probability)
@@ -133,32 +160,42 @@ internal static class GatheringCalculator
             {
                 var skip = (decimal)path.SkipChance!.Value;
                 // One segment ends at the first award or at heist completion. An empty completion starts a fresh heist.
-                var prior = (Actions: 0m, Hit: firstDrop.PerCompletion.Value);
+                var prior = (Actions: 0m, Hit: firstDrop.PerCompletion.Value, Completed: 1m);
                 var previous = prior;
                 var first = prior;
                 for (var left = 1; left <= path.MaxStages; left++)
                 {
                     var next = (
                         Actions: 1 + (1 - hit) * ((1 - skip) * previous.Actions + skip * prior.Actions),
-                        Hit: hit + (1 - hit) * ((1 - skip) * previous.Hit + skip * prior.Hit));
+                        Hit: hit + (1 - hit) * ((1 - skip) * previous.Hit + skip * prior.Hit),
+                        Completed: (1 - skip) * (left == 1 ? 1 : (1 - hit) * previous.Completed) +
+                            skip * (left <= 2 ? 1 : (1 - hit) * prior.Completed));
                     prior = previous;
                     previous = next;
                     if (left == path.MaxStages - path.CurrentStage)
                         first = next;
                 }
                 if (previous.Hit > 0 && previous.Hit * success * long.MaxValue >= (1 - first.Hit) * previous.Actions)
+                    {
                     firstDropAttempts = (first.Actions + (1 - first.Hit) * previous.Actions / previous.Hit) / success;
+                    completedHeists = first.Completed + (1 - first.Hit) * previous.Completed / previous.Hit;
+                }
             }
             if (firstDropAttempts is not (> 0 and <= long.MaxValue))
                 return Unavailable("Expected attempts for the first Thieving item are unavailable.");
-            if (cycle.Training is { } firstTraining)
-                return ThievingTraining.Complete(firstTraining, target, gp: false, firstDrop: true) is { } firstForecast
+            if (cycle.Training is { } firstTraining && (firstTraining.Supplies.Any(supply => !supply.Required && supply.Equipped > 0) ||
+                firstTraining.SelectedFood is { AddsStealth: true, Stock: > 0 }))
+                return ThievingTraining.Complete(firstTraining, target, gp: false, firstDrop: true, token: token) is { } firstForecast
                     ? FromForecast(firstTraining, firstForecast, 1)
                     : Unavailable("The Thieving drop cannot be fully estimated after supply depletion.");
             var firstDuration = GetDuration(interval, (double)firstDropAttempts.Value, 1);
             if (firstDuration is null)
                 gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
-            return new((long)decimal.Ceiling(firstDropAttempts.Value), 1, firstDuration, gaps.AsReadOnly());
+            return new((long)decimal.Ceiling(firstDropAttempts.Value), 1, firstDuration, gaps.AsReadOnly())
+            {
+                ThievingXp = cycle.Training is { } fixedTraining
+                    ? FixedFirstDropXp(fixedTraining, (double)firstDropAttempts.Value, completedHeists) : null
+            };
         }
         if (cycle.Heist is { } heist && (itemYield is null || itemYield.PerCompletion > 0))
         {
@@ -191,9 +228,11 @@ internal static class GatheringCalculator
             var expectedAttempts = (double)(first + additional * successes) / cycle.Success.Value;
             if (expectedAttempts >= (double)long.MaxValue)
                 return Unavailable("The heist forecast exceeds the supported range.");
-            if (!conservative && cycle.Training is { } heistTraining &&
-                ThievingTraining.Complete(heistTraining, first + additional * successes, gp: false) is { } heistForecast)
-                return FromForecast(heistTraining, heistForecast, firstYield + additional * fullYield);
+            if (!conservative && cycle.Training is { } heistTraining)
+                return ThievingTraining.Complete(heistTraining with { FirstCompletionActions = (double)first },
+                    target, goldValue, item: itemYield is not null, token: token) is { } heistForecast
+                    ? FromForecast(heistTraining, heistForecast, (decimal)heistForecast.Output)
+                    : Unavailable("Effective heist rewards after supply depletion are unavailable.");
             var heistDuration = GetDuration(interval, expectedAttempts, 1);
             if (heistDuration is null)
                 gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
@@ -209,16 +248,28 @@ internal static class GatheringCalculator
             (decimal)interval.Value * TimeSpan.TicksPerMillisecond * ordinaryAttempts is >= 0 and < long.MaxValue and var ticks
                 ? TimeSpan.FromTicks((long)decimal.Ceiling(ticks)) : (TimeSpan?)null;
         if (!conservative && cycle.Training is { } training)
-            return ThievingTraining.Complete(training, target, goldValue, item: itemYield is not null) is { } forecast
+            return ThievingTraining.Complete(training, target, goldValue, item: itemYield is not null, token: token) is { } forecast
                 ? FromForecast(training, forecast, target)
                 : Unavailable("Effective Thieving rewards after supply depletion are unavailable.");
         if (duration is null)
             gaps.Add(new(activity.ActivityId, "Effective attempt or stun timing is unavailable."));
         return new(attempts, yield * attempts, duration, gaps.AsReadOnly());
 
+        double FixedFirstDropXp(ThievingTraining.Method training, double attempts, decimal? completions)
+        {
+            var mask = training.Supplies.Select((supply, index) => supply.Required && supply.Equipped > 0 ? 1 << index : 0).Sum();
+            var rates = training.At(training.UnlockLevel, mask, false);
+            return completions.HasValue ? (double)completions.Value * rates.Xp / rates.CompletionRate : attempts * rates.Success * rates.Xp;
+        }
+
         Estimate FromForecast(ThievingTraining.Method training, ThievingTraining.Result forecast, decimal? output) =>
             new((long)Math.Ceiling(forecast.Attempts), output, TimeSpan.FromMilliseconds(forecast.Milliseconds), gaps.AsReadOnly())
             {
+                ThievingXp = forecast.Xp,
+                ThievingLethalRisk = forecast.Lethal,
+                ThievingHealing = forecast.Healing,
+                ThievingFood = training.SelectedFood is { } food && forecast.Food > 0
+                    ? (food.Id, (long)Math.Ceiling(forecast.Food), food.Stock) : null,
                 ThievingSupplies = training.Supplies.Zip(forecast.Used)
                     .Where(pair => !pair.First.Required && pair.Second > 0)
                     .Select(pair => (pair.First, (long)Math.Ceiling(pair.Second))).ToArray()
@@ -398,31 +449,40 @@ internal static class GatheringCalculator
             return Unavailable(availableBait is null ? "The selected Hunting bait stock is unreadable."
                 : "Using the same item as both Hunting bait and a trap is unsupported.");
         HuntingProgressionForecaster.Forecast? forecast = null;
-        if (countGoldValue && hunt.Journal is null)
+        if ((countGoldValue || hunt.FiniteEquipment is not null) && hunt.Journal is null)
             return Unavailable("Hunting journal rewards could not be forecast.");
         if ((requireFailureFreeCapture || requireBait) && hunt.Journal is null)
             return Unavailable("Hunting journal progression is unavailable for this objective.");
         // Every capture takes at least one attempt. The full journal forecast cannot
         // rescue a recursive route that already exceeds its trap supply at that floor.
         var trapPreservation = conservative || noPreservation ? 0 : hunt.RawTrapPreservation;
-        if (!countActions && !acquireTraps && hunt.TrapItemId is not null && availableTraps is { } available &&
+        if (!hunt.CreditPreparation && hunt.FiniteEquipment is null && !countActions && !acquireTraps && hunt.TrapItemId is not null && availableTraps is { } available &&
             trapPreservation is >= 0 and <= 1 &&
             Math.Floor(available) < Math.Max(1, decimal.Ceiling(captures * (1m - (decimal)trapPreservation.Value))))
             return Unavailable("The selected trap stock does not cover the expected trap requirement.");
         if (hunt.Journal is { } journal &&
-            (requireFailureFreeCapture || requireBait || countGoldValue || hunt.IsDiscovered != true || journal.FutureLevels.Count > 0))
+            (hunt.CreditPreparation || hunt.FiniteEquipment is not null || requireFailureFreeCapture || requireBait || countGoldValue || hunt.IsDiscovered != true || journal.FutureLevels.Count > 0))
         {
             var bait = Math.Max(0, availableBait ?? 0);
             // The inner solve only needs whole captures. Keep output lots and funding checks here.
-            forecast = activity.HuntingScratch is { } scratch && !countActions && !countGoldValue
-                ? scratch.ItemForecast(hunt, journal, captures, bait, conservative, requireFailureFreeCapture,
+            var timingHunt = hunt.CreditPreparation && hunt.FiniteEquipment is null ? hunt with { CreditPreparation = false } : hunt;
+            forecast = timingHunt.FiniteEquipment is null && activity.HuntingScratch is { } scratch && !countActions && !countGoldValue
+                ? scratch.ItemForecast(timingHunt, journal, captures, bait, conservative, requireFailureFreeCapture,
                     requireBait, cancellationToken)
-                : HuntingProgressionForecaster.Calculate(hunt, journal, countGoldValue ? long.MaxValue : captures,
+                : HuntingProgressionForecaster.Calculate(timingHunt, journal, countGoldValue ? long.MaxValue : captures,
                     bait, conservative, countGoldValue ? (double)shortage : null, requireFailureFreeCapture,
-                    requireBait, cancellationToken, scratch: activity.HuntingScratch);
+                    requireBait, cancellationToken, scratch: activity.HuntingScratch,
+                    finiteItemId: hunt.FiniteEquipment is not null && !countActions && !countGoldValue ? activity.ItemId : null,
+                    finiteItemTarget: hunt.FiniteEquipment is not null && !countActions && !countGoldValue ? (double)shortage : null,
+                    noPreservation: noPreservation, baseAward: hunt.PreparationAward.GetValueOrDefault());
             if (forecast is null)
                 return Unavailable("A progression-aware Hunting estimate is unavailable for the effective stats or journal inputs.");
-            if (countGoldValue)
+            if (hunt.CreditPreparation && hunt.FiniteEquipment is null &&
+                HuntingProgressionForecaster.Calculate(hunt, journal, captures, bait, conservative,
+                    requireBait: requireBait, cancellationToken: cancellationToken,
+                    baseAward: hunt.PreparationAward.GetValueOrDefault(), noPreservation: noPreservation) is { } credit)
+                forecast = forecast.Value with { SkillXp = credit.SkillXp, JournalXp = credit.JournalXp, Discovered = credit.Discovered };
+            if (countGoldValue || hunt.FiniteEquipment is not null && !countActions)
                 captures = forecast.Value.Hunts;
         }
 
@@ -516,10 +576,13 @@ internal static class GatheringCalculator
             : null;
         if ((hunt.IsDiscovered == true || forecast is not null) && duration is null)
             return Unavailable("The Hunting duration exceeds the supported range.");
-        var output = countGoldValue && forecast is { Gold: var gold } ? (decimal)gold : captures * yield;
+        var output = countGoldValue && forecast is { Gold: var gold } ? (decimal)gold : hunt.FiniteEquipment is not null && !countActions && forecast is { } finiteResult
+            ? (decimal)finiteResult.ItemOutput : captures * yield;
         return new Estimate(captures, output, duration, gaps.AsReadOnly())
             { TrapsRequired = trapsRequired, ExpectedTrapsConsumed = trapsConsumed, BaitRequired = baitRequired,
-                IsApproximate = forecast?.Approximate == true, HuntingPotionCharges = forecast?.PotionCharges };
+                IsApproximate = forecast?.Approximate == true, HuntingPotionCharges = forecast?.PotionCharges, HuntingEquipmentSpent = forecast?.FiniteSpent,
+                HuntingProgress = hunt.CreditPreparation && forecast is { } progress && hunt.Journal is { } startJournal
+                    ? new(progress.SkillXp, Math.Max(0, progress.JournalXp - startJournal.Experience), progress.Discovered) : null };
 
         Estimate Unavailable(string reason) => new(null, null, null, [new(activity.ActivityId, reason)]);
     }
@@ -693,6 +756,142 @@ internal static class GatheringCalculator
         { BaitRequired = baitUsed, IsApproximate = goldValue && !conservative };
     }
 
+    private static Estimate CalculateFiniteFishing(GatheringActivitySnapshot activity, FishingCycle fishing,
+        decimal target, bool conservative, bool noPreservation, long reservedBait, bool countActions, bool gold,
+        System.Threading.CancellationToken token, int workLimit)
+    {
+        Estimate Missing(string reason) => new(null, null, null, [new(activity.ActivityId, reason)]);
+        var potion = fishing.Potion!;
+        if (fishing.Limitation is { } limitation) return Missing(limitation);
+        var bait = fishing.Bait;
+        var stock = Math.Max(0, (bait?.Stock ?? 0) - reservedBait);
+        if (bait is not null && bait.MaximumUnitsPerCast is not > 0)
+            return Missing("Maximum bait consumption per cast is unavailable.");
+        if (bait is { Stock: > 0, UnbaitedRates: null })
+            return Missing("Fishing stats without the selected bait could not be verified.");
+        var baitGuaranteed = bait?.GuaranteedCasts(stock) ?? 0;
+        var baitCasts = conservative || noPreservation ? baitGuaranteed : bait?.ExpectedCasts(stock) ?? 0;
+        var potionCasts = Coverage(potion.Equipped, conservative || noPreservation ? 0 : potion.Preservation);
+        var approximate = baitCasts != baitGuaranteed && bait?.Preservation != 1 ||
+            potionCasts != potion.Equipped && potion.Preservation != 1;
+        var phases = new List<(FishingRates Rates, long Limit, bool Potion, bool Bait)>();
+        var first = Math.Min(baitCasts, potionCasts);
+        if (first > 0) phases.Add((fishing.Rates, first, true, true));
+        if (potionCasts > first)
+            phases.Add((bait?.UnbaitedRates ?? fishing.Rates, potionCasts == long.MaxValue ? long.MaxValue : potionCasts - first, true, false));
+        if (baitCasts > first)
+            phases.Add((potion.DepletedRates, baitCasts == long.MaxValue ? long.MaxValue : baitCasts - first, false, true));
+        if (phases.Count == 0 || phases[^1].Limit != long.MaxValue)
+            phases.Add((potion.UnbaitedDepletedRates, long.MaxValue, false, false));
+
+        if (target is <= 0 or > long.MaxValue) return Missing("The Fishing target exceeds the supported range.");
+        double[] attempts;
+        decimal output;
+        if (!conservative && !gold)
+        {
+            var distributions = phases.Select(phase => FishingPayouts(activity.ItemId, fishing, phase.Rates, countActions)).ToArray();
+            if (distributions.Any(distribution => distribution is null))
+                return Missing("Effective Fishing rewards or chances are unavailable.");
+            var forecast = DiscreteRewardStoppingTime.EstimatePhases((long)decimal.Ceiling(target),
+                distributions.Select((distribution, index) => (distribution!, phases[index].Limit)).ToArray(), workLimit, token);
+            if (forecast is null) return Missing("The target has no supported Fishing yield.");
+            attempts = forecast.Value.Attempts;
+            output = decimal.Ceiling(target);
+            approximate |= forecast.Value.Approximate;
+        }
+        else
+        {
+            attempts = new double[phases.Count];
+            output = 0;
+            for (var i = 0; i < phases.Count && output < target; i++)
+            {
+                var phase = phases[i];
+                if (FishingYield(activity.ItemId, fishing, phase.Rates, conservative, countActions, gold) is not { } yield)
+                    return Missing("Effective Fishing rewards or chances are unavailable.");
+                if (yield <= 0 && phase.Limit == long.MaxValue) return Missing("The target has no supported Fishing yield.");
+                var count = yield > 0 ? Math.Min(phase.Limit, GetCycleCount(target - output, yield) ?? long.MaxValue) : phase.Limit;
+                attempts[i] = count;
+                output += count * yield;
+            }
+            approximate |= gold && !conservative;
+        }
+        var milliseconds = 0d;
+        double baitAttempts = 0, potionAttempts = 0;
+        for (var i = 0; i < phases.Count; i++)
+        {
+            if (attempts[i] == 0) continue;
+            var phase = phases[i];
+            if (FishingInterval(phase.Rates, conservative) is not { } interval)
+                return Missing("Gathering duration is unavailable for the effective intervals.");
+            milliseconds += attempts[i] * interval;
+            if (phase.Bait) baitAttempts += attempts[i];
+            if (phase.Potion) potionAttempts += attempts[i];
+        }
+        if (!double.IsFinite(milliseconds) || milliseconds >= TimeSpan.MaxValue.TotalMilliseconds ||
+            attempts.Sum() >= long.MaxValue) return Missing("The Fishing target exceeds the supported range.");
+        return new((long)Math.Ceiling(attempts.Sum()), output, TimeSpan.FromMilliseconds(milliseconds),
+            approximate && !gold ? [new(activity.ActivityId, "Fishing time is approximate.")] : [])
+        {
+            BaitRequired = Math.Min(baitGuaranteed, (long)Math.Ceiling(baitAttempts)) * (bait?.MaximumUnitsPerCast ?? 1),
+            FishingExpectedCasts = attempts.Sum(),
+            FishingDosesUsed = Math.Min(potion.Equipped, (long)Math.Ceiling(potionAttempts * (1 - (noPreservation || conservative ? 0 : potion.Preservation)))),
+            IsApproximate = approximate,
+            DependableOutput = gold || conservative ? null : output
+        };
+
+        static long Coverage(long doses, double preservation) => doses <= 0 ? 0 :
+            preservation == 1 || doses / (1 - preservation) >= long.MaxValue ? long.MaxValue :
+            (long)Math.Floor(doses / (1 - preservation));
+    }
+
+    internal static (long Bait, long Potion)? BudgetFiniteFishingAcquisition(GatheringActivitySnapshot activity,
+        decimal target, double risk, System.Threading.CancellationToken token)
+    {
+        if (activity.Cycle is not FishingCycle { Limitation: null } fish ||
+            fish.Bait is null && fish.Potion is null || target is <= 0 or > long.MaxValue ||
+            fish.Bait is { MaximumUnitsPerCast: not > 0 } or { UnbaitedRates: null })
+            return null;
+        var bait = fish.Bait;
+        var potion = fish.Potion;
+        var baitCoverage = bait is null || bait.Stock <= 0 ? 0 :
+            bait.Preservation == 1 ? long.MaxValue : bait.GuaranteedCasts(bait.Stock);
+        var potionCoverage = potion is null || potion.Equipped <= 0 ? 0 :
+            potion.Preservation == 1 ? long.MaxValue : potion.Equipped;
+        if (baitCoverage == 0 && potionCoverage == 0)
+            return null;
+
+        var ordinary = potion?.UnbaitedDepletedRates ?? bait?.UnbaitedRates ?? fish.Rates;
+        var potionOnly = bait?.UnbaitedRates ?? fish.Rates;
+        var baitOnly = potion?.DepletedRates ?? fish.Rates;
+        var rates = new[] { ordinary, potionOnly, baitOnly, fish.Rates };
+        var distributions = rates.Select(rate => FishingPayouts(activity.ItemId, fish, rate, false)).ToArray();
+        if (distributions.Any(payout => payout is null))
+            return null;
+
+        // Preservation can delay expiration. Only use the guaranteed early-expiry
+        // profile when retaining either supply cannot make the target reward worse.
+        if (potionCoverage > 0 && !Dominates(1, 0) || baitCoverage > 0 && !Dominates(2, 0) ||
+            potionCoverage > 0 && baitCoverage > 0 && (!Dominates(3, 1) || !Dominates(3, 2)))
+            return null;
+
+        var phases = new List<(DiscreteRewardStoppingTime.Payout[], long)>(3);
+        long completed = 0;
+        foreach (var boundary in new[] { baitCoverage, potionCoverage, long.MaxValue }.Where(count => count > 0).Distinct().Order())
+        {
+            var mask = (potionCoverage > completed ? 1 : 0) | (baitCoverage > completed ? 2 : 0);
+            phases.Add((distributions[mask]!, boundary == long.MaxValue ? boundary : boundary - completed));
+            completed = boundary;
+        }
+        if (ProductionConfidenceBudget.FiniteRewardAttempts((long)decimal.Ceiling(target), phases, risk, token) is not { } casts)
+            return null;
+
+        return (baitCoverage == long.MaxValue ? 1 : Math.Min(casts, baitCoverage) * (bait?.MaximumUnitsPerCast ?? 1),
+            potionCoverage == long.MaxValue ? 0 : Math.Min(casts, potionCoverage));
+
+        bool Dominates(int active, int depleted) =>
+            ProductionConfidenceBudget.RewardDominates(distributions[active]!, distributions[depleted]!);
+    }
+
     private static Estimate ExpectedFishingItems(GatheringActivitySnapshot activity, FishingCycle fishing, decimal target,
         long reservedBait, bool countActions, System.Threading.CancellationToken token, int workLimit)
     {
@@ -745,6 +944,7 @@ internal static class GatheringCalculator
             approximate ? [new(activity.ActivityId, "Fishing time is approximate for this target and bait supply.")] : [])
         {
             BaitRequired = Math.Min(forecast.ReservedBoostedAttempts, guaranteedCoverage) * unitsPerCast, FishingMilliseconds = bounds,
+            FishingExpectedCasts = attempts,
             DependableOutput = forecast.DependableOutput,
             IsApproximate = approximate
         };
@@ -904,6 +1104,8 @@ internal static class GatheringCalculator
     private static Estimate CalculateMining(GatheringActivitySnapshot activity, MiningCycle rock, decimal target,
         bool conservative, bool countActions, bool goldValue, bool noPreservation, System.Threading.CancellationToken token, double? fundedHits = null)
     {
+        if (rock.FiniteSupplies is { } finiteProfile)
+            return CalculateFiniteMining(activity, rock, finiteProfile, target, conservative, countActions, goldValue, noPreservation, token, fundedHits);
         Estimate Unavailable(string reason) => new(null, null, null, [new(activity.ActivityId, reason)]);
         var incidentalItem = rock.RewardItemId;
         var hits = HitsPerRock(rock, conservative);
@@ -1135,6 +1337,124 @@ internal static class GatheringCalculator
             };
         }
     }
+    internal static IReadOnlyDictionary<string, long>? BudgetFiniteMiningAcquisition(GatheringActivitySnapshot activity,
+        decimal target, double risk, System.Threading.CancellationToken token)
+    {
+        if (activity.Cycle is not MiningCycle
+            { FiniteSupplies: { } profile, RewardItemId: null, SightingsLogs: null } ||
+            target is <= 0 or > long.MaxValue || profile.Supplies.Count == 0 ||
+            profile.Profiles.Any(phase => phase.Cycle is not
+                { RawBreakChance: >= 1, RawShatterChance: 0, RawExtraProductChance: 0 } ||
+                phase.Quantity <= 0 || phase.Doubling is not (>= 0 and <= 1)))
+            return null;
+
+        // A guaranteed break on each hit makes both supported consumption triggers
+        // safe to bound by one charge per action. Variable hit counts keep their floor.
+        var payouts = profile.Profiles.Select(phase => new DiscreteRewardStoppingTime.Payout[]
+            { new(phase.Quantity, 1 - phase.Doubling), new(2L * phase.Quantity, phase.Doubling) }).ToArray();
+        for (var mask = 1; mask < payouts.Length; mask++)
+            for (var bit = 1; bit < payouts.Length; bit <<= 1)
+                if ((mask & bit) != 0 && !ProductionConfidenceBudget.RewardDominates(payouts[mask], payouts[mask ^ bit]))
+                    return null;
+        var coverage = profile.Supplies.Select(supply => supply.Equipped > 0 && supply.Preservation == 1
+            ? long.MaxValue : supply.Equipped).ToArray();
+        var phases = new List<(DiscreteRewardStoppingTime.Payout[], long)>();
+        long completed = 0;
+        foreach (var boundary in coverage.Where(limit => limit > 0).Append(long.MaxValue).Distinct().Order())
+        {
+            var mask = 0;
+            for (var i = 0; i < coverage.Length; i++)
+                if (coverage[i] > completed)
+                    mask |= 1 << i;
+            phases.Add((payouts[mask], boundary == long.MaxValue ? boundary : boundary - completed));
+            completed = boundary;
+        }
+        if (phases.All(phase => phase.Item1.SequenceEqual(payouts[0])) ||
+            ProductionConfidenceBudget.FiniteRewardAttempts((long)decimal.Ceiling(target), phases, risk, token) is not { } hits)
+            return null;
+        return profile.Supplies.Select((supply, index) => (supply.ItemId, Spent: coverage[index] == long.MaxValue ? 0 : Math.Min(hits, coverage[index])))
+            .ToDictionary(entry => entry.ItemId, entry => entry.Spent);
+    }
+
+    private static Estimate CalculateFiniteMining(GatheringActivitySnapshot activity, MiningCycle opening,
+        MiningFiniteProfile profile, decimal target, bool conservative, bool countActions, bool goldValue,
+        bool noPreservation, System.Threading.CancellationToken token, double? fundedHits)
+    {
+        Estimate Unavailable() => new(null, null, null, [new(activity.ActivityId, "Finite Mining timing is unavailable.")]);
+        MiningCycle Cycle(MiningDepletedStats stats) => stats.Cycle with { RewardItemId = opening.RewardItemId };
+        MiningTimeline.Phase? HitPhase(MiningDepletedStats stats, double hits) => MiningTimeline.Depletion(Cycle(stats),
+            new("", 1, 1), conservative, noPreservation, hits, fractional: true);
+
+        MiningTimeline.Goal? Finish(MiningDepletedStats stats, double remaining)
+        {
+            if (fundedHits is not null)
+                return HitPhase(stats, remaining) is { } prefix ? new(prefix.Hits, prefix.Breaks, prefix.Hits, prefix.Prospecting) : null;
+            if (remaining is not (> 0 and < (double)decimal.MaxValue)) return null;
+            var cycle = Cycle(stats);
+            var source = activity with { RawHitInterval = stats.Interval, EffectiveYield = stats.Quantity,
+                DoublableYield = stats.Quantity, RawDoubling = stats.Doubling, Cycle = cycle };
+            var estimate = CalculateMining(source, cycle, (decimal)remaining, conservative, countActions, goldValue,
+                noPreservation, token);
+            if (estimate.Duration is null || estimate.MiningExpectedHits is not { } hits || estimate.Output is not { } output)
+                return null;
+            if (estimate.Cycles is { } breaks)
+                return new(hits, breaks, (double)output, cycle.RawMinimumProspecting);
+            return HitPhase(stats, hits) is { } phase ? new(hits, phase.Breaks, (double)output, phase.Prospecting) : null;
+        }
+
+        (double Hit, double Break)? Rates(MiningDepletedStats stats)
+        {
+            var cycle = Cycle(stats);
+            var incidental = opening.RewardItemId;
+            if (!conservative && incidental is null && (!countActions || goldValue) && activity.ExpectedYieldLimitation is not null) return null;
+            if (!conservative && (!IsProbability(stats.Doubling) || !IsProbability(cycle.RawShatterChance) ||
+                !IsProbability(cycle.RawExtraProductChance))) return null;
+            if (goldValue && cycle.Rewards?.Limitation is not null) return null;
+            if ((goldValue || incidental is not null) && cycle.Rewards is null) return null;
+            var doubling = conservative ? 0 : (decimal)stats.Doubling;
+            var primary = (stats.Quantity + (conservative ? 0 : (decimal)cycle.RawExtraProductChance!.Value)) *
+                (1 + doubling) * (1 + (conservative ? 0 : 2 * (decimal)cycle.RawShatterChance!.Value));
+            var perBreak = incidental is not null ? 0 : goldValue ? primary * cycle.Rewards!.PrimarySellValueGp : countActions ? 1 : primary;
+            var perHit = 0m;
+            if (goldValue || incidental is not null)
+                foreach (var row in cycle.Rewards!.Entries.Where(row => incidental is null || row.ItemId == incidental))
+                {
+                    if (row.Quantity < 0 || !IsProbability(row.Chance)) return null;
+                    var reward = ExpectedReward(row, row.Quantity, row.Quantity, doubling, conservative) *
+                        (goldValue ? row.BaseSellValueGp : 1m);
+                    if (row.Cadence == GatheringRewardCadence.OnHit) perHit += reward;
+                    else perBreak += reward;
+                }
+            return ((double)perHit, (double)perBreak);
+        }
+
+        var result = MiningTimeline.Forecast(profile, fundedHits ?? (double)target, opening.InitialProspecting, null,
+            Finish, fundedHits is null ? Rates : _ => (1, 0), conservative, noPreservation, token,
+            auxiliaryCredit: fundedHits is null ? null : (stats, phase) => Rates(stats) is { } rates
+                ? phase.Hits * rates.Hit + phase.Breaks * rates.Break : double.NaN, logs: opening.SightingsLogs);
+        if (result is not { } forecast || forecast.Hits is not (> 0 and < (double)long.MaxValue) ||
+            forecast.Milliseconds * TimeSpan.TicksPerMillisecond is not (> 0 and < (double)long.MaxValue) ||
+            (fundedHits is null ? forecast.Credit : forecast.AuxiliaryCredit) is not (>= 0 and < (double)decimal.MaxValue))
+            return Unavailable();
+        var time = TimeSpan.FromTicks((long)Math.Ceiling(forecast.Milliseconds * TimeSpan.TicksPerMillisecond));
+        long? logs = null;
+        if (opening.SightingsLogs is { } supply)
+        {
+            if (!conservative && !noPreservation && !IsProbability(supply.Preservation)) return Unavailable();
+            var spend = conservative || noPreservation ? 1 : 1 - supply.Preservation!.Value;
+            logs = (long)Math.Ceiling((Math.Ceiling(forecast.Hits) - 1) * spend) + 1;
+        }
+        var doses = forecast.Spent.ToDictionary(entry => entry.Key, entry => (long)Math.Ceiling(entry.Value));
+        return new Estimate(fundedHits is not null || opening.RewardItemId is not null ? null : (long)Math.Ceiling(forecast.Breaks),
+            (decimal)(fundedHits is null ? forecast.Credit : forecast.AuxiliaryCredit), time, [])
+        {
+            MiningExpectedHits = forecast.Hits, MiningHitsRequired = logs, MiningSupplyDosesUsed = doses, IsApproximate = true,
+            MiningPhases = profile.Supplies.Count == 1 && profile.Supplies[0].ItemId.Contains("MiningPotion", StringComparison.Ordinal) &&
+                forecast.FirstDepletionMilliseconds is { } prefix && prefix < time.TotalMilliseconds
+                ? new(profile.Supplies[0].ItemId, TimeSpan.FromMilliseconds(prefix), time - TimeSpan.FromMilliseconds(prefix)) : null
+        };
+    }
+
     private static double? HitsPerCycle(GatheringCycle? cycle, bool conservative) => cycle switch
     {
         WoodcuttingCycle tree => HitsPerTree(tree, conservative),
@@ -1153,71 +1473,47 @@ internal static class GatheringCalculator
         if (damageTarget is null)
             return WoodcuttingRewardHitModel(tree)?.Hits;
 
-        if (!IsProbability(tree.RawDoubleDamage) || !IsProbability(tree.RawInstantCut) || !IsProbability(tree.RawWeakSpot))
-            return null;
-
-        var doubleDamage = tree.RawDoubleDamage!.Value;
-        var instantCut = tree.RawInstantCut!.Value;
-        var weakSpot = tree.RawWeakSpot!.Value;
-        // The tooltip describes 3 + 10% of max HP. Round down while the game's rounding is unverified.
-        var weakSpotDamage = 3 + health / 10;
+        var distribution = WoodcuttingDamageDistribution(tree, conservative: false);
+        if (distribution is null) return null;
         var fullTrees = Math.DivRem(target, health, out var finalDamage);
-        // Each broken tree credits at most its HP. The last tree only needs to reach the remaining objective damage.
-        var doubleDamageHits = SumHits(2, doubleDamage);
-        var weakSpotHits = SumHits(weakSpotDamage, weakSpot);
-        var instantCutHits = instantCut == 0 ? target : fullTrees * CappedAttempts(instantCut, health) +
-            (finalDamage == 0 ? 0 : CappedAttempts(instantCut, finalDamage));
-
-        // Credit one standalone speedup while the interaction between rolls is unverified.
-        return Math.Min(instantCutHits, Math.Min(doubleDamageHits, weakSpotHits));
-
-        double SumHits(int boostedDamage, double chance) =>
-            (fullTrees == 0 ? 0 : fullTrees * ExpectedDamageHits(health, boostedDamage, chance)) +
-            (finalDamage == 0 ? 0 : ExpectedDamageHits((int)finalDamage, boostedDamage, chance));
+        var times = WoodcuttingHitTimes(health, distribution);
+        return fullTrees * times[health] + times[(int)finalDamage];
     }
 
-    internal static (int Damage, double Chance, double Hits)? WoodcuttingRewardHitModel(WoodcuttingCycle tree)
+    internal static (int Damage, double Chance)[]? WoodcuttingDamageDistribution(WoodcuttingCycle tree, bool conservative)
     {
-        if (tree.Health is not > 0)
-            return null;
-        var health = tree.Health.Value;
-        if (health == 1)
-            return (1, 0, 1);
+        if (tree.Health is not (> 0 and var health)) return null;
+        if (conservative || health == 1) return [(1, 1)];
         if (!IsProbability(tree.RawDoubleDamage) || !IsProbability(tree.RawInstantCut) || !IsProbability(tree.RawWeakSpot))
             return null;
-
-        // Match the established strongest standalone modifier for a full cut.
         var instant = tree.RawInstantCut!.Value;
-        var best = (Damage: health, Chance: instant, Hits: ExpectedDamageHits(health, health, instant));
-        var doubled = tree.RawDoubleDamage!.Value;
-        var doubleHits = ExpectedDamageHits(health, 2, doubled);
-        if (doubleHits < best.Hits)
-            best = (2, doubled, doubleHits);
         var weak = tree.RawWeakSpot!.Value;
+        var doubled = tree.RawDoubleDamage!.Value;
         var weakDamage = 3 + health / 10;
-        var weakHits = ExpectedDamageHits(health, weakDamage, weak);
-        return weakHits < best.Hits ? (weakDamage, weak, weakHits) : best;
+        return new (int Damage, double Chance)[]
+        {
+            (health, instant),
+            (1, (1 - instant) * (1 - weak) * (1 - doubled)),
+            (2, (1 - instant) * (1 - weak) * doubled),
+            (weakDamage, (1 - instant) * weak * (1 - doubled)),
+            (2 * weakDamage, (1 - instant) * weak * doubled)
+        }.Where(outcome => outcome.Chance > 0).GroupBy(outcome => outcome.Damage)
+            .Select(group => (group.Key, group.Sum(outcome => outcome.Chance))).ToArray();
     }
 
-    private static double ExpectedDamageHits(int health, int boostedDamage, double chance)
+    internal static double[] WoodcuttingHitTimes(int health, (int Damage, double Chance)[] distribution)
     {
-        if (chance == 0)
-            return health;
-        if (chance == 1)
-            return Math.Ceiling(health / (double)boostedDamage);
-        if (boostedDamage >= health)
-            return CappedAttempts(chance, health);
+        var times = new double[health + 1];
+        for (var hp = 1; hp <= health; hp++)
+            times[hp] = 1 + distribution.Sum(outcome => outcome.Chance * times[Math.Max(0, hp - outcome.Damage)]);
+        return times;
+    }
 
-        // E(h) = 1 + (1-p)E(h-1) + pE(max(0,h-d)). Store only the last d results.
-        var history = new double[boostedDamage];
-        var previous = 0d;
-        for (var remaining = 0; remaining < health; remaining++)
-        {
-            var slot = (remaining + 1) % boostedDamage;
-            previous = 1 + (1 - chance) * previous + chance * history[slot];
-            history[slot] = previous;
-        }
-        return previous;
+    internal static ((int Damage, double Chance)[] Outcomes, double Hits)? WoodcuttingRewardHitModel(WoodcuttingCycle tree)
+    {
+        if (tree.Health is not (> 0 and var health) || WoodcuttingDamageDistribution(tree, false) is not { } distribution)
+            return null;
+        return (distribution, WoodcuttingHitTimes(health, distribution)[health]);
     }
 
     internal static double? HitsPerRock(MiningCycle rock, bool conservative, double? initial = null)

@@ -33,30 +33,18 @@ internal sealed partial class ProductionPlanView
     }
 
     internal void RenderThievingLevelRoute(Game game, ThievingEntity skill, int target,
-        IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, double milliseconds, ThievingTraining.Food food,
-        double foodUsed, bool exhausted, bool lethal)
+        IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, double milliseconds, bool lethal, TimeSpan preparation)
     {
         TimeSpan? duration = route.Count > 0 && milliseconds < TimeSpan.MaxValue.TotalMilliseconds
             ? TimeSpan.FromMilliseconds(milliseconds) : null;
         RenderGatheringRoute(game, skill.DisplayName.Text, skill.Icon, $"Current level {skill.Experience.Level:N0} / {target:N0}",
             [], 0, null, null, duration, null, false, [], "attempt",
-            "Includes projected unlocks and equipped supply depletion. Heist XP is averaged over a full heist. Food use is estimated from average damage. Training time assumes you survive.",
-            "Effective Thieving timing is unavailable.", route, showMaterials: route.Any(stage => stage.Materials.Count > 0));
+            null,
+            "Effective Thieving timing is unavailable.", route, showMaterials: route.Any(stage => stage.Materials.Count > 0), preparation: preparation);
         if (duration is null)
             _breakdown.AddChild(WrappedText("No complete training route available."));
-        else
-        {
-            if (food.Id.Length > 0 && foodUsed > 0)
-            {
-                var name = FindMaterialAppearance(game, new(ProductionMaterialKind.Item, food.Id, null, null, 0,
-                    null, null, null, null, null, null, null, null, null, [])).Name;
-                _breakdown.AddChild(WrappedText($"Est. {name} used {foodUsed:N0}"));
-            }
-            if (exhausted)
-                _breakdown.AddChild(WrappedText("Selected food runs out during this route."));
-            if (lethal)
-                AddBoldWarning("A failed attempt may deal lethal damage.");
-        }
+        else if (lethal)
+            AddBoldWarning(ProductionPlanLabels.ThievingLethalWarning);
     }
 
     internal void RenderThievingSession(Game game, ThievingTraining.Result result,
@@ -70,10 +58,7 @@ internal sealed partial class ProductionPlanView
         AddCard("Est. GP", hasGp ? $"{result.Gp:N0}" : "Unavailable");
         _sessionSuccessValue = AddCard("Success Chance", $"{openingSuccess:P2}");
         AddCard("Est. Failures", $"{result.Attempts - result.Successes:N0}");
-        var suppliesTooltip = "Supplies cover the requested duration.\n" +
-            "Equip extra Lockpicks manually when needed.\n" +
-            (food.Id.Length == 0 ? "Preparation time excludes Lockpick acquisition."
-                : $"Food uses the 95% budget (99%: {result.Budget99:N0}).\nPreparation covers the selected food shortage.");
+        var suppliesTooltip = materials.Any(node => node.Lockpicks is not null) ? "Preparation time excludes Lockpick acquisition." : null;
         _breakdown.AddChild(InformationHeading("Required Supplies", suppliesTooltip, fontSize: 14, bold: true,
             parchment: true));
         RenderMaterialRows(game, _breakdown, materials, estimatedQuantities: true, showOwned: false, "thieving-session");
@@ -94,7 +79,7 @@ internal sealed partial class ProductionPlanView
                 $"The session can end early due to {reason}."));
         }
         if (result.Lethal)
-            AddBoldWarning("A failed attempt may deal lethal damage.");
+            AddBoldWarning(ProductionPlanLabels.ThievingLethalWarning);
 
         Control AddCard(string heading, string value)
         {

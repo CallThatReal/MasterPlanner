@@ -14,13 +14,16 @@ public static class WoodcuttingRoutes
     public sealed record Route(string ActivityId, TimeSpan Duration, long? Cuts = null)
     {
         public IReadOnlyList<LevelStep>? LevelSteps { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<ProductionChainNode>? Supplies { get; init; }
+        internal IReadOnlyDictionary<string, long>? FiniteSpent { get; init; }
     }
     public sealed record LevelStep(string ActivityId, double Cuts, double StartXp, double EndXp);
     private sealed record PathStep(TrainingStep<double> Step, PathStep? Prior);
     public sealed record LevelMethod(GatheringActivitySnapshot Activity, double? XpPerCut, double? UnlockXp);
     public readonly record struct UnlockCondition(bool IsOr, bool CurrentlyMet, double? WoodcuttingUnlockXp = null);
-    private readonly record struct Method(string Id, double Xp, double Seconds, double? UnlockXp);
-    private readonly record struct Progress(double Xp, double Seconds, string? FirstActivity, PathStep? Path = null);
+    private readonly record struct Method(string Id, double Xp, double Seconds, double? UnlockXp, GatheringActivitySnapshot Activity);
+    private readonly record struct Progress(double Xp, double Seconds, string? FirstActivity, PathStep? Path = null, IReadOnlyDictionary<string, long>? Spent = null);
     private const int TransitionLimit = 4096;
 
     public static Route? Gold(IReadOnlyList<GatheringActivitySnapshot> activities, long target, string? selected,
@@ -42,21 +45,30 @@ public static class WoodcuttingRoutes
                 activity.IsHidden && activity.IsAvailable ||
                 (selected is null ? !IsLive(activity) : activity.ActivityId != selected))
                 continue;
-            var candidate = sticks ? StickRoute(activity, target, cancellationToken) : GoldRoute(activity, target);
+            var candidate = sticks ? StickRoute(activity, target, cancellationToken) : GoldRoute(activity, target, cancellationToken);
             if (candidate is not null && (best is null || candidate.Duration < best.Duration))
                 best = candidate;
         }
         return best;
     }
 
-    private static Route? GoldRoute(GatheringActivitySnapshot activity, long target)
+    private static Route? GoldRoute(GatheringActivitySnapshot activity, long target, CancellationToken cancellationToken)
     {
-        var estimate = GatheringCalculator.Calculate(activity, target, conservative: false, countGoldValue: true);
-        return estimate.Duration is { } time ? new(activity.ActivityId, time, estimate.Cycles) : null;
+        var estimate = GatheringCalculator.Calculate(activity, target, conservative: false, countGoldValue: true, cancellationToken: cancellationToken);
+        return estimate.Duration is { } time ? new(activity.ActivityId, time, estimate.Cycles) { FiniteSpent = estimate.WoodcuttingSupplyDosesUsed } : null;
     }
 
     private static Route? StickRoute(GatheringActivitySnapshot activity, long target, CancellationToken cancellationToken)
     {
+        if (activity.Cycle is WoodcuttingCycle { FiniteSupplyUnavailable: true }) return null;
+        if (activity.Cycle is WoodcuttingCycle { Rewards: { } woodRewards } finite &&
+            (finite.FiniteSupplies is not null && woodRewards.OvergrowthStacks > 0 || woodRewards.ProjectedOvergrowth > 0))
+        {
+            var forecastActivity = finite.FiniteSupplies is not null ? activity : activity with
+                { Cycle = finite with { FiniteSupplies = new([], [finite]) } };
+            var estimate = WoodcuttingTimeline.Forecast(forecastActivity, target, false, false, false, false, false, 0, cancellationToken, sticks: true);
+            return estimate.Duration is { } duration ? new(activity.ActivityId, duration) { FiniteSpent = estimate.WoodcuttingSupplyDosesUsed } : null;
+        }
         if (activity.ExpectedYieldLimitation is not null ||
             activity.RawHitInterval is not (> 0 and < double.PositiveInfinity) ||
             activity.Cycle is not WoodcuttingCycle { Rewards: { } rewards, Health: { } health } wood ||
@@ -127,10 +139,10 @@ public static class WoodcuttingRoutes
                     {
                         if ((remaining & 4095) == 0)
                             cancellationToken.ThrowIfCancellationRequested();
-                        var ordinaryHit = AfterHit(hp - 1, remaining);
-                        var boostedHit = hit.Chance == 0 ? ordinaryHit : AfterHit(hp - hit.Damage, remaining);
-                        current[(hp - 1) * width + remaining] =
-                            1 + (1 - hit.Chance) * ordinaryHit + hit.Chance * boostedHit;
+                        var next = 1d;
+                        foreach (var outcome in hit.Outcomes)
+                            next += outcome.Chance * AfterHit(hp - outcome.Damage, remaining);
+                        current[(hp - 1) * width + remaining] = next;
                     }
                 }
                 (depleted, current) = (current, depleted);
@@ -160,7 +172,7 @@ public static class WoodcuttingRoutes
         {
             foreach (var method in methods)
                 if (method.Id == selected)
-                    return Finish(new(currentXp, 0, selected), method);
+                    return Finish(new(currentXp, 0, selected), method, out _);
             return null;
         }
 
@@ -176,31 +188,42 @@ public static class WoodcuttingRoutes
 
         var unlocks = Progression.Boundaries(methods.Select(method => method.UnlockXp), currentXp, targetXp);
         var pending = new PriorityQueue<Progress, (double Seconds, int Order)>();
-        var fastest = new Dictionary<double, double> { [currentXp] = 0 };
+        var fastest = new Dictionary<(double Xp, string Doses), double> { [(currentXp, "")] = 0 };
+        static (double, string) Key(Progress state) => (state.Xp, state.Spent is { Count: > 0 } spent
+            ? string.Join("|", spent.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{entry.Value}")) : "");
         var order = 0;
         pending.Enqueue(start, (0, order++));
         for (var count = 0; count < TransitionLimit && pending.TryDequeue(out var state, out _); count++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (state.Seconds != fastest[state.Xp] || state.Seconds >= best.Duration.TotalSeconds)
+            if (state.Seconds != fastest[Key(state)] || state.Seconds >= best.Duration.TotalSeconds)
                 continue;
             var nextUnlock = Progression.NextBoundary(unlocks, state.Xp, targetXp);
             foreach (var method in methods)
             {
                 if (!(method.UnlockXp <= state.Xp))
                     continue;
-                Consider(state, method);
-                if (nextUnlock is not { } boundary)
+                var depletion = Consider(state, method);
+                if (nextUnlock is null && depletion is null)
                     continue;
-                var cuts = CutsToReach(state.Xp, boundary, method.Xp);
+                var unlockCuts = nextUnlock is { } boundary
+                    ? CutsToReach(state.Xp, boundary, method.Xp) : double.PositiveInfinity;
+                // A tree may be partway through a cut when a charge expires.
+                // Compare switching after the next whole cut, when its XP is earned.
+                var depletionCuts = depletion is { } expectedCuts
+                    ? Math.Max(1, Math.Ceiling(expectedCuts - 1e-8)) : double.PositiveInfinity;
+                var cuts = Math.Min(unlockCuts, depletionCuts);
                 var xp = Progression.CarryXp(state.Xp, method.Xp, cuts);
-                var seconds = state.Seconds + cuts * method.Seconds;
-                if (xp < boundary || xp >= targetXp || seconds >= best.Duration.TotalSeconds ||
-                    fastest.TryGetValue(xp, out var earlier) && earlier <= seconds)
+                var forecast = Forecast(state, method, cuts);
+                if (forecast is null) continue;
+                var seconds = state.Seconds + forecast.Value.Seconds;
+                var next = new Progress(xp, seconds, state.FirstActivity ?? method.Id,
+                    new(new(method.Id, cuts, state.Xp, xp), state.Path), forecast.Value.Spent);
+                if (xp <= state.Xp || xp >= targetXp || seconds >= best.Duration.TotalSeconds ||
+                    fastest.TryGetValue(Key(next), out var earlier) && earlier <= seconds)
                     continue;
-                fastest[xp] = seconds;
-                pending.Enqueue(new(xp, seconds, state.FirstActivity ?? method.Id,
-                    new(new(method.Id, cuts, state.Xp, xp), state.Path)), (seconds, order++));
+                fastest[Key(next)] = seconds;
+                pending.Enqueue(next, (seconds, order++));
             }
         }
         var steps = new List<LevelStep>();
@@ -209,22 +232,40 @@ public static class WoodcuttingRoutes
         steps.Reverse();
         return best with { LevelSteps = steps.AsReadOnly() };
 
-        void Consider(Progress state, Method method)
+        double? Consider(Progress state, Method method)
         {
-            if (Finish(state, method) is { } route && (best is null || route.Duration < best.Duration))
+            if (Finish(state, method, out var depletion) is { } route && (best is null || route.Duration < best.Duration))
             {
                 best = route;
                 var cuts = CutsToReach(state.Xp, targetXp, method.Xp);
                 bestPath = new(new(method.Id, cuts, state.Xp, Progression.CarryXp(state.Xp, method.Xp, cuts)), state.Path);
             }
+            return depletion;
         }
 
-        Route? Finish(Progress state, Method method)
+        (double Seconds, IReadOnlyDictionary<string, long>? Spent, double? FirstDepletion)? Forecast(Progress state, Method method, double cuts)
+        {
+            if (method.Activity.Cycle is not WoodcuttingCycle { FiniteSupplies: not null }) return (cuts * method.Seconds, state.Spent, null);
+            if (cuts is not (> 0 and < long.MaxValue)) return null;
+            var spent = state.Spent ?? new Dictionary<string, long>();
+            var activity = WoodcuttingTimeline.WithRemaining(method.Activity, spent);
+            var estimate = GatheringCalculator.Calculate(activity, (decimal)cuts, false, countActions: true, cancellationToken: cancellationToken);
+            if (estimate.Duration is not { } time) return null;
+            var closing = new Dictionary<string, long>(spent);
+            foreach (var entry in estimate.WoodcuttingSupplyDosesUsed ?? new Dictionary<string, long>())
+                closing[entry.Key] = closing.GetValueOrDefault(entry.Key) + entry.Value;
+            return (time.TotalSeconds, closing, estimate.WoodcuttingFirstDepletionCuts);
+        }
+
+        Route? Finish(Progress state, Method method, out double? depletion)
         {
             var cuts = CutsToReach(state.Xp, targetXp, method.Xp);
-            var seconds = state.Seconds + cuts * method.Seconds;
+            var forecast = Forecast(state, method, cuts);
+            depletion = forecast?.FirstDepletion;
+            if (forecast is null) return null;
+            var seconds = state.Seconds + forecast.Value.Seconds;
             return seconds is > 0 && seconds < TimeSpan.MaxValue.TotalSeconds
-                ? new(state.FirstActivity ?? method.Id, TimeSpan.FromSeconds(seconds)) : null;
+                ? new(state.FirstActivity ?? method.Id, TimeSpan.FromSeconds(seconds)) { FiniteSpent = forecast.Value.Spent } : null;
         }
     }
 
@@ -245,10 +286,10 @@ public static class WoodcuttingRoutes
             activity.IsHidden && activity.IsAvailable ||
             entry.XpPerCut is not (> 0 and < double.PositiveInfinity) ||
             activity.RawHitInterval is not (> 0 and < double.PositiveInfinity) ||
-            activity.Cycle is not WoodcuttingCycle tree ||
+            activity.Cycle is not WoodcuttingCycle { FiniteSupplyUnavailable: false } tree ||
             GatheringCalculator.HitsPerTree(tree, conservative: false) is not { } hits)
             return null;
-        return new(activity.ActivityId, entry.XpPerCut.Value, activity.RawHitInterval.Value * hits / 1000, entry.UnlockXp);
+        return new(activity.ActivityId, entry.XpPerCut.Value, activity.RawHitInterval.Value * hits / 1000, entry.UnlockXp, activity);
     }
 
     private static bool IsLive(GatheringActivitySnapshot activity) =>

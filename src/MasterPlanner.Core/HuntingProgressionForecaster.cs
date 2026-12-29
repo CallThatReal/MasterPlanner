@@ -13,6 +13,8 @@ internal static class HuntingProgressionForecaster
     {
         internal long Hunts { get; init; }
         internal long? PotionCharges { get; init; }
+        internal IReadOnlyDictionary<string, long>? FiniteSpent { get; init; }
+        internal double ItemOutput { get; init; }
         internal double SkillXp { get; init; }
         internal double JournalXp { get; init; }
         internal bool Discovered { get; init; }
@@ -92,7 +94,8 @@ internal static class HuntingProgressionForecaster
     internal static Forecast? Calculate(HuntingCycle hunt, HuntingJournalForecast journal, long captures, long bait, bool conservative,
         double? goldTarget = null, bool requireFailureFree = false, bool requireBait = false,
         System.Threading.CancellationToken cancellationToken = default, double? skillXpTarget = null, double baseAward = 0,
-        Scratch? scratch = null, bool itemAcquisition = false)
+        Scratch? scratch = null, bool itemAcquisition = false, string? finiteItemId = null, double? finiteItemTarget = null,
+        bool noPreservation = false)
     {
         if (hunt.IsDiscovered is not { } discovered || hunt.RawSurveyInterval is not { } survey ||
             hunt.RawSurveySuccessChance is not { } surveyChance || surveyChance is not (>= 0 and <= 1) ||
@@ -113,7 +116,7 @@ internal static class HuntingProgressionForecaster
         var q = 1 - surveyChance;
         var surveyTime = survey * (conservative && q > 0 ? 3 : 1 + q + q * q);
         HuntingRewardMath? rewards = null;
-        if (goldTarget is not null)
+        if (goldTarget is not null || finiteItemTarget is not null)
         {
             if (hunt.Rewards is not { } snapshot || !HuntingRewardMath.Valid(snapshot) || !ValidRewards(snapshot.Current))
                 return null;
@@ -147,6 +150,10 @@ internal static class HuntingProgressionForecaster
             bait = 0;
         }
         var lastThreshold = levels.Count == 0 ? journal.Experience : levels[^1].Experience;
+        if (hunt.FiniteEquipment is { } finite)
+            return Finite(finite);
+        if (hunt.CreditPreparation && hunt.Rewards is { } preparationRewards)
+            return Finite(new([], [new(0, 0, 0, 0, preparationRewards.Products, preparationRewards.Findings)]));
         if (skillXpTarget is { } goal)
             return Train(goal);
         if (goldTarget is null)
@@ -345,6 +352,130 @@ internal static class HuntingProgressionForecaster
             }
 
             double Advance(double xp, int amount) => Math.Min(lastThreshold, xp + amount);
+        }
+
+        Forecast? Finite(HuntingFiniteProfile finite)
+        {
+            if (finite.Supplies.Count > 3 || finite.Profiles.Count != 1 << finite.Supplies.Count ||
+                finite.Supplies.Any(supply => supply.Equipped < 0 || supply.Preservation is not (>= 0 and <= 1)) ||
+                hunt.Rewards is null || hunt.RewardLimitation is not null)
+                return null;
+            var horizons = finite.Supplies.Select(supply =>
+            {
+                var spend = conservative || noPreservation ? 1 : 1 - supply.Preservation;
+                return supply.Equipped == 0 ? 0L : spend == 0 ? long.MaxValue :
+                    (long)Math.Min(long.MaxValue - 4096d, Math.Floor(supply.Equipped / spend));
+            }).ToArray();
+            if (skillXpTarget is { } goal && (!double.IsFinite(goal) || goal <= 0 || !double.IsFinite(baseAward) || baseAward <= 0))
+                return null;
+            var xp = journal.Experience;
+            var known = discovered;
+            long hunts = 0;
+            var credited = 0d;
+            var skillXp = 0d;
+            var itemOutput = 0d;
+            var total = new Forecast(0, 0, 0, true);
+            var target = skillXpTarget ?? goldTarget ?? finiteItemTarget ?? captures;
+            while ((skillXpTarget is not null ? skillXp : goldTarget is not null ? total.Gold :
+                    finiteItemTarget is not null ? itemOutput : credited) < target)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var mask = 0;
+                var limit = long.MaxValue - hunts - 1;
+                for (var index = 0; index < horizons.Length; index++)
+                    if (hunts < horizons[index])
+                    {
+                        mask |= 1 << index;
+                        limit = Math.Min(limit, horizons[index] - hunts);
+                    }
+                var phase = finite.Profiles[mask];
+                var reached = levels.LastOrDefault(row => row.Experience <= xp);
+                var stats = At(xp);
+                var rawChance = reached?.RawFreshTrappingChance ?? (reached is null ? hunt.RawFreshTrappingChance : null) ?? stats.Chance;
+                stats = stats with { Chance = Math.Clamp(rawChance + phase.ChanceDelta, 0, 1) };
+                reattempt = Math.Clamp((hunt.RawTrappingReattemptChance ?? 0) + phase.ReattemptDelta, 0, 1);
+                if (stats.Chance <= 0 || conservative && stats.Chance != 1 ||
+                    stats.Chance < 1 && (hunt.RawConsecutiveFailureBonus is not (>= 0 and <= 1) ||
+                        hunt.RawTrappingReattemptChance is not { } rawRetry || !double.IsFinite(rawRetry)) ||
+                    Actions(stats, known) is not { } actions || !double.IsFinite(actions.Tracking))
+                    return null;
+                var gain = actions.Tracking * journal.TrackingExperience + journal.CaptureExperience;
+                var next = levels.FirstOrDefault(row => row.Experience > xp);
+                if (!known)
+                    limit = Math.Min(limit, 1);
+                else if (next is not null && gain > 0)
+                    limit = (long)Math.Min(limit, Math.Max(1, Math.Ceiling((next.Experience - xp) / gain)));
+                if (limit <= 0)
+                    return null;
+
+                var math = new HuntingRewardMath(hunt.Rewards with { Products = phase.Products, Findings = phase.Findings, Potion = null },
+                    surveyChance, conservative);
+                var openingRates = Rates(xp);
+                double CaptureReward(HuntingRewardRates rates)
+                {
+                    var primary = goldTarget is not null ? math.PrimaryValue(rates.Level) :
+                        finiteItemId is not null ? math.PrimaryItemValue(finiteItemId, rates.Level) : 0;
+                    return primary * (1 + math.MeanCaptureDoubling(rates, stats.Chance, failureBonus)) *
+                        (conservative ? 1 : 1 + openingRates.RareChance);
+                }
+                var surveyGold = goldTarget is not null ? math.SurveyValue(openingRates) : 0;
+                var reward = CaptureReward(openingRates);
+                var award = baseAward * (.9 + openingRates.Level / 100d);
+                var credit = requireFailureFree ? stats.Chance : 1;
+                var remaining = target - (skillXpTarget is not null ? skillXp : goldTarget is not null ? total.Gold :
+                    finiteItemTarget is not null ? itemOutput : credited);
+                var perHunt = skillXpTarget is not null ? award : goldTarget is not null ? reward + surveyGold :
+                    finiteItemTarget is not null ? reward : credit;
+                double BatchReward(long count) => (count - 1) * reward + CaptureReward(Rates(xp + count * gain));
+                double BatchXp(long count) => (count - 1) * award + baseAward * (.9 + Rates(xp + count * gain).Level / 100d);
+                double Credits(long count) => skillXpTarget is not null ? BatchXp(count) :
+                    goldTarget is not null ? BatchReward(count) + count * surveyGold :
+                    finiteItemTarget is not null ? BatchReward(count) : count * credit;
+                if (perHunt <= 0 && next is null && mask == 0)
+                    return null;
+                if (perHunt <= 0 && limit == long.MaxValue - hunts - 1)
+                    return null;
+                var count = perHunt > 0 ? (long)Math.Min(limit, Math.Max(1, Math.Ceiling(remaining / perHunt))) : limit;
+                if (Credits(count) >= remaining)
+                {
+                    var low = 1L;
+                    var high = count;
+                    while (low < high)
+                    {
+                        var middle = low + (high - low) / 2;
+                        if (Credits(middle) >= remaining) high = middle;
+                        else low = middle + 1;
+                    }
+                    count = low;
+                }
+                var attempts = count * actions.Attempts;
+                var stock = (long)Math.Max(0, bait - Math.Ceiling(total.Bait));
+                var covered = requireBait ? 0 : GatheringCalculator.ExpectedBaitedAttempts(count, stock, stats.Chance,
+                    failureBonus, attempts, 4000, cancellationToken) ?? Math.Min(stock, count);
+                total = total.Add(HuntCost(stats, actions, count, covered) with
+                { Gold = goldTarget is not null ? BatchReward(count) + count * surveyGold : 0 });
+                if (finiteItemTarget is not null) itemOutput += BatchReward(count);
+                if (skillXpTarget is not null || hunt.CreditPreparation) skillXp += BatchXp(count);
+                credited += count * credit;
+                hunts += count;
+                xp += count * gain;
+                known = true;
+
+                HuntingRewardRates Rates(double experience)
+                {
+                    var level = levels.LastOrDefault(row => row.Experience <= experience);
+                    var rates = level?.Rewards ?? hunt.Rewards.Current;
+                    var rawRare = rates.RawRareChance ?? (level is null ? hunt.Rewards.RawRareChance : null) ?? rates.RareChance;
+                    return rates with { RawDoubling = rates.RawDoubling + phase.DoublingDelta,
+                        RareChance = hunt.Rewards.HasRareSpecies ? Math.Clamp(rawRare + phase.RareDelta, 0, 1) : 0 };
+                }
+            }
+            var spent = finite.Supplies.Select((supply, index) => (supply.ItemId, Used:
+                (long)Math.Min(supply.Equipped, Math.Ceiling(Math.Min(hunts, horizons[index]) *
+                    (conservative || noPreservation ? 1 : 1 - supply.Preservation)))))
+                .ToDictionary(entry => entry.ItemId, entry => entry.Used, StringComparer.Ordinal);
+            return total with { Hunts = hunts, SkillXp = skillXp, JournalXp = xp, Discovered = known,
+                FiniteSpent = spent, ItemOutput = itemOutput };
         }
 
         Forecast? Train(double goal)

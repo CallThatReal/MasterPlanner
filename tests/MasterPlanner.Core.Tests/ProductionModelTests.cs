@@ -31,6 +31,7 @@ internal static class ProductionModelTests
         (nameof(AgilitySuggestedRoutePreservesCountsTimeAndRisk), AgilitySuggestedRoutePreservesCountsTimeAndRisk),
         (nameof(WoodcuttingTooltipsDescribeCompletionEstimates), WoodcuttingTooltipsDescribeCompletionEstimates),
         (nameof(RequiredMaterialsTooltipKeepsOnlyApplicableNotes), RequiredMaterialsTooltipKeepsOnlyApplicableNotes),
+        (nameof(PlannerVisibleGapsKeepActionableLimitations), PlannerVisibleGapsKeepActionableLimitations),
         (nameof(MaterialDividersStayPixelAlignedAcrossLayoutChanges), MaterialDividersStayPixelAlignedAcrossLayoutChanges),
         (nameof(FiremakingLevelPresentationCapsBankedFill), FiremakingLevelPresentationCapsBankedFill),
         (nameof(LevelPlannerPreferencesAndSharedRouteRowsRetainChoices), LevelPlannerPreferencesAndSharedRouteRowsRetainChoices),
@@ -60,6 +61,7 @@ internal static class ProductionModelTests
         (nameof(EquipmentUpgradeToolbeltOwnershipAndEquippedStateDoNotCompleteTheTask), EquipmentUpgradeToolbeltOwnershipAndEquippedStateDoNotCompleteTheTask),
         (nameof(EquipmentUpgradeLabelsShowOnlyApplicableDisclosures), EquipmentUpgradeLabelsShowOnlyApplicableDisclosures),
         (nameof(EquipmentChestAccessWordingPreservesNativeClauses), EquipmentChestAccessWordingPreservesNativeClauses),
+        (nameof(NestedConsumablesRetainStatusAndMeaningfulStockBreakdowns), NestedConsumablesRetainStatusAndMeaningfulStockBreakdowns),
         (nameof(EquipmentUpgradeDropOddsPairPercentageWithEquivalentOdds), EquipmentUpgradeDropOddsPairPercentageWithEquivalentOdds),
         (nameof(ThievingEquipmentStageOddsUseSuccessfulActionsAndAttempts), ThievingEquipmentStageOddsUseSuccessfulActionsAndAttempts),
         (nameof(EstimatesKeepExpectedAndConservativeDataSeparate), EstimatesKeepExpectedAndConservativeDataSeparate),
@@ -167,9 +169,9 @@ internal static class ProductionModelTests
 
     private static void WoodcuttingTooltipsDescribeCompletionEstimates()
     {
-        Equal("Approximate time using current bonuses and Overgrowth.\n\nRewards vary, and the objective can finish before the last cut.",
+        Equal("The objective can finish before the last cut.",
             ProductionPlanLabels.WoodcuttingGoldTooltip);
-        Equal("Recommended routes account for trees and bushes unlocked as you level up, where possible.",
+        Equal<string?>(null,
             ProductionPlanLabels.WoodcuttingLevelTooltip);
     }
 
@@ -287,16 +289,14 @@ internal static class ProductionModelTests
 
     private static void RequiredMaterialsTooltipKeepsOnlyApplicableNotes()
     {
-        const string models = "Estimates account for your current bonuses.\n\n" +
-            "Expected: Targets 95% completion confidence.\n" +
+        const string models = "Expected: Targets 95% completion confidence.\n" +
             "Conservative: Targets 99% completion confidence.\n" +
             "No Preservation: Assumes no ingredients are preserved.\n" +
             "No Preservation or Doubling: Targets 99% material confidence without either bonus.";
         Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, false));
         Equal<string?>(null, ProductionPlanLabels.RequiredMaterialsTooltip(false, true));
         Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, false));
-        Equal(models + "\n\nGathering estimates use average yields.",
-            ProductionPlanLabels.RequiredMaterialsTooltip(true, true));
+        Equal(models, ProductionPlanLabels.RequiredMaterialsTooltip(true, true));
 
         var recipeFallback = new ProductionChainNode(ProductionMaterialKind.Item, "Recipe", 1, 0, 0, 1, 0,
             "Recipe", 1, [], null, null, null, [], []) { HasConfidenceFallback = true };
@@ -305,6 +305,22 @@ internal static class ProductionModelTests
         Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { Gathering = new("Spot", null) }));
         Equal(false, ProductionPlanLabels.UsesAverageGatheringYields(averageGathering with { HasConfidenceFallback = false }));
         Equal(true, ProductionPlanLabels.UsesAverageGatheringYields(recipeFallback with { Ingredients = [averageGathering] }));
+    }
+
+    private static void PlannerVisibleGapsKeepActionableLimitations()
+    {
+        ProductionDataGap[] gaps =
+        [
+            new("Fish", "Fishing time is approximate for this target and bait supply."),
+            new("Fish", "Fishing time is approximate."),
+            new("Fish", "Some Fishing routes could not be separated reliably within the calculation limit."),
+            new("Potion", "The consumable comparison was limited by the calculation budget."),
+            new("Potion", "The material budget uses a conservative bound for finite consumable coverage."),
+            new("Food", "Failed attempts can deal damage. Survival is not estimated."),
+            new("Chest", "Bank stock unavailable."),
+            new("Fish", "Time to obtain bait not included.")
+        ];
+        Equal(true, ProductionPlanLabels.VisibleDataGaps(gaps).SequenceEqual(gaps.Skip(6)));
     }
 
     private static void ProductionTimingTooltipsCoverCompletePartialAndUnavailablePlans()
@@ -337,7 +353,7 @@ internal static class ProductionModelTests
         var full = ProductionPlanLabels.SummarizeTimings(locked with { Ingredients = [locked] });
         Equal("Total", full.TotalHeading);
         Equal<TimeSpan?>(production, full.Total);
-        Equal("Times exclude time to meet unlock requirements.\n\n" + potion, full.TotalTooltip);
+        Equal("Times exclude time to meet unlock requirements.", full.TotalTooltip);
 
         var pending = recipe with { PreparationDuration = null, TotalDuration = null };
         var known = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [recipe] });
@@ -356,8 +372,7 @@ internal static class ProductionModelTests
         var knownLocked = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [shop, locked] });
         Equal("Known total", knownLocked.TotalHeading);
         Equal<TimeSpan?>(production + production, knownLocked.Total);
-        Equal("Known times exclude untimed acquisition, including manual shop transactions and time to meet unlock requirements.\n\n" +
-            potion, knownLocked.TotalTooltip);
+        Equal("Known times exclude untimed acquisition, including manual shop transactions and time to meet unlock requirements.", knownLocked.TotalTooltip);
 
         var unavailable = ProductionPlanLabels.SummarizeTimings(pending with { Ingredients = [passive] });
         Equal<TimeSpan?>(null, unavailable.Preparation);
@@ -377,9 +392,7 @@ internal static class ProductionModelTests
 
     private static void AgilityTechniqueTooltipSeparatesRecommendationAndEstimate()
     {
-        Equal("Recommendations update as your Agility and technique levels increase.\n\n" +
-            "The recommended route is an estimate and may not be the fastest possible route.",
-            ProductionPlanLabels.AgilityTechniqueCompletionTooltip);
+        Equal<string?>(null, ProductionPlanLabels.AgilityTechniqueCompletionTooltip);
     }
 
     private static void AgilitySuggestedRoutePreservesCountsTimeAndRisk()
@@ -391,12 +404,15 @@ internal static class ProductionModelTests
                 EndLevels = new Dictionary<string, int> { ["Target"] = end }, GuaranteedSuccess = safe, CanDealDamage = !safe
             };
         var rows = ProductionPlanLabels.AgilityLevelRouteRows(
-            [Batch("Bridge", 8, 8, 2, 3, true), Batch("Bridge", 8, 9, 3, 5, true), Batch("Arena", 9, 12, 7, 14, false)],
-            "Target", 10, id => id ?? "");
+            [Batch("Bridge", 8, 8, 2, 3, true), Batch("Bridge", 8, 9, 3, 5, true) with
+                { TechniqueMilestone = new Dictionary<string, int> { ["Jump"] = 31 } }, Batch("Arena", 9, 12, 7, 14, false)],
+            "Target", 10, id => id ?? "", _ => "Jumping");
         Equal(2, rows.Count);
         Equal("8 → 9", rows[0].Range);
         Equal("9 → 10", rows[1].Range);
         Equal(5d, rows[0].Actions);
+        Equal("Train until Jumping Level 31", rows[0].Detail);
+        Equal<string?>(null, rows[1].Detail);
         Equal(TimeSpan.FromSeconds(22).Ticks, rows.Sum(row => row.Duration!.Value.Ticks));
         Equal(8, rows[0].AgilityOpeningLevels!["Target"]);
         Equal(9, rows[1].AgilityOpeningLevels!["Target"]);
@@ -415,9 +431,9 @@ internal static class ProductionModelTests
         Equal(exclusion + "\n\n" + locked, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: true, locked: true));
         Equal(locked, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: false, locked: true));
         Equal<string?>(null, ProductionPlanLabels.AgilityCompletionTooltip(excludesEntrySupplies: false, locked: false));
-        const string confidence = "95% supply confidence for the full plan.\nEach new entry requires its full cost,\neven with preservation.";
+        const string confidence = "Each new entry requires its full cost,\neven with preservation.";
         Equal(confidence, ProductionPlanLabels.AgilityTicketTooltip(new(40)));
-        Equal(confidence + "\n\nUses a conservative upper bound\nfor this route.",
+        Equal(confidence,
             ProductionPlanLabels.AgilityTicketTooltip(new(40, true)));
         Equal(confidence + "\n\nA 95% supply estimate is unavailable\nfor this route.",
             ProductionPlanLabels.AgilityTicketTooltip(new(null)));
@@ -443,6 +459,12 @@ internal static class ProductionModelTests
         Equal("Shop  ·  3 purchases  ·  Pack of Vials (Crafting Counter)",
             ProductionPlanLabels.Shop(new("Vials", "Pack of Vials", "Crafting Counter", 3, IsPack: true)));
         Equal("Shop  ·  1 purchase  ·  Pack of Vials", ProductionPlanLabels.Shop(new("Vials", "Pack of Vials", null, 1, IsPack: true)));
+        var rabbit = new GatheringSourceIdentity("Hunting", "Hunting", "Bushland Rabbit");
+        Equal("Hunting  ·  Bushland Rabbit  ·  Trapless",
+            ProductionPlanLabels.Gathering(rabbit, "Rabbit Fur", new(true, null, null)));
+        Equal("Hunting  ·  Bushland Rabbit  ·  Reinforced Snare  ·  Vege Bait",
+            ProductionPlanLabels.Gathering(rabbit, "Rabbit Fur", new(false, "snare", "bait"),
+                id => id == "snare" ? "Reinforced Snare" : "Vege Bait"));
         Equal("Mining", ProductionPlanLabels.Gathering(new("Mining", "Mining", "Rune Essence"), "Rune Essence"));
         Equal("Fishing  ·  Moonlit Stream",
             ProductionPlanLabels.Gathering(new("Fishing", "Fishing", "Moonlit Stream"), "Raw Moonlight Minnow"));
@@ -553,6 +575,22 @@ internal static class ProductionModelTests
             ProductionPlanLabels.UpgradePreparationTooltip(true, exclusion, bonuses));
         Equal("Available / Required", ProductionPlanLabels.MaterialQuantityHeading(estimated: false));
         Equal("Available / Est. required", ProductionPlanLabels.MaterialQuantityHeading(estimated: true));
+    }
+
+    private static void NestedConsumablesRetainStatusAndMeaningfulStockBreakdowns()
+    {
+        var equipped = new ProductionChainNode(ProductionMaterialKind.Item, "Potion", 1008, 0, 0, 0, 0,
+            null, null, null, null, null, null, [], []) { AvailableStock = 5410, EquippedConsumable = true };
+        Equal("Equipped", ProductionPlanLabels.NestedEquippedStatus(equipped, 5410));
+        Equal<string?>(null, ProductionPlanLabels.NestedEquippedStatus(equipped, null));
+        var supply = equipped with { ManualCookingSupply = true, CookingEquipped = 5410 };
+        Equal("Equipped", ProductionPlanLabels.NestedEquippedStatus(supply, 5410));
+        Equal<string?>(null, ProductionPlanLabels.NestedEquippedStatus(supply with { CookingEquipped = 4000 }, 5410));
+        Equal<string?>(null, ProductionPlanLabels.NestedEquippedStatus(supply with { ShortageQuantity = 20 }, 5410));
+        Equal<string?>(null, ProductionPlanLabels.NestedEquippedStatus(supply with { InventoryUsed = 10 }, 5410));
+        var lockpicks = equipped with { Lockpicks = new(1008, 5410, 0) };
+        Equal("Equipped", ProductionPlanLabels.NestedEquippedStatus(lockpicks, 5410));
+        Equal<string?>(null, ProductionPlanLabels.NestedEquippedStatus(lockpicks with { Lockpicks = new(1008, 5410, null) }, 5410));
     }
 
     private static void EquipmentUpgradeDropOddsPairPercentageWithEquivalentOdds()

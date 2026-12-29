@@ -20,7 +20,7 @@ internal sealed partial class MasteryPlan
         request.Supplies = supplies;
         request.CaptureProfileIsCurrent = () => supplies.MatchesProfile(EffectiveArtisanRecipeReader.ReadConsumables(skill.Toolbelt));
         var recipes = request.Objective.Recipes!.OfType<HerbloreRecipe>().ToDictionary(recipe => recipe.Id);
-        foreach (var (definition, effective) in ProductionPlanRequestReader.ReadHerblore(request.Game))
+        foreach (var (definition, effective) in ProductionPlanRequestReader.ReadHerblore(request.Game, optimize: true))
         {
             if (recipes.TryGetValue(definition.RecipeId, out var recipe) &&
                 skill.Action.ActiveRecipes.GetValueOrDefault(recipe)?.Stats?.Experience?.XpToAdd?.Value

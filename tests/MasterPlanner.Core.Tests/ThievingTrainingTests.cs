@@ -12,6 +12,8 @@ internal static class ThievingTrainingTests
 {
     internal static (string Name, Action Run)[] Cases =>
     [
+        (nameof(ThievingLethalWarningFollowsReachableDamageAndDepletion), ThievingLethalWarningFollowsReachableDamageAndDepletion),
+        (nameof(ThievingHeistHealingExtendsPastModifierFood), ThievingHeistHealingExtendsPastModifierFood),
         (nameof(ThievingSessionPrefersEligibleRememberedTarget), ThievingSessionPrefersEligibleRememberedTarget),
         (nameof(ThievingDurationUsesFractionalAttempts), ThievingDurationUsesFractionalAttempts),
         (nameof(ThievingRoundsAttemptAndStunToNativeTicks), ThievingRoundsAttemptAndStunToNativeTicks),
@@ -26,8 +28,67 @@ internal static class ThievingTrainingTests
         (nameof(ThievingSessionPreservationKeepsWholeBatch), ThievingSessionPreservationKeepsWholeBatch),
         (nameof(ThievingSessionBudgetsCoverIndependentDemand), ThievingSessionBudgetsCoverIndependentDemand),
         (nameof(ThievingSessionResolvesOnlyFoodShortage), ThievingSessionResolvesOnlyFoodShortage),
-        (nameof(ThievingAcquisitionIncludesDepletedFirstDropTail), ThievingAcquisitionIncludesDepletedFirstDropTail)
+        (nameof(ThievingAcquisitionIncludesDepletedFirstDropTail), ThievingAcquisitionIncludesDepletedFirstDropTail),
+        (nameof(ThievingCoinbagSpendsOnlyOnPositiveXp), ThievingCoinbagSpendsOnlyOnPositiveXp),
+        (nameof(ThievingCoinbagCoversFinalHeistRewards), ThievingCoinbagCoversFinalHeistRewards),
+        (nameof(ThievingPizzaDepletionChangesDamageAndRewards), ThievingPizzaDepletionChangesDamageAndRewards),
+        (nameof(ThievingPreservedSingleFoodStillDepletes), ThievingPreservedSingleFoodStillDepletes)
     ];
+
+    private static void ThievingLethalWarningFollowsReachableDamageAndDepletion()
+    {
+        var ordinary = Rate(.5);
+        var safeFood = new Food("Sushi", 100, 100, 100, 50, 100, 25, 0, true);
+        var method = new Method("NPC", 1, 10, [], [ordinary, ordinary]) { SelectedFood = safeFood };
+        Equal(false, Complete(method, 10, false)!.Lethal);
+        Equal(true, Complete(method with { SelectedFood = safeFood with { Threshold = 10 } }, 10, false)!.Lethal);
+        Equal(true, Complete(method with { SelectedFood = safeFood with { Threshold = 9 } }, 10, false)!.Lethal);
+        var guaranteed = Rate(1);
+        Equal(false, Complete(method with { Phases = [guaranteed, guaranteed],
+            SelectedFood = safeFood with { Threshold = 9 } }, 10, false)!.Lethal);
+        var avoided = ordinary with { DamageAvoidance = 1 };
+        var finite = method with
+        {
+            Supplies = [new("Potion", 1, 0, false)],
+            Phases = [ordinary, avoided, ordinary, avoided],
+            SelectedFood = safeFood with { Threshold = 10 }
+        };
+        Equal(false, Complete(finite, .5m, false)!.Lethal);
+        Equal(true, Complete(finite, 1, false)!.Lethal);
+        var shortFood = method with { SelectedFood = safeFood with { Stock = 1 } };
+        Equal(false, Complete(shortFood, 1, false)!.Lethal);
+        Equal(true, Complete(shortFood, 100, false)!.Lethal);
+        Equal(false, Complete(method with { FirstCompletionActions = 1 }, 3, false)!.Lethal);
+        Equal(true, Complete(method with { FirstCompletionActions = 1,
+            SelectedFood = safeFood with { Threshold = 10 } }, 3, false)!.Lethal);
+        Equal(false, Level([method], 1, 2, 0, [0, 0, 10], safeFood).Any(stage => stage.Lethal));
+        Equal(true, Level([method], 1, 2, 0, [0, 0, 10],
+            safeFood with { Threshold = 10 }).Any(stage => stage.Lethal));
+    }
+
+    private static void ThievingHeistHealingExtendsPastModifierFood()
+    {
+        var sushi = new Food("Sushi", 1, 100, 100, 50, 100, 25, 0, true);
+        var method = new Method("Heist", 1, 55, [], [Rate(.5), Rate(.5)])
+            { SelectedFood = sushi, FirstCompletionActions = 1 };
+        var partial = Complete(method, 100, false) ?? throw new InvalidOperationException("Heist forecast unavailable.");
+        Equal(1d, partial.Food);
+        Equal(true, partial.Healing is { FoodId: "Sushi", AdditionalServings: > 1, Available: 0 });
+        Equal(true, partial.Lethal);
+        var fallback = new Food("Bread", 5, 100, 100, 50, 100, 25, 0, false);
+        var covered = Complete(method with { HealingFallback = fallback }, 100, false) ??
+            throw new InvalidOperationException("Fallback forecast unavailable.");
+        Equal(partial.Milliseconds, covered.Milliseconds);
+        Equal(partial.Attempts, covered.Attempts);
+        Equal(partial.Food, covered.Food);
+        Equal(true, covered.Healing is { FoodId: "Bread", Available: 5, Shortage: > 0 });
+        Equal(true, covered.Lethal);
+        Equal(true, Complete(method, 1, false) is { Healing: null });
+        Equal(true, Complete(method with { SelectedFood = sushi with { Stock = 0, Id = "", Healing = 0 } },
+            100, false) is { Healing: { FoodId: null, AdditionalServings: null } });
+        var stages = Level([method], 1, 2, 0, [0, 0, 100], sushi);
+        Equal(true, stages.Last().Healing is { AdditionalServings: > 0 });
+    }
 
     private static void ThievingSessionPrefersEligibleRememberedTarget()
     {
@@ -242,6 +303,71 @@ internal static class ThievingTrainingTests
         var estimate = Complete(method, 1, false, firstDrop: true)!;
         Near(3, estimate.Attempts);
         Near(3_000, estimate.Milliseconds);
+    }
+
+    private static void ThievingCoinbagSpendsOnlyOnPositiveXp()
+    {
+        var baseRate = Rate(.5);
+        var boosted = baseRate with { Gp = 2 };
+        var supply = new Supply("Coinbag", 1, 0, false) { OnXp = true };
+        var method = new Method("NPC", 1, 0, [supply], [baseRate, boosted, baseRate, boosted]);
+        var estimate = Complete(method, 3, gp: true)!;
+        Near(4, estimate.Attempts);
+        Near(1, estimate.Used[0]);
+        var disabled = method with { Phases = method.Phases.Select(rate => rate with { Xp = 0 }).ToArray() };
+        estimate = Complete(disabled, 3, gp: true)!;
+        Near(3, estimate.Attempts);
+        Near(0, estimate.Used[0]);
+
+        var failure = boosted with { Success = 0 };
+        var session = Session(method with { Phases = [baseRate, failure, baseRate, failure] }, 1,
+            new("", 0, 10, 10, 0, 0, 1, 0, false), 10_000, default);
+        Near(0, session.Used[0]);
+        Near(10, session.Attempts);
+    }
+
+    private static void ThievingCoinbagCoversFinalHeistRewards()
+    {
+        var normal = Rate(1) with { CompletionRate = 1d / 3, CompletionGp = 4 };
+        var coinbag = normal with { Gp = 2 };
+        var potion = normal with { Interval = 500 };
+        var combined = coinbag with { Interval = 500 };
+        Rates[] phases = [normal, coinbag, potion, combined];
+        var method = new Method("Heist", 1, 0,
+            [new Supply("Coinbag", 1, 0, false) { OnXp = true }, new("Potion", 1, 0, false)],
+            [.. phases, .. phases]) { FirstCompletionActions = 2 };
+        var result = Complete(method, 9, gp: true)!;
+        Near(5, result.Attempts);
+        Near(4_500, result.Milliseconds);
+        Near(15, result.Output);
+        Near(1, result.Used[0]);
+        Near(1, result.Used[1]);
+        var count = Complete(method, 2, gp: false)!;
+        Near(5, count.Attempts);
+    }
+
+    private static void ThievingPizzaDepletionChangesDamageAndRewards()
+    {
+        var unboosted = Rate(1) with { Gp = 1 };
+        var boosted = Rate(0) with { Gp = 5 };
+        var food = new Food("Combination Pizza", 1, 2, 2, 1, 2, 1, 0, true);
+        var method = new Method("NPC", 1, 1, [], [unboosted, boosted]) { SelectedFood = food };
+        var result = Complete(method, 2, gp: true)!;
+        Near(3, result.Attempts);
+        Near(1, result.Food);
+        var preserved = method with { SelectedFood = food with { Preservation = 1 } };
+        Equal(true, Complete(preserved, 2, gp: true) is null);
+    }
+
+    private static void ThievingPreservedSingleFoodStillDepletes()
+    {
+        var method = new Method("NPC", 1, 1, [], [Rate(1), Rate(0)])
+        {
+            SelectedFood = new("Food", 1, 2, 2, 1, 2, 1, .5, true)
+        };
+        var result = Complete(method, 1, false)!;
+        Near(3, result.Attempts);
+        Near(1, result.Food);
     }
 
     private static Rates Rate(double success) => new(success, 1_000, 0, 1, 0, 1, 1);

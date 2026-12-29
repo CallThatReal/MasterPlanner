@@ -58,10 +58,26 @@ internal sealed class LevelSupplySnapshot(IReadOnlyList<(string Id, int Quantity
     {
         if (stats.SmithingSupply is { } step && Quantity(step.Id) is { } steps)
             stats = stats with { SmithingSupply = step with { Quantity = steps } };
+        if (stats.SmithingScarstone is { } stone && Quantity(stone.SupplyId) is { } stones)
+            stats = stats with { SmithingScarstone = stone with { Quantity = stones } };
+        if (stats.SmithingOptimization is { } profile)
+            stats = stats with { SmithingOptimization = profile with { Potions = profile.Potions.Select(option =>
+                Quantity(option.Id) is { } quantity ? option with { Quantity = quantity } : option).ToArray(),
+                Chisels = profile.Chisels.Select(tool => Quantity(tool.SupplyId) is { } count ? tool with { Quantity = count } : tool).ToArray(),
+                Catalysts = profile.Catalysts?.Select(option => Quantity(option.Supply.Id) is { } current
+                    ? option with { Supply = option.Supply with { Quantity = current } } : option).ToArray(),
+                RuneTool = profile.RuneTool is { } tool && Quantity(tool.Id) is { } toolCount
+                    ? tool with { Quantity = toolCount } : profile.RuneTool,
+                Scarstone = profile.Scarstone is { } candidate && Quantity(SmithingScarstoneSupply.ItemId) is { } count
+                    ? candidate with { Quantity = count } : profile.Scarstone } };
         if (stats.RuneSupply is { } rune && Quantity(rune.Id) is { } runes)
             stats = stats with { RuneSupply = rune with { Quantity = runes } };
+        if (stats.RuneToolSupply is { } runeTool && Quantity(runeTool.Id) is { } toolCharges)
+            stats = stats with { RuneToolSupply = runeTool with { Quantity = toolCharges } };
         if (stats.HerbloreSupply is { } brew && Quantity(brew.Id) is { } charges)
             stats = stats with { HerbloreSupply = brew with { Quantity = charges } };
+        if (stats.HerbloreCatalyst is { } catalyst && Quantity(catalyst.Id) is { } catalystCharges)
+            stats = stats with { HerbloreCatalyst = catalyst with { Quantity = catalystCharges } };
         return stats;
     }
 

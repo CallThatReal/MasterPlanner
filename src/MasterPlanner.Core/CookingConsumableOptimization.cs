@@ -33,68 +33,108 @@ public static partial class ProductionChainCalculator
         return incumbent;
     }
 
+    // Sample newly fundable stock, including nearby lower recipe lot boundaries.
+    // Every probe is still priced by the transactional acquisition resolver.
+    internal static IEnumerable<int> FundedIntermediateQuantities(int owned, int funded, IReadOnlyList<int> batchSizes)
+    {
+        if (funded <= 1) yield break;
+        var increments = new[] { (int)Math.Ceiling(funded * .25), (int)Math.Ceiling(funded * .5),
+            (int)Math.Ceiling(funded * .75), funded };
+        foreach (var increment in increments)
+            if (increment < funded) yield return owned + increment;
+        foreach (var increment in increments.Reverse())
+            foreach (var lot in batchSizes)
+            {
+                var lower = (increment - 1) / lot * lot;
+                if (lower > 0) yield return owned + lower;
+            }
+    }
+
     internal static IEnumerable<CookingSupply[]> CookingCoverage(IEnumerable<CookingSupply> available,
         ProductionInventory inventory, double attempts, Func<CookingSupply, int, int>? bankProduction = null,
-        Func<CookingSupply[]?>? bestOwned = null, Func<CookingSupply[], double>? attemptsWith = null)
+        Func<CookingSupply[]?>? bestOwned = null, Func<CookingSupply[], double>? attemptsWith = null,
+        Func<string, string, bool>? compatible = null, int maximumSlots = 2, Func<string, IReadOnlyList<int>>? batchSizes = null,
+        IReadOnlySet<string>? preferredFunded = null, bool fullBeforeIntermediates = false)
     {
         if (attempts is not (> 0 and < int.MaxValue))
             yield break;
         var supplies = available.GroupBy(supply => supply.Id, StringComparer.Ordinal)
             .Select(group => group.MaxBy(supply => supply.Proficiency)!).ToArray();
-        var seen = new HashSet<(string First, int FirstCount, string? Second, int SecondCount)>();
+        var seen = new HashSet<(string First, int FirstCount, string? Second, int SecondCount, string? Third, int ThirdCount)>();
         var quantities = supplies.ToDictionary(supply => supply.Id, supply => new List<int> { Owned(supply) });
         var fundedQuantities = new Dictionary<(string Id, int Limit), int>();
         var ownedSetups = Candidates().OrderByDescending(Promise).ToArray();
-        CookingSupply[]? extended = null;
-        foreach (var setup in ownedSetups.Where(setup => setup.Length == 2))
+        foreach (var setup in ownedSetups.Where(setup => setup.Length >= 2))
         {
             if (New(setup))
                 yield return setup;
-            if (bestOwned?.Invoke() is { Length: 2 } preferred && !ReferenceEquals(extended, preferred))
-            {
-                extended = preferred;
-                foreach (var extension in Extensions(preferred))
-                    yield return extension;
-            }
+
         }
 
-        // Standalone setups still compete, after promising owned combinations have
-        // had a chance to extend their coverage within the same work allowance.
+        // Compare owned singles as well as combinations before extending the incumbent.
         foreach (var setup in ownedSetups.Where(setup => setup.Length == 1))
             if (New(setup))
                 yield return setup;
-        if (bestOwned?.Invoke() is { Length: > 0 } lastOwned && !ReferenceEquals(extended, lastOwned))
+        var orderedSupplies = supplies.OrderByDescending(supply =>
+                preferredFunded?.Contains(supply.Id) == true || bestOwned?.Invoke()?.Any(item => item.Id == supply.Id) == true)
+            .ThenByDescending(supply => Promise([supply with { Equipped = Full(supply, attempts) }])).ToArray();
+        // Give each funded endpoint a complete comparison before expanding the quantity grid.
+        foreach (var supply in orderedSupplies)
+        {
+            var owned = Owned(supply);
+            var full = Full(supply, attempts);
+            var held = (bestOwned?.Invoke() ?? []).Where(item => item.Id != supply.Id &&
+                (compatible?.Invoke(item.Id, supply.Id) ?? !(IsCookingPotion(item.Id) && IsCookingPotion(supply.Id))))
+                .Take(maximumSlots - 1).ToArray();
+            var combinedFull = held.Length > 0 && attemptsWith is not null ? Full(supply, attemptsWith(held)) : full;
+            var limit = Math.Max(full, combinedFull) - owned;
+            if (limit <= 0)
+                continue;
+            var funded = Funded(supply, limit);
+            if (funded <= 0)
+                continue;
+            if (held.Length > 0 && combinedFull > owned)
+            {
+                var combinedEndpoint = supply with { Equipped = Math.Min(owned + funded, combinedFull) };
+                var extension = held.Append(combinedEndpoint).OrderBy(item => Array.FindIndex(supplies, option => option.Id == item.Id)).ToArray();
+                if (New(extension)) yield return extension;
+            }
+            if (full > owned)
+            {
+                var endpoint = supply with { Equipped = Math.Min(owned + funded, full) };
+                if (New([endpoint])) yield return [endpoint];
+            }
+        }
+        if (bestOwned?.Invoke() is { Length: > 0 } lastOwned)
             foreach (var extension in Extensions(lastOwned))
                 yield return extension;
 
         IEnumerable<CookingSupply[]> Extensions(CookingSupply[] preferred)
         {
-            if (attemptsWith is null)
+            if (bankProduction is null)
                 yield break;
             for (var i = 0; i < preferred.Length; i++)
             {
                 var supply = preferred[i];
                 var held = preferred.Where(item => item.Id != supply.Id).ToArray();
-                var owned = Owned(supply);
-                var full = Full(supply, attemptsWith(held));
+                var opening = supplies.First(option => option.Id == supply.Id);
+                var owned = Owned(opening);
+                var full = Full(opening, attemptsWith?.Invoke(held) ?? attempts);
                 if (full <= owned)
                     continue;
-                var extension = preferred.ToArray();
-                extension[i] = supply with { Equipped = full };
-                if (New(extension))
-                    yield return extension;
-                var funded = Funded(supply, full - owned);
-                if (funded > 0 && funded < full - owned)
+                var funded = Funded(opening, full - owned);
+                var intermediates = FundedIntermediateQuantities(owned, funded, batchSizes?.Invoke(supply.Id) ?? []);
+                var probes = fullBeforeIntermediates ? intermediates.Prepend(full) : intermediates.Append(full);
+                foreach (var quantity in probes.Prepend(owned + funded).Where(quantity => quantity > owned).Distinct())
                 {
-                    var partial = preferred.ToArray();
-                    partial[i] = supply with { Equipped = owned + funded };
-                    if (New(partial))
-                        yield return partial;
+                    var extension = preferred.ToArray();
+                    extension[i] = supply with { Equipped = quantity };
+                    if (New(extension)) yield return extension;
                 }
             }
         }
 
-        foreach (var supply in supplies.OrderByDescending(supply => Promise([supply with { Equipped = Full(supply, attempts) }])))
+        foreach (var supply in orderedSupplies)
         {
             var owned = Owned(supply);
             var full = Full(supply, attempts);
@@ -103,6 +143,9 @@ public static partial class ProductionChainCalculator
             var funded = Funded(supply, full - owned);
             var options = quantities[supply.Id];
             options.AddRange([owned + funded, Math.Max(owned, (int)Math.Ceiling(full / 4d)), full]);
+            // Interpolate the actually fundable additional stock. Fractions of the
+            // full coverage horizon can fall below stock already owned.
+            options.AddRange(FundedIntermediateQuantities(owned, funded, batchSizes?.Invoke(supply.Id) ?? []));
             foreach (var setup in Candidates().Where(setup => setup.Any(item => item.Id == supply.Id))
                 .OrderBy(setup => setup.Sum(item => Math.Max(0d, item.Equipped - (double)Owned(item))))
                 .ThenByDescending(Promise))
@@ -121,17 +164,26 @@ public static partial class ProductionChainCalculator
                     yield return [selected];
                     foreach (var second in supplies.Skip(i + 1))
                     {
-                        if (IsCookingPotion(first.Id) && IsCookingPotion(second.Id))
+                        if (compatible is not null ? !compatible(first.Id, second.Id) : IsCookingPotion(first.Id) && IsCookingPotion(second.Id))
                             continue;
                         foreach (var other in quantities[second.Id].Where(count => count > 0).Distinct())
-                            yield return [selected, second with { Equipped = other }];
+                        {
+                            var paired = second with { Equipped = other };
+                            yield return [selected, paired];
+                            if (maximumSlots < 3 || compatible is null) continue;
+                            foreach (var third in supplies.SkipWhile(item => item.Id != second.Id).Skip(1))
+                                if (compatible(first.Id, third.Id) && compatible(second.Id, third.Id))
+                                    foreach (var thirdCount in quantities[third.Id].Where(quantity => quantity > 0).Distinct())
+                                        yield return [selected, paired, third with { Equipped = thirdCount }];
+                        }
                     }
                 }
             }
         }
 
         bool New(CookingSupply[] setup) => seen.Add((setup[0].Id, setup[0].Equipped,
-            setup.Length == 2 ? setup[1].Id : null, setup.Length == 2 ? setup[1].Equipped : 0));
+            setup.Length >= 2 ? setup[1].Id : null, setup.Length >= 2 ? setup[1].Equipped : 0,
+            setup.Length == 3 ? setup[2].Id : null, setup.Length == 3 ? setup[2].Equipped : 0));
         int Owned(CookingSupply supply) => (int)Math.Clamp(
             supply.Equipped + inventory.GetItemQuantity(supply.Id).GetValueOrDefault(), 0, int.MaxValue);
         int Full(CookingSupply supply, double horizon) => Math.Max(Owned(supply),
@@ -151,7 +203,7 @@ public static partial class ProductionChainCalculator
 
     private static ProductionChainNode OptimizeCookingProduction(ProductionPlanRequest request, ProductionTarget target,
         ProductionChainNode incumbent, Lazy<HuntingProgressionForecaster.Scratch> huntingScratch,
-        System.Threading.CancellationToken token = default, OptionalSearchLimit? work = null)
+        System.Threading.CancellationToken token = default, OptionalSearchLimit? work = null, bool compareRecursive = true)
     {
         if (target.SourceRecipeId is null || target.Unit is not (ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems) ||
             incumbent.IsLocked || incumbent.UsesBaseStats ||
@@ -178,7 +230,11 @@ public static partial class ProductionChainCalculator
             return incumbent;
         var equipped = profile.Options.Where(supply => supply.Equipped > 0).ToArray();
         var existing = incumbent;
+        CookingSupply[]? existingSetup = null;
         CookingSupply[]? bestOwned = null;
+        CookingSupply[]? winningSetup = null;
+        LevelEvaluation? winningFunding = null;
+        var winningRisk = risk;
         var normalized = new HashSet<(CookingSupply First, CookingSupply? Second)>();
         try
         {
@@ -195,7 +251,7 @@ public static partial class ProductionChainCalculator
                 existing = ApplyTiming(assisted, coverage, [], TimeSpan.Zero) ?? baseline;
                 if (!ReferenceEquals(existing, baseline))
                 {
-                    bestOwned = coverage;
+                    bestOwned = existingSetup = coverage;
                     normalized.Add((coverage[0], coverage.Length == 2 ? coverage[1] : null));
                 }
             }
@@ -204,15 +260,16 @@ public static partial class ProductionChainCalculator
             if (equipped.Length > 0 && EquivalentObligations(existing, baseline) && KnownTime(baseline) < KnownTime(existing))
             {
                 existing = baseline;
-                bestOwned = null;
+                bestOwned = existingSetup = null;
             }
             if (work.IsExhausted)
-                return existing;
-            return CompareOptional(existing, CookingCoverage(profile.Options, request.Inventory, (double)baseline.ExpectedCrafts.Value,
+                return CompareRecursive(existing, existingSetup, null, risk);
+            var recommendation = CompareOptional(existing, CookingCoverage(profile.Options, request.Inventory, (double)baseline.ExpectedCrafts.Value,
                 (supply, limit) => scenario.CookingBankProduction(supply.Id, limit, risk / 4, [target.ItemId]),
                 () => bestOwned,
                 held => CookingAttempts((double)baseline.ExpectedCrafts.Value * success,
-                    profile.OrdinaryProficiency, profile.Difficulty, held))
+                    profile.OrdinaryProficiency, profile.Difficulty, held), batchSizes: scenario.CookingProcurementBatchSizes,
+                fullBeforeIntermediates: true)
                 .Select<CookingSupply[], Func<ProductionChainNode, ProductionChainNode?>>(setup => best =>
                 {
                     token.ThrowIfCancellationRequested();
@@ -243,13 +300,46 @@ public static partial class ProductionChainCalculator
                     var candidate = comparable ? ApplyTiming(result, setup, funded.Costs, preparation) : null;
                     var improved = candidate is not null && KnownTime(candidate) < KnownTime(best);
                     work.EndCandidate(candidate is not null, improved);
-                    if (improved && trainingRisk == risk)
-                        bestOwned = setup;
+                    if (improved)
+                    {
+                        winningSetup = setup;
+                        winningFunding = funded;
+                        winningRisk = trainingRisk;
+                        if (trainingRisk == risk) bestOwned = setup;
+                    }
                     return candidate;
                 }), KnownTime);
+            if (winningSetup is null || winningFunding is null)
+                return CompareRecursive(recommendation, existingSetup, null, risk);
+            work.Pause();
+            scenario.OptionalCookingWork = null;
+            var rabbit = scenario.FundRabbitFurPilot(winningSetup, equipped, risk / 2, target.ItemId, winningFunding);
+            if (rabbit?.Preparation is not { } rabbitPrep)
+                return CompareRecursive(recommendation, winningSetup, winningFunding, winningRisk);
+            var rabbitPlan = scenario.CookingTarget(material, target.Quantity, rabbit.Ledger, winningRisk, winningSetup);
+            var combined = ApplyTiming(rabbitPlan, winningSetup, rabbit.Costs, rabbitPrep);
+            return combined?.TotalDuration is { } total && recommendation.TotalDuration is { } prior &&
+                total < prior && !rabbitPlan.HasProductionConfidenceFallback && EquivalentObligations(recommendation, combined)
+                ? CompareRecursive(combined, winningSetup, rabbit, winningRisk)
+                : CompareRecursive(recommendation, winningSetup, winningFunding, winningRisk);
         }
-        catch (OptionalSearchLimit.Exhausted) { return existing; }
+        catch (OptionalSearchLimit.Exhausted) { return CompareRecursive(existing, existingSetup, null, risk); }
         finally { work.Pause(); ReportCookingWork(request, work); }
+
+        ProductionChainNode CompareRecursive(ProductionChainNode selected, CookingSupply[]? setup, LevelEvaluation? funding, double branchRisk)
+        {
+            if (!compareRecursive)
+                return selected;
+            work.Pause();
+            scenario.OptionalCookingWork = null;
+            return scenario.CompareGatheringParent(target, selected, () =>
+            {
+                var floor = scenario.CookingTarget(material, target.Quantity, funding?.Ledger ?? Allocations.Empty, branchRisk, setup);
+                if (floor.HasProductionConfidenceFallback)
+                    return null;
+                return setup is null ? floor : ApplyTiming(floor, setup, funding?.Costs ?? [], funding?.Preparation ?? TimeSpan.Zero);
+            });
+        }
 
         CookingSupply[] RequiredCoverage(CookingSupply[] setup, double candidateRisk, double ordinaryAttempts)
         {
@@ -393,8 +483,27 @@ public static partial class ProductionChainCalculator
         return elapsed;
     }
 
+    private static double ProcurementXp(IEnumerable<ProductionChainNode> nodes, Func<ProductionChainNode, double> credit)
+    {
+        var total = 0d;
+        foreach (var node in nodes)
+        {
+            if (node.Ingredients is { Count: > 0 } children) total += ProcurementXp(children, credit);
+            if (!node.IsLocked && !node.UsesBaseStats && node.UnresolvedQuantity == 0 &&
+                node.ShortageQuantity > 0 && node.ProductionDuration.HasValue)
+                total += credit(node);
+        }
+        return total;
+    }
+
     private sealed partial class Scenario
     {
+        internal IReadOnlyList<int> CookingProcurementBatchSizes(string id) =>
+            (catalog.Candidates(id, null) ?? []).Where(recipe => !recipe.IsLocked).Take(2)
+                .SelectMany(recipe => recipe.Wrapper?.Stats?.Products ?? [])
+                .Where(product => product.ItemId == id && product.RawChance == 1 && product.Quantity > 0)
+                .Select(product => (int)Math.Min(int.MaxValue, product.Quantity)).Distinct().ToArray();
+
         internal int CookingBankProduction(string id, int limit, double risk, IReadOnlyList<string>? trainingProducts = null)
         {
             if (limit <= 0 || OptionalCookingWork?.CanProbeProcurement == false)
@@ -446,7 +555,8 @@ public static partial class ProductionChainCalculator
 
         internal OptionalSearchLimit? OptionalCookingWork { get; set; }
         private IReadOnlyList<CookingSupply>? _cookingProductionSupplies;
-        private readonly Dictionary<(string Id, decimal Quantity, double Risk, AllocationCheckpointKey Opening), LevelEvaluation>
+        private string? _procurementCreditSkill;
+        private readonly Dictionary<(string Id, decimal Quantity, double Risk, AllocationCheckpointKey Opening, string? CreditSkill), LevelEvaluation>
             _cookingPurchases = new();
 
         internal ProductionChainNode CookingTarget(Material material, decimal quantity, Allocations opening, double risk,
@@ -478,7 +588,7 @@ public static partial class ProductionChainCalculator
         }
 
         internal LevelEvaluation CookingProcurement(Allocations start, IReadOnlyList<CookingSupply> setup,
-            IReadOnlyList<CookingSupply> equipped, double risk, IReadOnlyList<string>? trainingProducts = null)
+            IReadOnlyList<CookingSupply> equipped, double risk, IReadOnlyList<string>? trainingProducts = null, string? creditSkill = null)
         {
             var inputs = setup.Select(supply => new ProductionMaterialEstimate(ProductionMaterialKind.Item, supply.Id,
                 Math.Max(0, supply.Equipped - (int)(equipped.FirstOrDefault(item => item.Id == supply.Id)?.Equipped ?? 0)), null, null))
@@ -490,18 +600,23 @@ public static partial class ProductionChainCalculator
             {
                 var quantity = input.RequiredQuantity!.Value;
                 var branchRisk = risk / inputs.Length;
-                var key = (input.Id, quantity, branchRisk, new AllocationCheckpointKey(ledger));
-                if (!_cookingPurchases.TryGetValue(key, out var result))
+                var key = (input.Id, quantity, branchRisk, new AllocationCheckpointKey(ledger), creditSkill);
+                if (_recursivePilot is not null || !_cookingPurchases.TryGetValue(key, out var result))
                 {
                     OptionalCookingWork?.CacheMiss();
                     _activeItems.UnionWith(trainingProducts ?? []);
+                    _procurementCreditSkill = creditSkill;
                     try { result = LevelAction(ledger, new(TimeSpan.Zero, [input]), branchRisk); }
-                    finally { _activeItems.ExceptWith(trainingProducts ?? []); }
-                    _cookingPurchases.Add(key, result);
+                    finally
+                    {
+                        _procurementCreditSkill = null;
+                        _activeItems.ExceptWith(trainingProducts ?? []);
+                    }
+                    if (_recursivePilot is null) _cookingPurchases.Add(key, result);
                 }
                 else if (OptionalCookingWork is { } work)
                     work.CacheHits++;
-                if (result.Preparation is not { } prep || result.Costs.Any(HasFundingGap) ||
+                if (result.Preparation is not { } prep || creditSkill is ("MelvorBase:Herblore" or "MelvorBase:Firemaking") && result.Partial || result.Costs.Any(HasFundingGap) ||
                     AddTime(elapsed, prep) is not { } total)
                     return new(start, [], null);
                 costs.AddRange(result.Costs.Select(node => node with { ManualCookingSupply = true }));

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MasterPlanner.Core;
 
 namespace MasterPlanner.Core;
@@ -14,7 +15,20 @@ public sealed record WoodcuttingCycle(int? Health, double? RawDoubleDamage, doub
 {
     public WoodcuttingRewards? Rewards { get; init; }
     public WoodcuttingOvergrowthGeneration? OvergrowthGeneration { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WoodcuttingFiniteProfile? FiniteSupplies { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FiniteSupplyUnavailable { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? CutXp { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WoodcuttingOptimizationProfile? Optimization { get; init; }
 }
+
+public sealed record WoodcuttingOptimizationProfile(WoodcuttingCycle Ordinary, IReadOnlyList<WoodcuttingSupply> Options, IReadOnlyList<double> RewardMultipliers);
+
+public sealed record WoodcuttingSupply(string ItemId, long Equipped, double Preservation);
+public sealed record WoodcuttingFiniteProfile(IReadOnlyList<WoodcuttingSupply> Supplies, IReadOnlyList<WoodcuttingCycle> Profiles);
 
 public sealed record WoodcuttingRewards(int OvergrowthStacks, IReadOnlyList<GatheringReward> Entries,
     bool HasCompleteRewardTable = true)
@@ -37,10 +51,16 @@ public sealed record MiningCycle(double? RawBreakChance, double? RawMinimumProsp
     double? RawShatterChance, double? RawExtraProductChance) : GatheringCycle
 {
     public MiningRewards? Rewards { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? BreakXp { get; init; }
     public MiningSightingsLogs? SightingsLogs { get; init; }
     public double? InitialProspecting { get; init; }
     public string? RewardItemId { get; init; }
     public MiningConsumableLimit? Consumable { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MiningFiniteProfile? FiniteSupplies { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MiningOptimizationProfile? Optimization { get; init; }
 }
 
 public sealed record MiningRewards(decimal PrimarySellValueGp, IReadOnlyList<GatheringReward> Entries, string? Limitation = null);
@@ -59,6 +79,23 @@ public sealed record MiningConsumableLimit(string ItemId, long Equipped, long Gu
     }
 }
 public sealed record MiningDepletedStats(double Interval, double BreakXp, int Quantity, double Doubling, MiningCycle Cycle);
+
+public sealed record MiningFiniteSupply(string ItemId, long Equipped, double Preservation, bool OnXp);
+
+public sealed record MiningFiniteProfile(IReadOnlyList<MiningFiniteSupply> Supplies, IReadOnlyList<MiningDepletedStats> Profiles)
+{
+    public bool Equals(MiningFiniteProfile? other) => other is not null &&
+        (ReferenceEquals(Supplies, other.Supplies) || Supplies.SequenceEqual(other.Supplies)) &&
+        (ReferenceEquals(Profiles, other.Profiles) || Profiles.SequenceEqual(other.Profiles));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var supply in Supplies) hash.Add(supply);
+        foreach (var profile in Profiles) hash.Add(profile);
+        return hash.ToHashCode();
+    }
+}
 
 public sealed record HuntingCycle(
     double? RawSurveyInterval,
@@ -84,11 +121,29 @@ public sealed record HuntingCycle(
     public HuntingJournalForecast? Journal { get; init; }
     public string? JournalLimitation { get; init; }
     public double ActiveNativeBaitModifier { get; init; }
+    public double? RawFreshTrappingChance { get; init; }
+    public HuntingFiniteProfile? FiniteEquipment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HuntingOptimizationProfile? Optimization { get; init; }
+    public double? PreparationAward { get; init; }
+    internal bool CreditPreparation { get; init; }
     public HuntingRewards? Rewards { get; init; }
     public string? RewardLimitation { get; init; }
 }
 
-public sealed record HuntingRewardRates(int Level, double RawDoubling, double RareChance);
+public sealed record HuntingOptimizationProfile(IReadOnlyList<HuntingFiniteSupply> Options,
+    double QuantityFlat, double OrdinaryQuantityPercent, IReadOnlyList<GatheringReward> BaseProducts,
+    IReadOnlyList<GatheringReward> BaseFindings);
+
+public sealed record HuntingFiniteSupply(string ItemId, long Equipped, double Preservation);
+public sealed record HuntingFinitePhase(double ChanceDelta, double ReattemptDelta, double DoublingDelta, double RareDelta,
+    IReadOnlyList<GatheringReward> Products, IReadOnlyList<GatheringReward> Findings);
+public sealed record HuntingFiniteProfile(IReadOnlyList<HuntingFiniteSupply> Supplies, IReadOnlyList<HuntingFinitePhase> Profiles);
+
+public sealed record HuntingRewardRates(int Level, double RawDoubling, double RareChance)
+{
+    public double? RawRareChance { get; init; }
+}
 
 public sealed record HuntingRewards(IReadOnlyList<GatheringReward> Products, IReadOnlyList<GatheringReward> Findings,
     HuntingRewardRates Current, double FailureDoubling)
@@ -112,6 +167,7 @@ public sealed record HuntingJournalTiming(double Experience, (int Minimum, int M
     (double Minimum, double Maximum)? BaitedInterval, double TrappingChance)
 {
     public int Level { get; init; }
+    public double? RawFreshTrappingChance { get; init; }
     public HuntingRewardRates? Rewards { get; init; }
 }
 
@@ -158,10 +214,19 @@ public sealed record FishingBaitSupply(string ItemId, long Stock, int? MaximumUn
     }
 }
 
+public sealed record FishingPotionSupply(string ItemId, long Equipped, double Preservation,
+    FishingRates DepletedRates, FishingRates UnbaitedDepletedRates);
+
 public sealed record FishingCycle(FishingRates Rates, IReadOnlyList<FishingCatch> Catches, string? Limitation = null) : GatheringCycle
 {
     public string? PriorityItemId { get; init; }
     public FishingBaitSupply? Bait { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FishingPotionSupply? Potion { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FishingOptimizationProfile? Optimization { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? XpPerCast { get; init; }
     public decimal? JunkSellValueGp { get; init; }
 }
 
@@ -194,18 +259,34 @@ public sealed record GatheringActivitySnapshot(
 }
 
 public sealed record FishingTrainingMethod(string ActivityId, double CurrentXp, double CapXp, double UnlockXp,
-    double XpPerCast, double MillisecondsPerCast);
+    double XpPerCast, double MillisecondsPerCast)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ProductionChainCalculator.FishingLevelPotion? Potion { get; init; }
+}
 
 public sealed record MiningRewardPhases(string ItemId, TimeSpan Equipped, TimeSpan AfterDepletion);
 
+public sealed record HuntingAcquisitionSetup(bool Trapless, string? TrapId, string? BaitId);
+
 public sealed record GatheringActivityEstimate(string ActivityId, long? CyclesRequired)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ThievingLethalRisk { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ThievingTraining.HealingRequirement? ThievingHealing { get; init; }
     public bool HasHuntingPreparation { get; init; }
     public bool HuntingPreparationPartial { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HuntingAcquisitionSetup? HuntingSetup { get; init; }
     public GatheringSourceIdentity? Identity { get; init; }
     public MiningRewardPhases? MiningPhases { get; init; }
     public bool UsesHuntingBait { get; init; }
     public bool IsApproximate { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgilitySupplyResult? AgilitySupplies { get; init; }
+    public bool AgilityLethalRisk { get; init; }
+    public IReadOnlyList<AgilityProgressionBatch>? AgilityTraining { get; init; }
     public double? AgilityPaidEntries { get; init; }
     public AgilityTicketBudget? AgilityTicketBudget { get; init; }
 }

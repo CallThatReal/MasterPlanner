@@ -9,12 +9,14 @@ namespace MasterPlanner.GameIntegration;
 
 internal sealed class AddonWindow
 {
+    internal const string CalculatingPlanText = "Calculating plan...";
     private const string TexturedButton = "TexturedButton8x";
     private const float PanelPadding = 12;
     private const float ResizeMargin = 8;
     private const float CornerReach = 18;
     private const float WindowButtonSize = 26;
     private static readonly Vector2 MinimumExpandedSize = new(320, 132);
+    private static readonly Vector2 MaximumInitialSize = new(720, 840);
 
     [Flags]
     private enum ResizeEdge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
@@ -33,17 +35,25 @@ internal sealed class AddonWindow
     private readonly Button _close;
     private readonly HBoxContainer _header;
     private readonly ScrollContainer _scroll;
+    private readonly VBoxContainer _body;
+    private readonly VBoxContainer _column;
     private readonly Button? _refresh;
     private readonly bool _fitTitle;
+    private readonly int _expandedLayer;
     private Vector2 _preferredSize;
-    private readonly Dictionary<SizeProfile, (Vector2 Size, bool WidthCustomized)> _savedSizes = new();
+    private Vector2 _defaultSize;
     private SizeProfile _sizeProfile;
     private Vector2? _position;
-    private Vector2 _minimizedPosition;
+    private Vector2? _dockPosition;
+    private bool _showingCalculation;
     private Vector2 _resizePointer;
     private Rect2 _resizeStart;
     private ResizeEdge _resizeEdges;
     private bool _widthCustomized;
+    private bool _manuallySized;
+    private bool _resultReady;
+    private bool _initialFitPending = true;
+    private Action? _cancelInitialFit;
     private bool _minimized;
     private bool _dragging;
     private bool _placeQueued;
@@ -52,8 +62,8 @@ internal sealed class AddonWindow
         Action? refresh = null, bool richDetails = false, Control? content = null, Control? summary = null)
     {
         _layer.Name = name;
-        _layer.Layer = layer;
-        _preferredSize = preferredSize;
+        _layer.Layer = _expandedLayer = layer;
+        _preferredSize = _defaultSize = preferredSize;
         _fitTitle = fitTitle;
         _content = content;
         _summary = summary;
@@ -85,8 +95,8 @@ internal sealed class AddonWindow
 
         _scroll = new ScrollContainer
         {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = content is null ? ScrollContainer.ScrollMode.Auto : ScrollContainer.ScrollMode.Reserve,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
         _details = richDetails
@@ -94,7 +104,7 @@ internal sealed class AddonWindow
                 AutowrapMode = TextServer.AutowrapMode.WordSmart, MouseFilter = Control.MouseFilterEnum.Ignore }
             : new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         _details.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        var body = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var body = _body = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         if (summary is not null || refresh is not null)
         {
             var targetRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
@@ -118,15 +128,15 @@ internal sealed class AddonWindow
         {
             content.Hide();
             body.AddChild(content);
-            var inset = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            inset.AddThemeConstantOverride("margin_right", 8);
-            inset.AddChild(body);
-            _scroll.AddChild(inset);
         }
-        else
-            _scroll.AddChild(body);
+        var inset = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        inset.AddChild(body);
+        _scroll.AddChild(inset);
+        var verticalBar = _scroll.GetVScrollBar();
+        verticalBar.VisibilityChanged += () =>
+            inset.AddThemeConstantOverride("margin_right", verticalBar.Visible ? (int)PanelPadding : 0);
 
-        var column = new VBoxContainer();
+        var column = _column = new VBoxContainer();
         column.AddChild(_header);
         column.AddChild(_scroll);
         _panel.AddChild(column);
@@ -135,8 +145,13 @@ internal sealed class AddonWindow
         root.AddChild(_layer);
         ApplyNativeStyles();
         _area.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        _area.Resized += Place;
+        _area.Resized += () =>
+        {
+            Place();
+            ViewportChanged?.Invoke();
+        };
         _panel.MinimumSizeChanged += QueuePlace;
+        _body.MinimumSizeChanged += QueuePlace;
     }
 
     internal static StyleBox CreatePanelStyle()
@@ -234,8 +249,41 @@ internal sealed class AddonWindow
     private static T? LoadResource<T>(string path) where T : Resource =>
         !string.IsNullOrEmpty(path) && ResourceLoader.Exists(path) ? ResourceLoader.Load(path) as T : null;
 
+    private Action? _cancelOpening;
+
+    internal bool OpeningPending => _cancelOpening is not null;
     public bool Visible => _layer.Visible;
     public event Action? Closed;
+    internal event Action<bool>? MinimizationChanged;
+    internal event Action? ViewportChanged;
+    internal bool IsMinimized => _minimized;
+    internal bool IsManuallyDocked { get; private set; }
+    internal int DockSlot { get; set; }
+
+    internal Rect2 LocalBounds(Control control)
+    {
+        var transform = _area.GetGlobalTransformWithCanvas().AffineInverse() * control.GetGlobalTransformWithCanvas();
+        return new Rect2(transform * Vector2.Zero, transform.BasisXform(control.Size)).Abs();
+    }
+    internal Vector2 DockSize => new(MinimumExpandedSize.X, _header.GetCombinedMinimumSize().Y + 2 * PanelPadding);
+    internal Vector2 ViewportSize => _area.Size;
+
+    internal void DockAt(Vector2 position)
+    {
+        _dockPosition = position;
+        if (_minimized && Visible)
+            Place();
+    }
+
+    internal void Minimize() => SetMinimized(true);
+    internal void Restore() => SetMinimized(false);
+
+    internal void DisposeWindow()
+    {
+        CancelOpening();
+        CancelInitialFit();
+        _layer.QueueFree();
+    }
 
     public void SetRefreshEnabled(bool enabled)
     {
@@ -249,13 +297,15 @@ internal sealed class AddonWindow
             _refresh.Visible = visible;
     }
 
+    internal Dictionary<SizeProfile, (Vector2 Size, bool WidthCustomized, bool ManuallySized)> SizePreferences
+        { get; init; } = new();
+
     internal void SetSizeProfile(SizeProfile profile, Vector2 defaultSize)
     {
-        if (_sizeProfile == profile)
-            return;
-
-        _savedSizes[_sizeProfile] = (_preferredSize, _widthCustomized);
-        (_preferredSize, _widthCustomized) = _savedSizes.GetValueOrDefault(profile, (defaultSize, false));
+        if (_sizeProfile != profile || !Visible)
+            (_preferredSize, _widthCustomized, _manuallySized) =
+                SizePreferences.GetValueOrDefault(profile, (defaultSize, false, false));
+        _defaultSize = defaultSize;
         _sizeProfile = profile;
         Place();
     }
@@ -274,13 +324,152 @@ internal sealed class AddonWindow
 
     public void Show()
     {
+        if (!Visible)
+        {
+            var loading = _showingCalculation;
+            BeginInitialFit();
+            if (loading && !_manuallySized)
+                _preferredSize.Y = MinimumExpandedSize.Y;
+        }
         Place();
         _layer.Show();
         QueuePlace();
+        if (ReadyForInitialFit())
+            QueueInitialFit();
+    }
+
+    internal void BeginInitialFit()
+    {
+        CancelInitialFit();
+        _resultReady = false;
+        _initialFitPending = !_manuallySized;
+        if (_initialFitPending)
+            _preferredSize = _defaultSize;
+    }
+
+    private bool DetailsAreReady() => !_showingCalculation && _details switch
+    {
+        Label label => !string.IsNullOrWhiteSpace(label.Text) && label.Text != CalculatingPlanText,
+        RichTextLabel rich => !string.IsNullOrWhiteSpace(rich.Text) && rich.Text != CalculatingPlanText,
+        _ => false
+    };
+
+    private bool ReadyForInitialFit() =>
+        _content?.Visible == true && _resultReady || _details.Visible && DetailsAreReady();
+
+    private void CancelInitialFit()
+    {
+        StopInitialFit();
+        _initialFitPending = false;
+    }
+
+    private void QueueInitialFit()
+    {
+        if (!_initialFitPending || !Visible || _minimized || !ReadyForInitialFit() || _cancelInitialFit is not null)
+            return;
+
+        var tree = _layer.GetTree();
+        // Let the containers apply the working width before measuring wrapped content.
+        var frames = 4;
+        tree.ProcessFrame += Fit;
+        _cancelInitialFit = () => tree.ProcessFrame -= Fit;
+
+        void Fit()
+        {
+            if (!Visible || _minimized || _manuallySized ||
+                !ReadyForInitialFit())
+            {
+                StopInitialFit();
+                return;
+            }
+
+            var viewport = _area.Size;
+            var maximum = new Vector2(Math.Min(MaximumInitialSize.X, viewport.X),
+                Math.Min(MaximumInitialSize.Y, viewport.Y));
+            if (--frames is 3 or 1)
+                return;
+            if (frames == 2)
+            {
+                var bar = _scroll.GetVScrollBar();
+                var scrollbarWidth = bar.Visible ? bar.GetCombinedMinimumSize().X + PanelPadding : 0;
+                var naturalWidth = _body.GetCombinedMinimumSize().X + 2 * PanelPadding + scrollbarWidth;
+                _preferredSize.X = Math.Min(maximum.X, Math.Max(_panel.Size.X, MathF.Ceiling(naturalWidth)));
+                Place();
+                return;
+            }
+
+            CancelInitialFit();
+            var content = _body.GetCombinedMinimumSize();
+            var minimum = ExpandedMinimum();
+            var chrome = _header.GetCombinedMinimumSize().Y + _column.GetThemeConstant("separation") + 2 * PanelPadding;
+            var horizontalBar = _scroll.GetHScrollBar();
+            if (horizontalBar.Visible)
+                chrome += horizontalBar.GetCombinedMinimumSize().Y;
+            _preferredSize = new Vector2(
+                Math.Min(maximum.X, Math.Max(minimum.X, _panel.Size.X)),
+                Math.Min(maximum.Y, Math.Max(minimum.Y, MathF.Ceiling(content.Y + chrome))));
+            Place();
+        }
+    }
+
+    private void StopInitialFit()
+    {
+        _cancelInitialFit?.Invoke();
+        _cancelInitialFit = null;
+    }
+
+    internal void ShowCalculating()
+    {
+        if (!_manuallySized)
+            _preferredSize.Y = MinimumExpandedSize.Y;
+        _showingCalculation = true;
+        SetCalculationPhase(CalculatingPlanText);
+        ShowDetails(CalculatingPlanText);
+        SetRefreshEnabled(false);
+        Show();
+    }
+
+    internal void SetCalculationPhase(string phase)
+    {
+        _title.TooltipText = $"{_title.Text}\n{phase}";
+        if (_showingCalculation)
+        {
+            SetDetailsText(phase);
+        }
+    }
+
+    internal void RunAfterOpeningFrame(Action work)
+    {
+        CancelOpening();
+        var tree = _layer.GetTree();
+        var openingFrame = true;
+        tree.ProcessFrame += Advance;
+        _cancelOpening = () => tree.ProcessFrame -= Advance;
+
+        void Advance()
+        {
+            // ProcessFrame precedes drawing. Let the first frame draw the opening status.
+            if (openingFrame)
+            {
+                openingFrame = false;
+                return;
+            }
+
+            CancelOpening();
+            work();
+        }
+    }
+
+    internal void CancelOpening()
+    {
+        _cancelOpening?.Invoke();
+        _cancelOpening = null;
     }
 
     public void Hide()
     {
+        CancelOpening();
+        CancelInitialFit();
         _dragging = false;
         _resizeEdges = ResizeEdge.None;
         if (!Visible)
@@ -292,9 +481,23 @@ internal sealed class AddonWindow
 
     public void SetDetails(string text)
     {
+        _showingCalculation = false;
+        _title.TooltipText = _title.Text;
+        ShowDetails(text);
+    }
+
+    private void ShowDetails(string text)
+    {
         _content?.Hide();
         _summary?.Hide();
         _details.Show();
+        SetDetailsText(text);
+        if (DetailsAreReady())
+            QueueInitialFit();
+    }
+
+    private void SetDetailsText(string text)
+    {
         switch (_details)
         {
             case Label label when label.Text != text:
@@ -306,14 +509,19 @@ internal sealed class AddonWindow
         }
     }
 
-    public void ShowContent()
+    public void ShowContent(bool resultReady = true)
     {
         if (_content is null)
             return;
 
+        _showingCalculation = false;
+        _resultReady = resultReady;
+        _title.TooltipText = resultReady ? _title.Text : $"{_title.Text}\nReading game data...";
         _details.Hide();
         _content.Show();
         _summary?.Show();
+        QueuePlace();
+        QueueInitialFit();
     }
 
     private void SetMinimized(bool minimized)
@@ -324,9 +532,10 @@ internal sealed class AddonWindow
         if (minimized)
         {
             _position = _panel.Position;
-            _minimizedPosition = _panel.Position;
+            IsManuallyDocked = false;
         }
         _minimized = minimized;
+        _layer.Layer = minimized ? _expandedLayer - 1 : _expandedLayer;
         _dragging = false;
         _resizeEdges = ResizeEdge.None;
         _panel.MouseDefaultCursorShape = Control.CursorShape.Arrow;
@@ -334,9 +543,13 @@ internal sealed class AddonWindow
         _minimize.TooltipText = minimized ? "Restore" : "Minimize";
         _scroll.Visible = !minimized;
         if (Visible)
+            MinimizationChanged?.Invoke(minimized);
+        if (Visible)
         {
             Place();
             QueuePlace();
+            if (!minimized && ReadyForInitialFit())
+                QueueInitialFit();
         }
     }
 
@@ -352,7 +565,11 @@ internal sealed class AddonWindow
             if (_dragging)
             {
                 if (_minimized)
-                    _minimizedPosition = _panel.Position + motion.Relative;
+                {
+                    IsManuallyDocked = true;
+                    _dockPosition = _panel.Position + motion.Relative;
+                    ViewportChanged?.Invoke();
+                }
                 else
                     _position = _panel.Position + motion.Relative;
                 Place();
@@ -383,6 +600,8 @@ internal sealed class AddonWindow
         if (_resizeEdges == ResizeEdge.None)
             return;
 
+        CancelInitialFit();
+        _manuallySized = true;
         var delta = _area.GetLocalMousePosition() - _resizePointer;
         var available = _area.Size;
         var minimum = ExpandedMinimum();
@@ -405,6 +624,7 @@ internal sealed class AddonWindow
             _preferredSize.Y = result.End - result.Start;
         }
         _position = position;
+        SizePreferences[_sizeProfile] = (_preferredSize, _widthCustomized, _manuallySized);
         Place();
         _panel.AcceptEvent();
     }
@@ -464,22 +684,28 @@ internal sealed class AddonWindow
             titleWidth += _title.GetThemeStylebox("normal").GetMinimumSize().X;
         var headerWidth = titleWidth + _close.GetCombinedMinimumSize().X + _minimize.GetCombinedMinimumSize().X +
             2 * _header.GetThemeConstant("separation");
-        var titleFitWidth = MathF.Ceiling(headerWidth) + 2 * PanelPadding + 8;
+        var titleFitWidth = MathF.Ceiling(headerWidth) + 2 * PanelPadding;
         var minimum = ExpandedMinimum();
-        var preferredWidth = _minimized ? Math.Max(MinimumExpandedSize.X, titleFitWidth) : _preferredSize.X;
+        var preferredWidth = _minimized ? DockSize.X : _preferredSize.X;
         if (!_minimized && _fitTitle && !_widthCustomized)
             preferredWidth = Math.Max(preferredWidth, titleFitWidth);
+        if (!_minimized && !_manuallySized)
+            preferredWidth = Math.Min(preferredWidth, MaximumInitialSize.X);
         var width = Math.Min(Math.Max(preferredWidth, minimum.X), available.X);
-        var height = _minimized ? _header.GetCombinedMinimumSize().Y + 2 * PanelPadding : Math.Max(_preferredSize.Y, minimum.Y);
+        var preferredHeight = _preferredSize.Y;
+        if (_initialFitPending && !_manuallySized && !ReadyForInitialFit())
+        {
+            var chrome = _header.GetCombinedMinimumSize().Y + _column.GetThemeConstant("separation") + 2 * PanelPadding;
+            preferredHeight = Math.Min(MaximumInitialSize.Y, MathF.Ceiling(chrome + _body.GetCombinedMinimumSize().Y));
+        }
+        var height = _minimized ? _header.GetCombinedMinimumSize().Y + 2 * PanelPadding : Math.Max(preferredHeight, minimum.Y);
         _panel.Size = new Vector2(width, Math.Min(height, available.Y));
         var remaining = available - _panel.Size;
-        var position = _minimized ? _minimizedPosition : _position ?? remaining / 2;
+        var position = _minimized ? _dockPosition ?? new Vector2(12, remaining.Y - 12) : _position ?? remaining / 2;
         _panel.Position = new Vector2(
             Math.Clamp(position.X, 0, Math.Max(0, remaining.X)),
             Math.Clamp(position.Y, 0, Math.Max(0, remaining.Y)));
-        if (_minimized)
-            _minimizedPosition = _panel.Position;
-        else if (_position.HasValue)
+        if (!_minimized && _position.HasValue)
             _position = _panel.Position;
     }
 

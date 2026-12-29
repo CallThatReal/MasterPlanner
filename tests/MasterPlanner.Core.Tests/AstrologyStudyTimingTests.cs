@@ -18,6 +18,7 @@ internal static class AstrologyStudyTimingTests
         (nameof(AstrologyTimingRejectsInvalidStatsAndHandlesReadySlots), AstrologyTimingRejectsInvalidStatsAndHandlesReadySlots),
         (nameof(AstrologyLevelProjectsEligibleUnlocks), AstrologyLevelProjectsEligibleUnlocks),
         (nameof(AstrologyLevelRanksByEffectiveRateAndKeepsNativeTies), AstrologyLevelRanksByEffectiveRateAndKeepsNativeTies),
+        (nameof(AstrologyLevelComparesWholeStudyFinishes), AstrologyLevelComparesWholeStudyFinishes),
         (nameof(AstrologyLevelIncludesFinalBoostedStudy), AstrologyLevelIncludesFinalBoostedStudy)
     ];
 
@@ -92,6 +93,19 @@ internal static class AstrologyStudyTimingTests
             Equal("first", route.Stages[0].Study.ActivityId);
             Equal((long)Math.Ceiling(target / 5d), route.Stages[0].Study.Actions);
         }
+    }
+
+    private static void AstrologyLevelComparesWholeStudyFinishes()
+    {
+        AstrologyLevelForecast.Method[] methods = [new("higher rate", 0, 6, 5, 4), new("one study", 0, 10, 9, 7)];
+        var ordinary = AstrologyLevelForecast.Calculate(methods, 0, 10, 100, 1000)!;
+        Equal(TimeSpan.FromSeconds(9), ordinary.Duration);
+        Equal(1, ordinary.Stages.Count);
+        Equal("one study", ordinary.Stages[0].Study.ActivityId);
+        var assisted = AstrologyLevelForecast.Calculate(methods, 0, 10, 100, 1000, equippedCharges: 1)!;
+        Equal(TimeSpan.FromSeconds(7), assisted.Duration);
+        Equal(1, assisted.Stages.Count);
+        Equal(true, assisted.Stages[0].Boosted);
     }
 
     private static void AstrologyLevelIncludesFinalBoostedStudy()

@@ -7,6 +7,11 @@ namespace MasterPlanner;
 
 internal static class PlanButtonLayout
 {
+    internal const string Ellipsis = "\u2026";
+
+    internal static bool NeedsEllipsis(int lineCount, float lineWidth, float usableWidth) =>
+        lineCount > 1 || lineCount == 1 && lineWidth > usableWidth;
+
     internal static bool TryReserve(RectangleF card, RectangleF objective, RectangleF percentage,
         SizeF button, out RectangleF overlay, out float textWidth)
     {

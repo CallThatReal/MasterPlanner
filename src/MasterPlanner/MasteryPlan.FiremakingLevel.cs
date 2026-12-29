@@ -91,7 +91,7 @@ internal sealed partial class MasteryPlan
         }).GetEnumerator();
         _firemakingLevelRequest = request;
         view.SetFindingBestMethod(_lastLevelInputs is null);
-        _window?.ShowContent();
+        _window?.ShowContent(resultReady: false);
         PlannerTree.ProcessFrame += PollFiremakingLevel;
     }
 
@@ -116,17 +116,18 @@ internal sealed partial class MasteryPlan
                 var costs = stats.CurrencyCost?.Values.Select(node => ArtisanRecipeReader.ReadCurrency(node.Value)).ToArray();
                 if (costs is not null && inputs.Any(input => input.Quantity > 0))
                 {
-                    var effective = new EffectiveArtisanRecipeStats(inputs, costs, [], interval, 1, 0, stats.PreservationChance?.Total?.Value, 0);
+                    var effective = FiremakingRecipeReader.ReadSupplies(skill, recipe, stats,
+                        new EffectiveArtisanRecipeStats(inputs, costs, [], interval, 1, 0, stats.PreservationChance?.Total?.Value, 0), request.Game);
                     var prerequisites = ArtisanRecipeReader.ReadRequirements(recipe, false)?.UnmetConditions ?? [];
                     var display = ArtisanRecipeReader.ReadRequirements(recipe, true)?.UnmetConditions ?? [];
                     request.Methods.Add(new(recipe.Id, recipe.Ingredients.Items[0].Item.Id, award, unlock, effective,
-                        [.. prerequisites, .. display]));
+                        [.. prerequisites, .. display]) { OrdinaryXp = award });
                 }
             }
             yield return null;
         }
         if (request.Methods.FirstOrDefault() is { } first)
-            foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
+            foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1) { SourceSkillId = "MelvorBase:Firemaking" }, model: request.Model,
                 additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
                 additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId)))
                 yield return step;
@@ -218,10 +219,33 @@ internal sealed partial class MasteryPlan
                 foreach (var method in methods)
                 {
                     inputs.Add((method.Id, method.Xp, method.UnlockXp, method.Stats.RawInterval, method.Stats.RawPreservation));
+                    if (method.Stats.FiremakingSupply is { } firemaking)
+                    {
+                        inputs.AddRange(firemaking.Charges);
+                        foreach (var phase in firemaking.Phases)
+                            inputs.Add((phase.Interval, phase.Preservation, phase.Doubling));
+                    }
+                    if (method.Stats.SmithingOptimization?.Firemaking is { } firemakingOptions)
+                    {
+                        inputs.Add((firemakingOptions.BaseInterval, firemakingOptions.Tick, firemakingOptions.Flat,
+                            firemakingOptions.Percent, firemakingOptions.Preservation, firemakingOptions.Doubling));
+                        inputs.AddRange(firemakingOptions.Options);
+                    }
                     if (method.TracksPreparationXp)
                     {
                         inputs.Add((method.Stats.Steps, method.Stats.RawStepSkipping, method.Stats.RawDoubling, method.SmithingSupply,
-                            method.Stats.RuneSupply, method.Stats.ConsumableTimingLimitation));
+                            method.Stats.RuneSupply, method.Stats.SmithingScarstone, method.Stats.ConsumableTimingLimitation));
+                        if (method.Stats.SmithingOptimization is { } smithingProfile)
+                        {
+                            inputs.AddRange(smithingProfile.Potions);
+                            inputs.Add(smithingProfile.Scarstone);
+                            inputs.AddRange(smithingProfile.Chisels);
+                            foreach (var tool in smithingProfile.Chisels) inputs.Add(snapshot.Inventory.GetItemQuantity(tool.SupplyId));
+                            foreach (var potion in smithingProfile.Potions)
+                                inputs.Add(snapshot.Inventory.GetItemQuantity(potion.Id));
+                            if (smithingProfile.Scarstone is not null)
+                                inputs.Add(snapshot.Inventory.GetItemQuantity(SmithingScarstoneSupply.ItemId));
+                        }
                         inputs.AddRange(method.Stats.Products ?? []);
                     }
                     inputs.AddRange(method.Stats.ItemCosts!);
@@ -229,6 +253,7 @@ internal sealed partial class MasteryPlan
                     inputs.AddRange(method.Prerequisites);
                     inputs.Add(method.Stats.Herblore);
                     inputs.Add(method.Stats.HerbloreSupply);
+                    inputs.Add(method.Stats.HerbloreCatalyst);
                     inputs.AddRange(method.ProducedGates);
                     if (request.UseBankedMaterials)
                         foreach (var cost in method.Stats.ItemCosts!)
@@ -238,6 +263,10 @@ internal sealed partial class MasteryPlan
                 }
                 inputs.AddRange(ProductionChainCalculator.CaptureInputs(snapshot,
                     methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)
+                        .Concat(methods.SelectMany(method => method.Stats.SmithingOptimization?.Potions ?? []).Select(option => option.Id))
+                        .Concat(methods.SelectMany(method => method.Stats.SmithingOptimization?.Chisels ?? []).Select(tool => tool.SupplyId))
+                        .Concat(methods.SelectMany(method => method.Stats.SmithingOptimization?.Firemaking?.Options ?? [])
+                            .Select(option => option.Charge.ItemId))
                         .Distinct(StringComparer.Ordinal).Select(item => new ProductionTarget(item, 1)).ToArray(), token));
                 var smithing = request.Objective.SmithingLevel.HasValue;
                 if (smithing)
@@ -313,17 +342,16 @@ internal sealed partial class MasteryPlan
         var targetLevel = (request.Objective.StepArtisanLevel ?? request.Objective.SmithingLevel ?? request.Objective.CookingLevel ?? request.Objective.FiremakingLevel)!.Value;
         var cooking = request.Objective.CookingLevel.HasValue;
         var rows = ProductionPlanLabels.LevelRouteRows(forecast.Steps.Select(step =>
-            (step.RecipeId, request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
+            (step.RecipeId, (cooking || request.Experience.Entity is CraftingEntity) && step.Actions == 0 ? "Preparation" : request.Objective.Recipes!.First(option => option.Id == step.RecipeId).DisplayName.Text,
                 (double)step.Actions, step.StartXp, step.EndXp)).ToArray(),
             request.Methods.Select(method => method.UnlockXp).OfType<double>().ToArray(),
             table.GetLevelFromXp, level, targetLevel, forecast.Steps.Select(step => step.Materials).ToArray());
         var smithing = request.Objective.SmithingLevel.HasValue;
+        var crafting = request.Experience.Entity is CraftingEntity;
         var selected = forecast.Steps.Select(step => step.RecipeId).ToHashSet(StringComparer.Ordinal);
         var methods = usesAnvil ? request.SmithingAnvilMethods : request.Methods;
         var notes = new List<string>();
-        if (smithing && methods.Any(method => selected.Contains(method.Id) && method.SmithingSupply is not null))
-            notes.Add("Equipped potion timing accounts for estimated use and depletion.");
-        foreach (var limitation in methods.Where(method => selected.Contains(method.Id) && method.Stats.ConsumableTimingLimitation is not null)
+        foreach (var limitation in methods.Where(method => !smithing && !crafting && selected.Contains(method.Id) && method.Stats.ConsumableTimingLimitation is not null)
             .GroupBy(method => method.Stats.ConsumableTimingLimitation))
         {
             var names = limitation.Select(method => request.Objective.Recipes!.First(recipe => recipe.Id == method.Id).DisplayName.Text);

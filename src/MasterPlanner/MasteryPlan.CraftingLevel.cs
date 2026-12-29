@@ -121,17 +121,24 @@ internal sealed partial class MasteryPlan
                     { ItemCosts: not null, CurrencyCosts: not null, Products: not null } stats &&
                 recipe.Products.FirstOrDefault()?.Item.Id is { } item)
             {
+                if (action.Entity is CraftingEntity craft)
+                    stats = EffectiveArtisanRecipeReader.ReadCraftingOptimization(request.Game, action, craft.Toolbelt, wrapper, stats);
+                else if (action.Entity is BeastcraftingEntity beast)
+                    stats = EffectiveArtisanRecipeReader.ReadCraftingOptimization(request.Game, action, beast.Toolbelt, wrapper, stats);
+                else if (action.Entity is FletchingEntity fletch)
+                    stats = EffectiveArtisanRecipeReader.ReadCraftingOptimization(request.Game, action, fletch.Toolbelt, wrapper, stats);
+                else if (action.Entity is RunecraftingEntity rune)
+                    stats = EffectiveArtisanRecipeReader.ReadRunecraftingOptimization(request.Game, action, rune.Toolbelt, wrapper, stats);
                 stats = supplies.WithCapturedQuantities(stats);
                 var supply = stats.SmithingSupply;
                 // Budget level inputs at the unassisted preservation rate. The equipped
                 // supply still contributes its finite step-speed bonus.
-                var ordinary = supply is null ? stats : stats with
+                var ordinary = supply is null || stats.SmithingOptimization?.Crafting == true || action.Entity is BeastcraftingEntity
+                    ? stats : stats with
                 {
                     RawPreservation = Math.Max(0, stats.RawPreservation.GetValueOrDefault() - supply.MaterialPreservationBonus),
                     RawDoubling = Math.Max(0, stats.RawDoubling.GetValueOrDefault() - supply.DoublingBonus)
                 };
-                if (ordinary.RuneSupply is { } runeSupply)
-                    ordinary = ordinary with { Products = [runeSupply.OrdinaryProduct] };
                 request.Methods.Add(new(recipe.Id, item, award, unlock, ordinary,
                     ArtisanRecipeReader.ReadRequirements(groups)?.UnmetConditions ?? [])
                     { StepArtisan = true, OrdinaryXp = award, SmithingSupply = supply });

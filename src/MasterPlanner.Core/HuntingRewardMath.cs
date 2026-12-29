@@ -34,6 +34,10 @@ internal sealed class HuntingRewardMath(HuntingRewards rewards, double surveyCha
             ? row.Chance == 1 ? Math.Max(1, Math.Floor(row.Quantity * (0.5 + level / 100d))) : 0
             : row.Chance * MeanRoundedQuantity(row.Quantity, level)));
 
+    internal double PrimaryItemValue(string itemId, int level) => rewards.Products.Where(row => row.ItemId == itemId)
+        .Sum(row => conservative ? row.Chance == 1 ? Math.Max(1, Math.Floor(row.Quantity * (0.5 + level / 100d))) : 0
+            : row.Chance * MeanRoundedQuantity(row.Quantity, level));
+
     internal double SurveyValue(HuntingRewardRates rates, bool depleted = false)
     {
         if (conservative)

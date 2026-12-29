@@ -39,12 +39,12 @@ public static partial class ProductionChainCalculator
             if (fallback.End >= target && (best.End < target || Better(fallback.Plan, best.Plan)))
                 best = fallback;
         }
-        if (best.End < target)
-            return null;
         var banked = useBank ? new Scenario(request, catalog, false, cancellationToken: token, bankedOnly: true,
             huntingScratch: huntingScratch)
             .HuntingBankedLevel(methods, current, target, token) : null;
-        return new(best.Plan, best.Stages, Math.Min(target, banked?.EndXp ?? current)) { BankedRoute = banked };
+        var bankedXp = Math.Min(target, banked?.EndXp ?? current);
+        var incumbent = best.End >= target ? new HuntingLevelPlan(best.Plan, best.Stages, bankedXp) { BankedRoute = banked } : null;
+        return OptimizeHuntingLevel(request, methods, current, target, useBank, incumbent, bankedXp, banked, token);
     }
 
     private static bool Better(ProductionChainNode candidate, ProductionChainNode incumbent)
@@ -67,9 +67,9 @@ public static partial class ProductionChainCalculator
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal HuntingLevelBankedRoute HuntingBankedLevel(IReadOnlyList<HuntingLevelMethod> methods, double current, double target,
-            CancellationToken token)
+            CancellationToken token, Allocations? opening = null)
         {
-            var (_, stages, end) = HuntingLevel(methods, current, target, true, token);
+            var (_, stages, end) = HuntingLevel(methods, current, target, true, token, opening);
             return new(stages, end);
         }
 
@@ -98,15 +98,16 @@ public static partial class ProductionChainCalculator
         }
 
         internal (ProductionChainNode Plan, List<HuntingLevelStage> Stages, double End) HuntingLevel(
-            IReadOnlyList<HuntingLevelMethod> methods, double current, double target, bool onlyBank, CancellationToken token)
+            IReadOnlyList<HuntingLevelMethod> methods, double current, double target, bool onlyBank, CancellationToken token, Allocations? opening = null)
         {
-            _allocations = Allocations.Empty;
+            _allocations = opening ?? Allocations.Empty;
             var stages = new List<HuntingLevelStage>();
             var materials = new List<ProductionChainNode>();
             var journals = new Dictionary<string, HuntingProgressionForecaster.Forecast>(StringComparer.Ordinal);
             var prep = TimeSpan.Zero;
             var hunting = TimeSpan.Zero;
             var partial = false;
+            var trackPreparation = !onlyBank && TracksHuntingPreparation;
             var boundaries = Progression.Boundaries(methods.Select(method => (double?)method.UnlockXp), current, target)
                 .Append(target).ToArray();
             var confidenceRisk = (request.Model == CalculationModel.Expected ? .05 : .01) / (2 * boundaries.Length);
@@ -151,7 +152,13 @@ public static partial class ProductionChainCalculator
                 if (best is not { } winner || chosen is null)
                     break;
                 var next = winner.Forecast;
-                var end = current + next.SkillXp;
+                var end = current + next.SkillXp + Math.Max(0, winner.After.HuntingXp - start.HuntingXp);
+                if (trackPreparation)
+                {
+                    var progress = _allocations.HuntingJournals ?? System.Collections.Immutable.ImmutableDictionary<string, HuntingPreparationProgress>.Empty;
+                    _allocations = _allocations with { HuntingJournals = progress.SetItem(chosen.Activity.ActivityId,
+                        new(0, next.JournalXp, next.Discovered)) };
+                }
                 stages.Add(new(chosen.Name, current, end, next.Hunts, winner.Hunting, winner.Prep) { Materials = winner.Materials });
                 journals[chosen.Activity.ActivityId] = next;
                 current = end;
@@ -164,10 +171,13 @@ public static partial class ProductionChainCalculator
 
                 HuntingAttempt? Evaluate(HuntingLevelMethod method, double needed)
                 {
+                    OptionalCookingWork?.Visit();
                     _allocations = start;
                     if (method.Activity.Cycle is not HuntingCycle { Journal: { } journal } cycle)
                         return null;
-                    if (journals.TryGetValue(method.Activity.ActivityId, out var previous))
+                    cycle = RemainingHuntingEquipment(AdvanceHuntingJournal(cycle, method.Activity.ActivityId, start));
+                    journal = cycle.Journal!;
+                    if (journals.TryGetValue(method.Activity.ActivityId, out var previous) && previous.JournalXp >= journal.Experience)
                     {
                         var reached = journal.FutureLevels.LastOrDefault(level => level.Experience <= previous.JournalXp);
                         if (reached is not null)
@@ -175,6 +185,9 @@ public static partial class ProductionChainCalculator
                             {
                                 JournalLevel = reached.Level, TrackingSteps = reached.Steps, TrackingInterval = reached.TrackingInterval,
                                 TrappingInterval = reached.TrappingInterval, RawTrappingSuccessChance = reached.TrappingChance,
+                                RawFreshTrappingChance = reached.RawFreshTrappingChance,
+                                Rewards = cycle.Rewards is { } rewards && reached.Rewards is { } rates
+                                    ? rewards with { Current = rates, RawRareChance = rates.RawRareChance } : cycle.Rewards,
                                 Bait = cycle.Bait is { } bait && reached.BaitedInterval is { } interval
                                     ? bait with { BaitedInterval = interval } : cycle.Bait
                             };
@@ -182,24 +195,30 @@ public static partial class ProductionChainCalculator
                             FutureLevels = journal.FutureLevels.Where(level => level.Experience > previous.JournalXp).ToArray() };
                         cycle = cycle with { IsDiscovered = previous.Discovered };
                     }
-                    if (HuntingProgressionForecaster.Calculate(cycle, journal, long.MaxValue, 0, false,
-                            requireBait: cycle.Bait is not null, cancellationToken: token,
-                            skillXpTarget: needed, baseAward: method.Award) is not { } result ||
-                        !double.IsFinite(result.Milliseconds) || result.Milliseconds < 0 ||
-                        result.Milliseconds >= TimeSpan.MaxValue.TotalMilliseconds || result.Attempts >= long.MaxValue)
+                    if (Forecast(cycle, journal, needed) is not { } result)
                         return null;
+                    ReserveHuntingEquipment(result.FiniteSpent);
                     Resolution? trapSupply = null;
-                    if (cycle.TrapItemId is { } trap)
+                    Resolution? baitSupply = null;
+                    decimal trapQuantity = 0;
+                    decimal baitQuantity = 0;
+                    if (cycle.TrapItemId is not null && cycle.RawTrapPreservation is not (>= 0 and <= 1))
+                        return null;
+                    _procurementCreditSkill = trackPreparation ? "MelvorBase:Hunting" : null;
+                    try
                     {
-                        if (cycle.RawTrapPreservation is not (>= 0 and <= 1 and var preserve))
-                            return null;
-                        var quantity = Math.Max(1m, decimal.Ceiling((decimal)result.Attempts *
-                            (request.UsesFullInputCosts ? 1m : 1m - (decimal)preserve)));
-                        trapSupply = ResolveHuntingLevelSupply(trap, quantity, confidenceRisk);
+                        if (cycle.TrapItemId is { } trap)
+                        {
+                            trapQuantity = TrapQuantity(result);
+                            trapSupply = ResolveHuntingLevelSupply(trap, trapQuantity, confidenceRisk);
+                        }
+                        if (cycle.Bait is { } selectedBait)
+                        {
+                            baitQuantity = (decimal)Math.Ceiling(result.Attempts);
+                            baitSupply = ResolveHuntingLevelSupply(selectedBait.ItemId, baitQuantity, confidenceRisk);
+                        }
                     }
-                    var baitSupply = cycle.Bait is { } selectedBait
-                        ? ResolveHuntingLevelSupply(selectedBait.ItemId, (decimal)Math.Ceiling(result.Attempts), confidenceRisk)
-                        : null;
+                    finally { _procurementCreditSkill = null; }
                     var partialSupply = Incomplete(trapSupply) || Incomplete(baitSupply);
                     if (trapSupply?.RequiresUnlock == true || baitSupply?.RequiresUnlock == true || onlyBank && partialSupply)
                         return null;
@@ -210,6 +229,41 @@ public static partial class ProductionChainCalculator
                         (null, { } baitResult) => [baitResult.Node],
                         _ => []
                     };
+                    var earned = _allocations.HuntingXp - start.HuntingXp;
+                    if (trackPreparation && earned > 0 && !partialSupply)
+                    {
+                        // Preparation precedes production. Release its provisional equipment reservation
+                        // and forecast the remaining XP from the actual animal-specific journal checkpoint.
+                        if (result.FiniteSpent is { } reserved)
+                            foreach (var entry in reserved)
+                                _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Key,
+                                    _allocations.EquippedSupplies.GetValueOrDefault(entry.Key) - entry.Value) };
+                        var advanced = RemainingHuntingEquipment(AdvanceHuntingJournal((HuntingCycle)method.Activity.Cycle!,
+                            method.Activity.ActivityId, _allocations));
+                        var remaining = needed - earned;
+                        var recalculated = remaining <= 0
+                            ? new HuntingProgressionForecaster.Forecast(0, 0, 0) { JournalXp = advanced.Journal!.Experience,
+                                Discovered = advanced.IsDiscovered == true }
+                            : Forecast(advanced, advanced.Journal!, remaining);
+                        if (recalculated is not { } actual)
+                            return null;
+                        var trapsUsed = cycle.TrapItemId is not null && actual.Hunts > 0 ? TrapQuantity(actual) : 0;
+                        var baitUsed = cycle.Bait is not null ? (decimal)Math.Ceiling(actual.Attempts) : 0;
+                        if (trapsUsed > trapQuantity || baitUsed > baitQuantity)
+                            return null;
+                        // The funded preparation remains timed. Unused supplies are available for later stages.
+                        if (cycle.TrapItemId is { } trapId)
+                            CreditSurplus(new(ProductionMaterialKind.Item, trapId), trapQuantity - trapsUsed, ResourceCredit.ReturnedInput, []);
+                        if (cycle.Bait is { } bait)
+                            CreditSurplus(new(ProductionMaterialKind.Item, bait.ItemId), baitQuantity - baitUsed, ResourceCredit.ReturnedInput, []);
+                        ReserveHuntingEquipment(actual.FiniteSpent);
+                        cycle = advanced;
+                        result = actual;
+                    }
+                    else if (partialSupply && earned > 0)
+                        _allocations = _allocations with { HuntingXp = start.HuntingXp, HuntingJournals = start.HuntingJournals };
+                    if (cycle.FiniteEquipment is { } finite && result.FiniteSpent is { } spent)
+                        children = [.. children, .. HuntingEquipmentNodes(finite, spent)];
                     if (HasUnavailableSupply(children))
                         return null;
                     var prepTicks = (trapSupply is null ? 0 : KnownPreparationTicks(trapSupply.Node)) +
@@ -218,6 +272,19 @@ public static partial class ProductionChainCalculator
                     if (prepTicks > long.MaxValue - time.Ticks)
                         return null;
                     return new(time, TimeSpan.FromTicks((long)prepTicks), partialSupply, children, _allocations, result);
+
+                    decimal TrapQuantity(HuntingProgressionForecaster.Forecast forecast) =>
+                        Math.Max(1m, decimal.Ceiling((decimal)forecast.Attempts *
+                            (request.UsesFullInputCosts ? 1m : 1m - (decimal)cycle.RawTrapPreservation!.Value)));
+
+                    HuntingProgressionForecaster.Forecast? Forecast(HuntingCycle setup, HuntingJournalForecast state, double goal)
+                    {
+                        var forecast = HuntingProgressionForecaster.Calculate(setup, state, long.MaxValue, 0, false,
+                            requireBait: setup.Bait is not null, cancellationToken: token, skillXpTarget: goal,
+                            baseAward: method.Award, noPreservation: request.UsesFullInputCosts);
+                        return forecast is { } row && double.IsFinite(row.Milliseconds) && row.Milliseconds >= 0 &&
+                            row.Milliseconds < TimeSpan.MaxValue.TotalMilliseconds && row.Attempts < long.MaxValue ? row : null;
+                    }
 
                     static bool Incomplete(Resolution? supply) =>
                         supply is not null && (!supply.IsResolved || HasUntimedPreparation(supply.Node));
