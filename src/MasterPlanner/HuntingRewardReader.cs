@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
@@ -27,7 +28,7 @@ internal static class HuntingRewardReader
         .Any(group => group.Conditions.Any(condition => condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
 
     internal static HuntingCycle Read(ActiveHuntingAnimal animal, HuntingCycle cycle, Item? desiredTrap, bool trapless,
-        out string? scopeIssue)
+        out string? scopeIssue, Game? game = null)
     {
         scopeIssue = null;
         if (cycle.Limitation is not null)
@@ -55,21 +56,12 @@ internal static class HuntingRewardReader
         var rates = new HuntingRewardRates(cycle.JournalLevel.Value, doubling.Fresh, hasRareSpecies ? observed : 0);
         var productRows = products.Select(node => Row(node.Value)).ToArray();
         var findingRows = findings.Select(node => Row(node.Value)).ToArray();
-        var slot = animal.Component.Entity is HuntingEntity skill
+        var slots = animal.Component.Entity is HuntingEntity skill
             ? EffectiveArtisanRecipeReader.ReadConsumableSlots(skill.Toolbelt)
-                .FirstOrDefault(candidate => candidate.Equipped?.Item.Id == "MelvorBase:HuntingPotionP1A") : null;
-        var potion = slot is null ? null : ReadPotion(slot);
-        if (slot is not null && potion is null)
-            return Unavailable("Hunting Potion P1-A depletion could not be reconciled with native reward modifiers.");
-        return cycle with
-        {
-            Rewards = new HuntingRewards(productRows, findingRows, rates, doubling.Failure)
-            {
-                HasRareSpecies = hasRareSpecies, RawRareChance = rawRare, RareBaseChance = baseRare, Potion = potion
-            }
-        };
-
-        HuntingPotionSupply? ReadPotion(IActiveToolbeltSlot active)
+                .Where(candidate => candidate.Equipped?.Item.Id is { } id && Effects(id) is not null).ToArray() : [];
+        var supplies = new List<HuntingFiniteSupply>();
+        var effects = new List<(double Quantity, double Chance, double Reattempt, double Doubling, double Rare)>();
+        foreach (var active in slots)
         {
             if (active is not ActiveToolbeltSlot slot || animal.Component.Entity is not HuntingEntity hunting ||
                 slot.Equipped is not { Item: { } item, Toolbelt.ConsumesOn: [GainExperienceTrigger trigger] } ||
@@ -77,18 +69,40 @@ internal static class HuntingRewardReader
                 trigger.Conditions?.AreMet == false || trigger.Chance is not (null or 1) ||
                 trigger.MinQuantity is not null || trigger.MaxQuantity is not null ||
                 slot.Stats?.PreservationChance?.Total?.Value is not (>= 0 and <= 1 and var preservation) ||
-                !HuntingSetupReader.TryReadTotal(stats.FlatProductQuantity, out var flatQuantity) || flatQuantity is not { } flat ||
-                !HuntingSetupReader.TryReadTotal(stats.PercentProductQuantity, out var percentQuantity) || percentQuantity is not { } percent ||
-                stats.PercentProductQuantity?.Sources?.Value is not { } sources)
-                return null;
-            var contribution = sources.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value);
-            if (!Near(contribution, .06) ||
-                Depleted(animal.Animal.Products, productRows) is not { } ordinary ||
-                Depleted(animal.Animal.SurveyingProducts, findingRows) is not { } ordinaryFindings)
-                return null;
-            return new(item.Id, slot.Quantity, preservation, ordinary, ordinaryFindings);
+                Effects(item.Id) is not { } effect)
+                return Unavailable("Hunting consumable depletion could not be reconciled with native equipment.");
+            if ((effect.Quantity != 0 && !Near(effect.Quantity, stats.PercentProductQuantity?.Sources?.Value?.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value) ?? 0)) ||
+                (effect.Chance != 0 && !Near(effect.Chance, stats.FlatTrappingSuccessChance?.Sources?.Value?.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value) ?? 0)) ||
+                (effect.Reattempt != 0 && !Near(effect.Reattempt, stats.TrappingReattemptChance?.Sources?.Value?.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value) ?? 0)) ||
+                (effect.Doubling != 0 && !Near(effect.Doubling, stats.DoublingChance?.Sources?.Value?.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value) ?? 0)) ||
+                (effect.Rare != 0 && !Near(effect.Rare, stats.IncreasedRareSpeciesChance?.Sources?.Value?.Where(source => ReferenceEquals(source.Source, item)).Sum(source => source.Value) ?? 0)))
+                return Unavailable("Hunting consumable modifier sources could not be verified.");
+            supplies.Add(new(item.Id, slot.Quantity, preservation));
+            effects.Add(effect);
+        }
+        HuntingFiniteProfile? finite = null;
+        if (supplies.Count > 0)
+        {
+            if (supplies.Count > 3 || supplies.Select(supply => supply.ItemId).Distinct().Count() != supplies.Count ||
+                cycle.RawFreshTrappingChance is not { } rawChance || cycle.RawTrappingSuccessChance is not { } observedChance ||
+                !Near(Math.Clamp(rawChance, 0, 1), observedChance) ||
+                !HuntingSetupReader.TryReadTotal(stats.FlatProductQuantity, out var flatQuantity) || flatQuantity is not { } quantityFlat ||
+                !HuntingSetupReader.TryReadTotal(stats.PercentProductQuantity, out var percentQuantity) || percentQuantity is not { } quantityPercent)
+                return Unavailable("Hunting consumable reward quantities are unavailable.");
+            var phases = new List<HuntingFinitePhase>();
+            for (var mask = 0; mask < 1 << supplies.Count; mask++)
+            {
+                var removed = effects.Where((_, index) => (mask & (1 << index)) == 0).ToArray();
+                var quantity = quantityPercent - removed.Sum(effect => effect.Quantity);
+                if (Rebuild(animal.Animal.Products, productRows, quantity) is not { } ordinary ||
+                    Rebuild(animal.Animal.SurveyingProducts, findingRows, quantity) is not { } ordinaryFindings)
+                    return Unavailable("Hunting consumable quantities do not match native reward modifiers.");
+                phases.Add(new(-removed.Sum(effect => effect.Chance), -removed.Sum(effect => effect.Reattempt),
+                    -removed.Sum(effect => effect.Doubling), -baseRare * removed.Sum(effect => effect.Rare), ordinary, ordinaryFindings));
+            }
+            finite = new(supplies, phases);
 
-            GatheringReward[]? Depleted(IReadOnlyList<ItemQuantityChance> basis, GatheringReward[] effective)
+            GatheringReward[]? Rebuild(IReadOnlyList<ItemQuantityChance> basis, GatheringReward[] effective, double percent)
             {
                 if (basis.Count != effective.Length)
                     return null;
@@ -97,8 +111,8 @@ internal static class HuntingRewardReader
                 {
                     var row = effective[index];
                     var native = basis[index];
-                    var boosted = Math.Max(1, Math.Truncate((native.Quantity + flat) * (1 + percent)));
-                    var ordinaryQuantity = Math.Max(1, Math.Truncate((native.Quantity + flat) * (1 + (percent - contribution))));
+                    var boosted = Math.Max(1, Math.Truncate((native.Quantity + quantityFlat) * (1 + quantityPercent)));
+                    var ordinaryQuantity = Math.Max(1, Math.Truncate((native.Quantity + quantityFlat) * (1 + percent)));
                     if (row.ItemId != native.Item.Id || row.Quantity != boosted || ordinaryQuantity > int.MaxValue)
                         return null;
                     result[index] = row with { Quantity = (int)ordinaryQuantity };
@@ -106,12 +120,82 @@ internal static class HuntingRewardReader
                 return result;
             }
         }
+        HuntingOptimizationProfile? optimization = null;
+        if (game is not null && animal.Component.Entity is HuntingEntity owner &&
+            game.Data.GetDataRegistryOutput<Item>() is { } items &&
+            HuntingSetupReader.TryReadTotal(stats.FlatProductQuantity, out var flatTotal) && flatTotal is { } flatQty &&
+            HuntingSetupReader.TryReadTotal(stats.PercentProductQuantity, out var percentTotal) && percentTotal is { } percentQty &&
+            cycle.RawFreshTrappingChance is { } rawFresh && cycle.RawTrappingSuccessChance is { } fresh &&
+            Near(Math.Clamp(rawFresh, 0, 1), fresh))
+        {
+            var available = owner.Toolbelt.Config.ToolbeltSlots.Select(definition =>
+                owner.Toolbelt.TryGetActiveSlot(definition, out var slot) ? slot : null).OfType<ActiveToolbeltSlot>()
+                .Where(slot => slot.Slot.UnlockRequirements?.AreMet != false &&
+                    (slot.Equipped is null || ProductionChainCalculator.HuntingSupplyIds.Contains(slot.Equipped.Item.Id))).ToArray();
+            var options = new List<HuntingFiniteSupply>();
+            foreach (var id in ProductionChainCalculator.HuntingSupplyIds)
+            {
+                if (!items.TryGetObjectById(id, out var item) || !item.Capabilities.TryGet<ToolbeltCapability>(out var gear) ||
+                    !gear.CanEquipQuantity || gear.Requirements?.AreMet == false || gear.FitsInSlot?.Id != ProductionChainCalculator.HuntingSlot(id) ||
+                    owner.Toolbelt.TryGetSetBonusesForItem(item, out var sets) && sets.Count > 0 ||
+                    gear.ConsumesOn is not [GainExperienceTrigger trigger] || !ReferenceEquals(trigger.Component, owner.Experience) ||
+                    trigger.Chance is not (null or 1) || trigger.MinQuantity is not null || trigger.MaxQuantity is not null ||
+                    trigger.Conditions?.AreMet == false || !trigger.Enabled)
+                    continue;
+                var slot = available.FirstOrDefault(row => row.Equipped?.Item.Id == id) ??
+                    available.FirstOrDefault(row => row.Slot.FitsType.Id == gear.FitsInSlot?.Id);
+                if (slot is null || slot.Slot.FitsType.Id != ProductionChainCalculator.HuntingSlot(id) ||
+                    (slot.Stats?.PreservationChance?.Total?.Value ?? 0) is not (>= 0 and <= 1 and var preserve))
+                    continue;
+                var effect = ProductionChainCalculator.HuntingEffect(id);
+                var expected = new (string Name, double Value)[]
+                {
+                    ("PercentProductQuantity", effect.Quantity), ("FlatTrappingSuccessChance", effect.Chance),
+                    ("TrappingReattemptChance", effect.Reattempt), ("DoublingChance", effect.Doubling),
+                    ("IncreasedRareSpeciesChance", effect.Rare)
+                }.Where(entry => entry.Value != 0).ToArray();
+                if (gear.Bonuses is not { Global.Count: 0, CombatEffect.Count: 0 } bonuses ||
+                    bonuses.Component.Count != expected.Length || !expected.All(entry => bonuses.Component.Count(modifier =>
+                        modifier.Stat.Name == entry.Name && Near(modifier.Value, entry.Value) &&
+                        modifier.Condition is null && modifier.Scaling is null && modifier.FromContext is null &&
+                        modifier.LocalContext is HuntingActionModifierContext scope &&
+                        ReferenceEquals(scope.Component, animal.Component) && scope.Item is null && scope.Animal is null &&
+                        scope.Location is null && scope.TrapType is null && scope.Tool is null) == 1))
+                    continue;
+                options.Add(new(id, slot.Equipped?.Item.Id == id ? slot.Quantity : 0, preserve));
+            }
+            bool Matches(IReadOnlyList<ItemQuantityChance> basis, GatheringReward[] rows) => basis.Count == rows.Length &&
+                basis.Zip(rows).All(pair => pair.First.Item.Id == pair.Second.ItemId &&
+                    Math.Max(1, Math.Truncate((pair.First.Quantity + flatQty) * (1 + percentQty))) == pair.Second.Quantity);
+            if (options.Count > 0 && supplies.All(supply => options.Any(option => option.ItemId == supply.ItemId)) &&
+                Matches(animal.Animal.Products, productRows) && Matches(animal.Animal.SurveyingProducts, findingRows))
+                optimization = new(options, flatQty, percentQty - effects.Sum(effect => effect.Quantity),
+                    animal.Animal.Products.Zip(productRows).Select(pair => pair.Second with { Quantity = pair.First.Quantity }).ToArray(),
+                    animal.Animal.SurveyingProducts.Zip(findingRows).Select(pair => pair.Second with { Quantity = pair.First.Quantity }).ToArray());
+        }
+        return cycle with
+        {
+            Optimization = optimization,
+            FiniteEquipment = finite,
+            Rewards = new HuntingRewards(productRows, findingRows, rates with { RawRareChance = rawRare }, doubling.Failure)
+            {
+                HasRareSpecies = hasRareSpecies, RawRareChance = rawRare, RareBaseChance = baseRare
+            }
+        };
 
-        HuntingCycle Unavailable(string reason) => cycle with { RewardLimitation = reason };
+        HuntingCycle Unavailable(string reason) => HasFiniteEquipment(animal)
+            ? cycle with { RewardLimitation = reason, Limitation = reason } : cycle with { RewardLimitation = reason };
         static GatheringReward Row(ItemQuantityChance product) => new(product.Item.Id, GatheringRewardCadence.OnCompletion,
             product.Quantity, product.Chance,
             product.Item.SellsFor is { Quantity: > 0, Currency.Id: "MelvorBase:GoldPieces" } sale ? sale.Quantity : 0);
     }
+
+    internal static bool HasFiniteEquipment(ActiveHuntingAnimal animal) =>
+        animal.Component.Entity is HuntingEntity skill && EffectiveArtisanRecipeReader.ReadConsumableSlots(skill.Toolbelt)
+            .Any(slot => slot.Equipped?.Item.Id is { } id && Effects(id) is not null);
+
+    private static (double Quantity, double Chance, double Reattempt, double Doubling, double Rare)? Effects(string id) =>
+        ProductionChainCalculator.HuntingSupplyIds.Contains(id) ? ProductionChainCalculator.HuntingEffect(id) : null;
 
     private static (double Fresh, double Failure)? ReadDoubling(ActiveHuntingAnimal animal, Item? desiredTrap, bool trapless,
         out string? scopeIssue)

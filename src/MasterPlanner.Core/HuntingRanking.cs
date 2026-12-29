@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 namespace MasterPlanner.Core;
@@ -18,6 +19,14 @@ public static class HuntingRanking
     public static Result? FindBest(IEnumerable<Candidate> candidates, ProductionInventory inventory, long remaining,
         CancellationToken cancellationToken, ProductionPlanRequest? acquisition, bool countGoldValue = true)
     {
+        var captured = candidates.ToArray();
+        return ProductionChainCalculator.OptimizeHuntingRanking(captured, inventory, remaining, cancellationToken, acquisition, countGoldValue);
+    }
+
+    internal static Result? FindBestCore(IEnumerable<Candidate> candidates, ProductionInventory inventory, long remaining,
+        CancellationToken cancellationToken, ProductionPlanRequest? acquisition, bool countGoldValue,
+        Func<Candidate, GatheringObjectiveTarget, ProductionChainNode>? calculate = null)
+    {
         Result? best = null;
         var huntingScratch = acquisition is null ? null : ProductionChainCalculator.NewHuntingScratch();
         foreach (var candidate in candidates)
@@ -30,8 +39,8 @@ public static class HuntingRanking
                 continue;
             var target = new GatheringObjectiveTarget(skill, activity.ActivityId, remaining)
                 { CountGoldValue = countGoldValue, BudgetSelectedHuntingBait = candidate.UseBait };
-            var estimate = ProductionChainCalculator.CalculatePreparedHunting(target, activity, inventory, acquisition,
-                cancellationToken, huntingScratch);
+            var estimate = calculate is null ? ProductionChainCalculator.CalculatePreparedHuntingCore(target, activity, inventory, acquisition,
+                cancellationToken, huntingScratch) : calculate(candidate, target);
             if (estimate.TotalDuration is not { } duration || estimate.IsAcquisitionBlocked)
                 continue;
             // Enumeration order is native configuration order. Keep the first exact tie.

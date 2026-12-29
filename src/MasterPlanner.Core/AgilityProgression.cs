@@ -23,11 +23,28 @@ public sealed record AgilityTechniqueTiming(string TrackId, AgilityTimingModifie
 public sealed record AgilityProgressionObstacle(
     AgilityObstacleStep Native, string? TechniqueId, double Difficulty, double BaseInterval,
     double BaseRetry, double BaseSkip, double? BaseTrapSuccess, double TrapCap, double BaseIntervalPercent,
-    IReadOnlyList<AgilityTechniqueTiming> Bonuses, double FlatInterval = 0);
+    IReadOnlyList<AgilityTechniqueTiming> Bonuses, double FlatInterval = 0)
+{
+    public double? DamageBasis { get; init; }
+    public double? DamagePercent { get; init; }
+    public double? RawDamageAvoidance { get; init; }
+    public AgilityMarkPlacement? MarkPlacement { get; init; }
+}
+public sealed record AgilityMarkPlacement(int JumpingLevel, double NativeDifficulty, long? NativeQuantity,
+    long? EligibleQuantity, long? IneligibleQuantity);
+public sealed record AgilitySupplyOption(AgilityFiniteCharge Effect, ThievingTraining.Food? Food = null);
+public sealed record AgilitySupplyProfile(IReadOnlyList<AgilityFiniteCharge> Charges, ThievingTraining.Food Food,
+    AgilityFiniteCharge? FoodModifiers, double XpPercent)
+{
+    public IReadOnlyList<AgilitySupplyOption> Options { get; init; } = [];
+    public IReadOnlyList<double> UtilityPreservations { get; init; } = [];
+}
+
 public sealed record AgilityArenaEntryCost(AgilityEntryCost Cost, double? Preservation);
 public sealed record AgilityProgressionPath(string Id, IReadOnlyList<AgilityProgressionTrack> Tracks,
     IReadOnlyList<AgilityProgressionObstacle> Obstacles, IReadOnlyList<IReadOnlyList<AgilityProgressionGate>> Requirements)
 {
+    public AgilitySupplyProfile? Supplies { get; init; }
     public AgilityArenaEntryCost? ArenaEntry { get; init; }
     public bool UseDestinationSkip { get; init; }
     public double? TickInterval { get; init; }
@@ -39,17 +56,21 @@ public sealed record AgilityProgressionBatch(long Completions, TimeSpan Expected
     public string? PathId { get; init; }
     public bool GuaranteedSuccess { get; init; }
     public AgilityTicketPhase? TicketPhase { get; init; }
+    public IReadOnlyList<AgilityTicketPhase>? FiniteTicketPhases { get; init; }
     public double EntryCompletionChance { get; init; }
     public double FreshCompletionMilliseconds { get; init; }
     public IReadOnlyDictionary<string, int>? StartLevels { get; init; }
     public IReadOnlyDictionary<string, int>? EndLevels { get; init; }
     public bool CanDealDamage { get; init; }
+    public IReadOnlyDictionary<string, int>? TechniqueMilestone { get; init; }
 }
 public sealed record AgilityProgressionForecast(TimeSpan? ExpectedDuration, IReadOnlyList<AgilityProgressionBatch> Batches,
     IReadOnlyDictionary<string, double> Experience, string? Limitation)
 {
     public bool GuaranteesObstacleSuccess => ExpectedDuration.HasValue && Batches.Count > 0 &&
         Batches.All(batch => batch.GuaranteedSuccess);
+    public AgilitySupplyResult? Supplies { get; init; }
+    public TimeSpan? PreparationDuration { get; init; }
     public AgilityTicketBudget? ArenaTickets { get; init; }
     public long? EstimatedArenaTicketRequirement => ArenaTickets?.Required;
 }
@@ -59,10 +80,13 @@ public sealed record AgilitySuccessLevel(string TechniqueId, int Current, int Re
 public sealed record AgilitySuccessRequirements(AgilitySuccessStatus Status, IReadOnlyList<AgilitySuccessLevel> Levels,
     double? TrapCap = null);
 
-public static class AgilityProgression
+public static partial class AgilityProgression
 {
     private sealed record State(Dictionary<string, double> Xp, Dictionary<string, int> Levels,
-        long Ticks = 0, State? Previous = null, AgilityProgressionBatch? Batch = null);
+        long Ticks = 0, State? Previous = null, AgilityProgressionBatch? Batch = null)
+    {
+        public AgilitySupplyResult? Supplies { get; init; }
+    }
 
     public static AgilityProgressionForecast Forecast(AgilityProgressionPath path, IReadOnlyDictionary<string, int> targets,
         bool guaranteedOnly = false, CancellationToken token = default)
@@ -226,6 +250,12 @@ public static class AgilityProgression
                         continue;
                     }
                     var key = string.Join(",", basis.Select(track => projected.Xp[track.Id].ToString("R", CultureInfo.InvariantCulture)));
+                    if (projected.Supplies is { Balance: var balance })
+                        key += ";" + string.Join(",", balance.Doses.Append(balance.Hp).Append(balance.FoodStock)
+                            .Select(value => value.ToString("R", CultureInfo.InvariantCulture))) + ";" + balance.Lethal;
+                    if (projected.Supplies is { } projectedSupplies)
+                        key += ";" + string.Join(",", projectedSupplies.Materials.Select(row =>
+                            row.RequiredQuantity?.ToString(CultureInfo.InvariantCulture) ?? "?"));
                     if (visited.TryGetValue(key, out var earlier) && earlier <= projected.Ticks ||
                         next.TryGetValue(key, out var competing) && competing.Ticks <= projected.Ticks)
                         continue;
@@ -342,7 +372,8 @@ public static class AgilityProgression
         return new(xp, levels);
     }
 
-    private static State? Advance(AgilityProgressionPath path, State state, bool guaranteedOnly)
+    private static State? Advance(AgilityProgressionPath path, State state, bool guaranteedOnly, long maximumCompletions = long.MaxValue,
+        Dictionary<(string Path, string Levels), AgilityCycle>? cycles = null)
     {
         var arena = path.ArenaEntry;
         if (!Eligible(path, state) || arena is not null && arena.Cost.Quantity <= 0)
@@ -361,17 +392,38 @@ public static class AgilityProgression
         if (count == long.MaxValue)
             return null;
 
-        var cycle = new AgilityCycle(path.Obstacles.Select(obstacle => Reconstruct(obstacle, state.Levels, unlocked)).ToArray(),
-            arena is null ? [] : [arena.Cost], arena?.Preservation)
-        {
-            UseDestinationSkip = path.UseDestinationSkip, TickInterval = path.TickInterval,
-            ActiveObstacleIndex = state.Previous is null ? path.ActiveObstacleIndex : null,
-            ActiveAttemptRemainingMilliseconds = state.Previous is null ? path.ActiveAttemptRemainingMilliseconds : null
-        };
-        var guaranteed = cycle.Obstacles.All(obstacle => obstacle.Success == 1);
+        count = Math.Min(count, maximumCompletions);
+        var cycle = ProgressionCycle(path, state, unlocked, cycles);
+        var guaranteed = cycle.Obstacles.All(obstacle => obstacle.Success == 1) &&
+            (cycle.Finite?.Phases.All(phase => phase.Obstacles.All(obstacle => obstacle.Success == 1)) ?? true);
         if (guaranteedOnly && !guaranteed)
             return null;
-        var estimate = AgilityCourseCalculator.Calculate(path.Id, cycle, count, conservative: false, budgetEntries: false);
+        GatheringCalculator.Estimate Estimate(long runs) => cycle.Finite is { } finite
+            ? AgilityFiniteForecast.Calculate(path.Id, cycle, runs, finite, false, state.Supplies?.Balance)
+            : AgilityCourseCalculator.Calculate(path.Id, cycle, runs, conservative: false, budgetEntries: false);
+        var estimate = Estimate(count);
+        if (count < maximumCompletions && estimate.AgilitySupplies is { OverallXpFactor: < 1 } applied && !Crosses(count, applied.OverallXpFactor))
+        {
+            // Expiry reduced completion XP. Size this batch from its opening
+            // balances again so that no supply is spent twice by the sizing probes.
+            var lower = count;
+            var minimum = cycle.Finite!.Phases.Min(phase => phase.XpMultiplier);
+            if (!(minimum > 0) || count / minimum >= long.MaxValue - 1)
+                return null;
+            var upper = Math.Min(maximumCompletions, (long)Math.Ceiling(count / minimum) + 1);
+            while (upper - lower > 1)
+            {
+                var probe = lower + (upper - lower) / 2;
+                var candidate = Estimate(probe);
+                if (candidate.AgilitySupplies is { } relative && Crosses(probe, relative.OverallXpFactor)) upper = probe;
+                else lower = probe;
+            }
+            count = upper;
+            estimate = Estimate(count);
+        }
+        bool Crosses(long runs, double multiplier) => awards.Any(track =>
+            state.Xp[track.Id] + runs * track.Award * (track.Id == path.Tracks[0].Id ? multiplier : 1)
+                >= track.FutureThresholds[state.Levels[track.Id] - track.Level]);
         AgilityTicketPhase? admission = null;
         if (arena is not null)
             admission = new(count, arena.Cost.Quantity, estimate.AgilityCompletionChance, 1 - (arena.Preservation ?? double.NaN),
@@ -383,7 +435,7 @@ public static class AgilityProgression
         var levels = new Dictionary<string, int>(state.Levels, StringComparer.Ordinal);
         foreach (var track in awards)
         {
-            xp[track.Id] += count * track.Award;
+            xp[track.Id] += count * track.Award * (track.Id == path.Tracks[0].Id ? estimate.AgilitySupplies?.OverallXpFactor ?? 1 : 1);
             if (!double.IsFinite(xp[track.Id]))
                 return null;
         }
@@ -401,15 +453,47 @@ public static class AgilityProgression
                 }
             }
         } while (advanced);
-        return changed ? new(xp, levels, state.Ticks + duration.Ticks, state, new(count, duration)
+        return changed || count == maximumCompletions ? new(xp, levels, state.Ticks + duration.Ticks, state, new(count, duration)
         {
             PathId = path.Id, GuaranteedSuccess = guaranteed, TicketPhase = admission,
+            FiniteTicketPhases = arena is not null && estimate.AgilitySupplies is { TicketPhases.Count: > 0 } supplied
+                ? supplied.TicketPhases.Select(phase => phase with { Cost = arena.Cost.Quantity }).ToArray() : null,
             EntryCompletionChance = estimate.AgilityCompletionChance,
             FreshCompletionMilliseconds = estimate.AgilityFreshCompletionMilliseconds,
             StartLevels = state.Levels,
             EndLevels = levels,
             CanDealDamage = cycle.Obstacles.Any(obstacle => obstacle.CanDealDamage && obstacle.Success != 1)
-        }) : null;
+        }) { Supplies = estimate.AgilitySupplies ?? state.Supplies } : null;
+    }
+
+    private static AgilityCycle ProgressionCycle(AgilityProgressionPath path, State state,
+        IReadOnlySet<string> unlocked, Dictionary<(string Path, string Levels), AgilityCycle>? cycles)
+    {
+        var arena = path.ArenaEntry;
+        var key = (path.Id, "");
+        if (cycles is not null)
+        {
+            // Obstacle reconstruction depends on its own technique and the source tracks of timing bonuses.
+            var relevant = path.Obstacles.SelectMany(obstacle => obstacle.Bonuses.Select(bonus => bonus.TrackId)
+                .Append(obstacle.TechniqueId)).OfType<string>().Distinct(StringComparer.Ordinal);
+            key.Item2 = string.Join(",", relevant.Select(id => (unlocked.Contains(id) ? 1 : 0) + "/" + state.Levels[id]));
+            if (cycles.TryGetValue(key, out var cached))
+                return WithActiveAttempt(cached);
+        }
+        var cycle = new AgilityCycle(path.Obstacles.Select(obstacle => Reconstruct(obstacle, state.Levels, unlocked)).ToArray(),
+            arena is null ? [] : [arena.Cost], arena?.Preservation)
+        {
+            UseDestinationSkip = path.UseDestinationSkip, TickInterval = path.TickInterval,
+        };
+        if (path.Supplies is { } supply)
+            cycle = cycle with { Finite = BuildFinite(path.Obstacles, state.Levels, unlocked, supply, arena?.Preservation) };
+        if (cycles is { Count: < 256 }) cycles.Add(key, cycle);
+        return WithActiveAttempt(cycle);
+
+        AgilityCycle WithActiveAttempt(AgilityCycle value) => state.Previous is null && path.ActiveObstacleIndex.HasValue
+            ? value with { ActiveObstacleIndex = path.ActiveObstacleIndex,
+                ActiveAttemptRemainingMilliseconds = path.ActiveAttemptRemainingMilliseconds }
+            : value;
     }
 
     private static int CurrentCap(AgilityProgressionTrack track, IReadOnlyDictionary<string, int> levels) =>
@@ -435,8 +519,10 @@ public static class AgilityProgression
         return new(timed ? TimeSpan.FromTicks(state!.Ticks) : null, batches.AsReadOnly(),
             state?.Xp ?? new Dictionary<string, double>(StringComparer.Ordinal), limitation)
         {
+            Supplies = state?.Supplies,
             ArenaTickets = timed && batches.Any(batch => batch.TicketPhase.HasValue)
-                ? AgilityTicketBudget.Calculate(batches.Where(batch => batch.TicketPhase.HasValue).Select(batch => batch.TicketPhase!.Value), token)
+                ? AgilityTicketBudget.Calculate(batches.SelectMany(batch => batch.FiniteTicketPhases ??
+                    (batch.TicketPhase is { } phase ? [phase] : [])), token)
                 : null
         };
     }
@@ -458,16 +544,98 @@ public static class AgilityProgression
             !MatchesNative(obstacle.Native, Reconstruct(obstacle, state.Levels, unlocked)));
     }
 
+    internal static bool HasReconciledOpening(AgilityProgressionPath path, IReadOnlyDictionary<string, int> targets) =>
+        Initial(path.Tracks, targets) is { } state && MatchesNative(path, state);
+
+    internal static AgilityCycle ApplyOpeningProfile(AgilityCycle cycle, AgilityProgressionPath path)
+    {
+        var levels = path.Tracks.ToDictionary(track => track.Id, track => track.Level, StringComparer.Ordinal);
+        var unlocked = path.Tracks.Where(track => Meets(track.Unlock, levels)).Select(track => track.Id).ToHashSet(StringComparer.Ordinal);
+        var preservation = path.ArenaEntry?.Preservation ?? cycle.EntryPreservation;
+        var finite = BuildFinite(path.Obstacles, levels, unlocked, path.Supplies!, preservation);
+        return cycle with { Finite = finite, Obstacles = finite.Phases[^1].Obstacles, EntryPreservation = preservation };
+    }
+
+    internal static AgilityProgressionPath ConfigureSupplies(AgilityProgressionPath path,
+        AgilitySupplyProfile selected)
+    {
+        if (path.Supplies is not { } current)
+            return path;
+        var gone = current.Charges.Concat(current.FoodModifiers is { } oldFood ? [oldFood] : []).ToArray();
+        var added = selected.Charges.Concat(selected.FoodModifiers is { } newFood ? [newFood] : []).ToArray();
+        double Delta(Func<AgilityFiniteCharge, double> selector) => added.Sum(selector) - gone.Sum(selector);
+        var percent = current.XpPercent + Delta(charge => charge.Xp);
+        var tracks = path.Tracks.ToArray();
+        if (tracks.Length > 0 && 1 + current.XpPercent > 0)
+            tracks[0] = tracks[0] with { Award = tracks[0].Award * (1 + percent) / (1 + current.XpPercent) };
+        var levels = tracks.ToDictionary(track => track.Id, track => track.Level, StringComparer.Ordinal);
+        var unlocked = tracks.Where(track => Meets(track.Unlock, levels)).Select(track => track.Id).ToHashSet(StringComparer.Ordinal);
+        var obstacles = path.Obstacles.Select(obstacle =>
+        {
+            var adjusted = obstacle with
+            {
+                Difficulty = obstacle.Difficulty + Delta(charge => charge.Technique is null || charge.Technique == obstacle.TechniqueId
+                    ? charge.Difficulty : 0),
+                BaseRetry = obstacle.BaseRetry + Delta(charge => charge.Retry),
+                BaseIntervalPercent = obstacle.BaseIntervalPercent + Delta(charge => charge.Interval),
+                BaseTrapSuccess = obstacle.BaseTrapSuccess + Delta(charge => charge.Trap),
+                RawDamageAvoidance = obstacle.RawDamageAvoidance + Delta(charge => charge.Avoidance),
+                DamagePercent = obstacle.DamagePercent + Delta(charge => charge.Damage)
+            };
+            var native = Reconstruct(adjusted, levels, unlocked, rebuildDamage: true);
+            return adjusted with { Native = native with { CanDealDamage = native.Success < 1 &&
+                native.MaximumDamage > 0 && native.DamageAvoidance < 1 } };
+        }).ToArray();
+        return path with
+        {
+            Tracks = tracks, Obstacles = obstacles, Supplies = selected with { XpPercent = percent },
+            ArenaEntry = path.ArenaEntry is { Preservation: { } preservation } arena
+                ? arena with { Preservation = Math.Clamp(preservation + Delta(charge => charge.Entry), 0, 1) } : path.ArenaEntry
+        };
+    }
+
+    public static AgilityFiniteCourse BuildFinite(IReadOnlyList<AgilityProgressionObstacle> obstacles,
+        IReadOnlyDictionary<string, int> levels, IReadOnlySet<string> unlocked, AgilitySupplyProfile profile, double? preservation)
+    {
+        var phases = new AgilityFinitePhase[1 << (profile.Charges.Count + (profile.FoodModifiers is null ? 0 : 1))];
+        for (var mask = 0; mask < phases.Length; mask++)
+        {
+            var removed = new List<AgilityFiniteCharge>();
+            for (var i = 0; i < profile.Charges.Count; i++)
+                if ((mask & (1 << i)) == 0) removed.Add(profile.Charges[i]);
+            if (profile.FoodModifiers is { } food && (mask & (1 << profile.Charges.Count)) == 0) removed.Add(food);
+            var ordinaryXp = 1 + profile.XpPercent;
+            phases[mask] = new(obstacles.Select(obstacle => Reconstruct(obstacle, levels, unlocked, removed)).ToArray(),
+                preservation is { } entry ? Math.Clamp(entry - removed.Sum(charge => charge.Entry), 0, 1) : null,
+                ordinaryXp > 0 ? Math.Max(0, ordinaryXp - removed.Sum(charge => charge.Xp)) / ordinaryXp : 1);
+        }
+        return new(profile.Charges, profile.Food, profile.FoodModifiers is not null, phases);
+    }
+
     private static AgilityObstacleStep Reconstruct(AgilityProgressionObstacle obstacle,
-        IReadOnlyDictionary<string, int> levels, IReadOnlySet<string> unlocked)
+        IReadOnlyDictionary<string, int> levels, IReadOnlySet<string> unlocked,
+        IReadOnlyList<AgilityFiniteCharge>? removed = null, bool rebuildDamage = false)
     {
         var retry = obstacle.BaseRetry;
         var skip = obstacle.BaseSkip;
         var trap = obstacle.BaseTrapSuccess;
         var percent = obstacle.BaseIntervalPercent;
+        var difficulty = obstacle.Difficulty;
+        var damagePercent = obstacle.DamagePercent;
+        var avoid = obstacle.RawDamageAvoidance;
+        foreach (var charge in removed ?? [])
+        {
+            retry -= charge.Retry;
+            trap -= charge.Trap;
+            percent -= charge.Interval;
+            if (charge.Technique is null || charge.Technique == obstacle.TechniqueId)
+                difficulty -= charge.Difficulty;
+            damagePercent -= charge.Damage;
+            avoid -= charge.Avoidance;
+        }
         foreach (var bonus in obstacle.Bonuses)
         {
-            if (!unlocked.Contains(bonus.TrackId) || levels[bonus.TrackId] < obstacle.Difficulty)
+            if (!unlocked.Contains(bonus.TrackId) || levels[bonus.TrackId] < difficulty)
                 continue;
             switch (bonus.Modifier)
             {
@@ -479,12 +647,22 @@ public static class AgilityProgression
         }
         var success = trap is { } trapSuccess ? Math.Clamp(trapSuccess, 0, obstacle.TrapCap)
             : obstacle.TechniqueId is { } technique
-                ? Math.Pow(.95, Math.Max(0, obstacle.Difficulty - levels[technique] + 1) / 2)
+                ? Math.Pow(.95, Math.Max(0, difficulty - levels[technique] + 1) / 2)
                 : .6;
         return obstacle.Native with
         {
             Interval = Math.Floor((obstacle.BaseInterval + obstacle.FlatInterval) * (1 + percent)), Success = success,
-            Retry = Math.Clamp(retry, 0, 1), Skip = Math.Clamp(skip, 0, 1)
+            Retry = Math.Clamp(retry, 0, 1), Skip = Math.Clamp(skip, 0, 1), Difficulty = difficulty,
+            MarkQuantity = obstacle.MarkPlacement is { } placement ?
+                difficulty == placement.NativeDifficulty && levels.GetValueOrDefault("MelvorBase:Jumping", placement.JumpingLevel) == placement.JumpingLevel
+                    ? placement.NativeQuantity
+                    : levels.GetValueOrDefault("MelvorBase:Jumping", placement.JumpingLevel) >= difficulty
+                        ? placement.EligibleQuantity : placement.IneligibleQuantity
+                : obstacle.Native.MarkQuantity,
+            DamageAvoidance = avoid is { } avoidance ? Math.Clamp(avoidance, 0, 1) : obstacle.Native.DamageAvoidance,
+            MaximumDamage = (rebuildDamage || removed?.Any(charge => charge.Damage != 0) == true) &&
+                obstacle.DamageBasis is { } basis && damagePercent is { } reduction
+                    ? Math.Max(0, Math.Floor(basis * (1 + reduction))) : obstacle.Native.MaximumDamage
         };
     }
 

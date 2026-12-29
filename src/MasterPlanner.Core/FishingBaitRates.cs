@@ -47,5 +47,13 @@ public static class FishingBaitRates
         return matchesBasePercent ? basePercent : flatBeforePercent;
     }
 
+    public static double? ChangeFishChance(double basis, double flat, double increased,
+        double observed, double change) => Near(Math.Clamp((basis + flat) * (1 + increased), 0, 1), observed)
+        ? Math.Clamp((basis + flat + change) * (1 + increased), 0, 1) : null;
+
+    public static double? ChangeSpecialChance(double basis, double flat, double increased,
+        double observed, double change) => Near(Math.Clamp(basis + flat + basis * increased, 0, 1), observed)
+        ? Math.Clamp(basis + flat + basis * (increased + change), 0, 1) : null;
+
     private static bool Near(double a, double b) => Math.Abs(a - b) <= 1e-9;
 }

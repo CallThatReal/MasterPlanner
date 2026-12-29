@@ -23,6 +23,9 @@ public static partial class ProductionChainCalculator
             FishingCycle fishing => fishing with
             {
                 Rates = fishing.Rates with { RawDoubling = 0 },
+                Potion = fishing.Potion is { } potion ? potion with
+                { DepletedRates = potion.DepletedRates with { RawDoubling = 0 },
+                    UnbaitedDepletedRates = potion.UnbaitedDepletedRates with { RawDoubling = 0 } } : null,
                 Bait = fishing.Bait is { } bait ? bait with
                 { UnbaitedRates = bait.UnbaitedRates is { } unbaited ? unbaited with { RawDoubling = 0 } : null } : null
             },
@@ -32,25 +35,64 @@ public static partial class ProductionChainCalculator
             {
                 Consumable = rock.Consumable! with { Depleted = tail with { Doubling = 0 } }
             },
+            MiningCycle { FiniteSupplies: { } profile } rock => rock with
+            {
+                FiniteSupplies = profile with { Profiles = profile.Profiles.Select(phase => phase with { Doubling = 0 }).ToArray() }
+            },
+            HuntingCycle { FiniteEquipment: { } finite, Rewards: { } rewards } hunt => hunt with
+            {
+                Rewards = rewards with { Current = rewards.Current with { RawDoubling = 0, RareChance = 0, RawRareChance = 0 },
+                    FailureDoubling = 0, HasRareSpecies = false, RawRareChance = 0 },
+                Journal = hunt.Journal is { } journal ? journal with { FutureLevels = journal.FutureLevels.Select(row =>
+                    row with { Rewards = row.Rewards is { } rates ? rates with { RawDoubling = 0, RareChance = 0, RawRareChance = 0 } : null }).ToArray() } : null,
+                FiniteEquipment = finite with { Profiles = finite.Profiles.Select(phase =>
+                    phase with { DoublingDelta = 0, RareDelta = 0 }).ToArray() }
+            },
             _ => activity.Cycle
         }
     };
 
     private static GatheringCycle? CaptureCycle(GatheringCycle? cycle, List<object?> keys)
     {
+        if (cycle is ThievingCycle thieving)
+            return thieving with { Training = CaptureThievingMethod(thieving.Training, keys),
+                TrainingWithoutDoubling = CaptureThievingMethod(thieving.TrainingWithoutDoubling, keys) };
         if (cycle is FishingCycle fishing)
         {
+            if (fishing.Optimization is { } profile)
+            {
+                keys.AddRange(profile.Options);
+                keys.AddRange(profile.SpecialBases);
+                keys.Add(profile with { Options = [], SpecialBases = [], Ordinary = CaptureFishingRates(profile.Ordinary) });
+                fishing = fishing with { Optimization = null };
+            }
             keys.Add(fishing.Catches.Count);
             keys.AddRange(fishing.Catches);
             return fishing with
             {
                 Catches = [],
                 Rates = CaptureFishingRates(fishing.Rates),
+                Potion = fishing.Potion is { } potion ? potion with
+                { DepletedRates = CaptureFishingRates(potion.DepletedRates),
+                    UnbaitedDepletedRates = CaptureFishingRates(potion.UnbaitedDepletedRates) } : null,
                 Bait = fishing.Bait is { } bait ? bait with
                 {
                     UnbaitedRates = bait.UnbaitedRates is { } unbaited ? CaptureFishingRates(unbaited) : null
                 } : null
             };
+        }
+        if (cycle is WoodcuttingCycle { Optimization: { } woodOptimization } optimizedWood)
+        {
+            keys.AddRange(woodOptimization.Options);
+            keys.AddRange(woodOptimization.RewardMultipliers.Cast<object>());
+            keys.Add(CaptureCycle(woodOptimization.Ordinary, keys));
+            return CaptureCycle(optimizedWood with { Optimization = null }, keys);
+        }
+        if (cycle is WoodcuttingCycle { FiniteSupplies: { } woodProfile } finiteWood)
+        {
+            keys.AddRange(woodProfile.Supplies);
+            foreach (var phase in woodProfile.Profiles) keys.Add(CaptureCycle(phase, keys));
+            return CaptureCycle(finiteWood with { FiniteSupplies = null }, keys);
         }
         if (cycle is WoodcuttingCycle { Rewards: { } rewards } tree)
         {
@@ -61,16 +103,34 @@ public static partial class ProductionChainCalculator
                 keys.AddRange(generation.Recipients);
             return tree with { Rewards = null, OvergrowthGeneration = null };
         }
-        if (cycle is MiningCycle { Rewards: { } miningRewards } rock)
+        if (cycle is MiningCycle rock)
         {
-            keys.Add((miningRewards.PrimarySellValueGp, miningRewards.Limitation, miningRewards.Entries.Count));
-            keys.AddRange(miningRewards.Entries);
+            if (rock.Rewards is { } miningRewards)
+            {
+                keys.Add((miningRewards.PrimarySellValueGp, miningRewards.Limitation, miningRewards.Entries.Count));
+                keys.AddRange(miningRewards.Entries);
+            }
+            if (rock.FiniteSupplies is { } profile)
+            {
+                keys.Add(profile.Supplies.Count);
+                keys.AddRange(profile.Supplies);
+                keys.Add(profile.Profiles.Count);
+                foreach (var phase in profile.Profiles)
+                    keys.Add(phase with { Cycle = (MiningCycle)CaptureCycle(phase.Cycle, keys)! });
+            }
+            if (rock.Optimization is { } optimization)
+            {
+                keys.Add(optimization with { Options = [], Ordinary = optimization.Ordinary with
+                    { Cycle = (MiningCycle)CaptureCycle(optimization.Ordinary.Cycle, keys)! } });
+                keys.AddRange(optimization.Options);
+            }
             return rock with
             {
                 Rewards = null,
                 Consumable = rock.Consumable is { Depleted: { } depleted } effect
                     ? effect with { Depleted = depleted with { Cycle = (MiningCycle)CaptureCycle(depleted.Cycle, keys)! } }
-                    : rock.Consumable
+                    : rock.Consumable,
+                FiniteSupplies = null, Optimization = null
             };
         }
         if (cycle is AgilityCycle agility)
@@ -100,7 +160,24 @@ public static partial class ProductionChainCalculator
             keys.Add((journal.Experience, journal.TrackingExperience, journal.CaptureExperience, journal.FutureLevels.Count));
             keys.AddRange(journal.FutureLevels);
         }
-        return hunting with { Journal = null, Rewards = null };
+        if (hunting.FiniteEquipment is { } finite)
+        {
+            keys.AddRange(finite.Supplies);
+            foreach (var phase in finite.Profiles)
+            {
+                keys.Add(phase with { Products = [], Findings = [] });
+                keys.AddRange(phase.Products);
+                keys.AddRange(phase.Findings);
+            }
+        }
+        if (hunting.Optimization is { } huntingOptimization)
+        {
+            keys.AddRange(huntingOptimization.Options);
+            keys.AddRange(huntingOptimization.BaseProducts);
+            keys.AddRange(huntingOptimization.BaseFindings);
+            keys.Add((huntingOptimization.QuantityFlat, huntingOptimization.OrdinaryQuantityPercent));
+        }
+        return hunting with { Journal = null, Rewards = null, FiniteEquipment = null, Optimization = null };
 
         FishingRates CaptureFishingRates(FishingRates phase)
         {
@@ -179,21 +256,37 @@ public static partial class ProductionChainCalculator
 
     public static ProductionChainEstimates Calculate(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
         ProductionInventory inventory, CancellationToken cancellationToken = default)
-        => CalculateGathering(target, activity, inventory, acquisition: null, cancellationToken);
+    {
+        var estimates = CalculateGathering(target, activity, inventory, acquisition: null, cancellationToken);
+        return activity.Cycle is ThievingCycle && !target.AcquisitionOnly
+            ? estimates with { Expected = AddThievingHealingRows(estimates.Expected) }
+            : estimates;
+    }
 
     public static ProductionChainNode CalculateHuntingPlan(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
         ProductionInventory inventory, ProductionPlanRequest? acquisition, CancellationToken cancellationToken = default)
-        => CalculatePreparedHunting(target, activity, inventory, acquisition, cancellationToken, null);
+        => OptimizeHuntingObjective(target, activity, inventory, acquisition, cancellationToken, null);
 
     internal static ProductionChainNode CalculatePreparedHunting(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
         ProductionInventory inventory, ProductionPlanRequest? acquisition, CancellationToken cancellationToken,
         Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch)
+        => OptimizeHuntingObjective(target, activity, inventory, acquisition, cancellationToken, huntingScratch);
+
+    internal static ProductionChainNode CalculatePreparedHuntingCore(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
+        ProductionInventory inventory, ProductionPlanRequest? acquisition, CancellationToken cancellationToken,
+        Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch)
+        => CalculatePreparedHuntingCore(target, activity, inventory, acquisition, cancellationToken, huntingScratch, null);
+
+    private static ProductionChainNode CalculatePreparedHuntingCore(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
+        ProductionInventory inventory, ProductionPlanRequest? acquisition, CancellationToken cancellationToken,
+        Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch, Allocations? opening, Scenario? huntingScenario = null)
         => CalculateGathering(target, activity, acquisition?.Inventory ?? inventory, acquisition, cancellationToken,
-            prepareHunting: true, huntingScratch: huntingScratch).Expected;
+            prepareHunting: true, huntingScratch: huntingScratch, huntingOpening: opening, huntingScenario: huntingScenario).Expected;
 
     private static ProductionChainEstimates CalculateGathering(GatheringObjectiveTarget target, GatheringActivitySnapshot activity,
         ProductionInventory inventory, ProductionPlanRequest? acquisition, CancellationToken cancellationToken,
-        bool prepareHunting = false, Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch = null)
+        bool prepareHunting = false, Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch = null, Allocations? huntingOpening = null, Scenario? huntingScenario = null,
+        GatheringCalculator.Estimate? projectedAgility = null)
     {
         var expected = CalculatePlan(false);
         return new(expected, prepareHunting ? expected : CalculatePlan(true));
@@ -208,14 +301,14 @@ public static partial class ProductionChainCalculator
             var baitStock = huntingBaitId is null ? null : inventory.GetItemQuantity(huntingBaitId);
             var fullyBaited = target.RequiredHuntingBaitId ??
                 (target.BudgetSelectedHuntingBait ? hunting?.SelectedBaitItemId ?? hunting?.Bait?.ItemId : null);
-            var estimate = target.AcquisitionOnly
+            var estimate = (!conservative ? projectedAgility : null) ?? (target.AcquisitionOnly
                 ? new GatheringCalculator.Estimate(null, null, null, [])
                 : matches && activity.Cycle is not null && (!activity.IsHidden || !activity.IsAvailable)
                 ? GatheringCalculator.Calculate(activity, target.Remaining, conservative, availableTraps: traps,
                     countActions: true, availableHuntingBait: baitStock, countWoodcuttingDamage: target.CountWoodcuttingDamage,
                     countGoldValue: target.CountGoldValue, requireFailureFreeCapture: target.RequireFailureFreeCapture,
                     requiredHuntingBaitId: fullyBaited, cancellationToken: cancellationToken)
-                : new GatheringCalculator.Estimate(null, null, null, [new(target.ActivityId, "Effective activity statistics are unavailable.")]);
+                : new GatheringCalculator.Estimate(null, null, null, [new(target.ActivityId, "Effective activity statistics are unavailable.")]));
             var resolved = estimate.Cycles is not null ||
                 (target.CountWoodcuttingDamage || activity.Cycle is AgilityCycle or MiningCycle) && estimate.Duration.HasValue;
             var supplies = new List<ProductionChainNode>();
@@ -233,8 +326,12 @@ public static partial class ProductionChainCalculator
                 supplies.Add(MiningLogNode(picks.ItemId, stock) with { MiningLogs = null, Lockpicks = stock });
             }
             supplies.AddRange(estimate.ThievingSupplies.Select(entry => ThievingEquippedSupply(entry.Supply, entry.Used)));
+            if (estimate.ThievingFood is { } foodUse)
+                supplies.Add(ThievingFoodSupply(foodUse.Id, foodUse.Used, inventory.GetItemQuantity(foodUse.Id) ?? foodUse.Stock));
             if (matches && activity.Cycle is AgilityCycle agility)
             {
+                if (estimate.AgilitySupplies is { } finiteAgility)
+                    supplies.AddRange(finiteAgility.Materials);
                 foreach (var cost in agility.EntryCosts)
                 {
                     var stock = AgilityEntryStock(inventory, cost);
@@ -259,9 +356,14 @@ public static partial class ProductionChainCalculator
                 Gathering = new(target.ActivityId, estimate.Cycles)
                 {
                     Identity = activity.Identity,
+                    ThievingLethalRisk = estimate.ThievingLethalRisk,
+                    ThievingHealing = estimate.ThievingHealing,
                     UsesHuntingBait = hunting?.Bait is not null && estimate.BaitRequired > 0 && estimate.Duration.HasValue,
                     IsApproximate = estimate.IsApproximate,
                     MiningPhases = estimate.MiningPhases,
+                    AgilitySupplies = estimate.AgilitySupplies,
+                    AgilityLethalRisk = estimate.AgilitySupplies?.Lethal == true,
+                    AgilityTraining = estimate.AgilityTraining.Count == 0 ? null : estimate.AgilityTraining,
                     AgilityPaidEntries = estimate.AgilityPaidEntries,
                     AgilityTicketBudget = estimate.AgilityEntryBudget
                 },
@@ -270,7 +372,34 @@ public static partial class ProductionChainCalculator
             if (prepareHunting && hunting is not null && result.ProductionDuration.HasValue)
             {
                 if (acquisition is not null)
-                    result = PrepareHuntingSupplies(result, acquisition, cancellationToken, huntingScratch);
+                {
+                    result = PrepareHuntingSupplies(result, acquisition, cancellationToken, huntingScratch,
+                        estimate.HuntingEquipmentSpent, huntingOpening, huntingScenario, out var prepared);
+                    if (!result.IsAcquisitionBlocked && result.Gathering?.HuntingPreparationPartial == false &&
+                        prepared.HuntingJournals?.GetValueOrDefault(activity.ActivityId) is { } advanced &&
+                        hunting.Journal is { } openingJournal && advanced.JournalXp > openingJournal.Experience)
+                    {
+                        var revisedCycle = AdvanceHuntingJournal(hunting, advanced.JournalXp, advanced.Discovered);
+                        if (revisedCycle.FiniteEquipment is { } revisedFinite)
+                            revisedCycle = revisedCycle with { FiniteEquipment = revisedFinite with { Supplies = revisedFinite.Supplies.Select(supply =>
+                                supply with { Equipped = Math.Max(0, supply.Equipped -
+                                    (prepared.EquippedSupplies.GetValueOrDefault(supply.ItemId) -
+                                        (huntingOpening?.EquippedSupplies.GetValueOrDefault(supply.ItemId) ?? 0) -
+                                        (estimate.HuntingEquipmentSpent?.GetValueOrDefault(supply.ItemId) ?? 0))) }).ToArray() } };
+                        var revised = GatheringCalculator.Calculate(activity with { Cycle = revisedCycle }, target.Remaining, conservative,
+                            availableTraps: traps, countActions: true, availableHuntingBait: baitStock, countGoldValue: target.CountGoldValue,
+                            requireFailureFreeCapture: target.RequireFailureFreeCapture, requiredHuntingBaitId: fullyBaited,
+                            cancellationToken: cancellationToken);
+                        if (revised.Duration is { } revisedTime && revised.TrapsRequired <= estimate.TrapsRequired &&
+                            revised.BaitRequired <= estimate.BaitRequired && AddTime(result.PreparationDuration, revisedTime) is { } revisedTotal)
+                        {
+                            estimate = revised;
+                            hunting = revisedCycle;
+                            result = result with { ProductionDuration = revisedTime, TotalDuration = revisedTotal,
+                                Gathering = result.Gathering! with { CyclesRequired = revised.Cycles, IsApproximate = revised.IsApproximate } };
+                        }
+                    }
+                }
                 else
                 {
                     var missing = supplies.Any(supply => supply.ShortageQuantity != 0);
@@ -283,6 +412,8 @@ public static partial class ProductionChainCalculator
             }
             if (estimate.HuntingPotionCharges is { } charges && hunting?.Rewards?.Potion is { } potion)
                 result = WithHuntingPotion(result, potion, charges);
+            if (hunting?.FiniteEquipment is { } finite && estimate.HuntingEquipmentSpent is { } spent)
+                result = result with { Ingredients = [.. result.Ingredients!, .. HuntingEquipmentNodes(finite, spent)] };
             return result;
 
             void AddSupply(string id, decimal? needed, long? stock, HuntingTrapAcquisition? acquisition = null)
@@ -297,14 +428,16 @@ public static partial class ProductionChainCalculator
     }
 
     private static ProductionChainNode PrepareHuntingSupplies(ProductionChainNode hunt, ProductionPlanRequest request,
-        CancellationToken token, Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch)
+        CancellationToken token, Lazy<HuntingProgressionForecaster.Scratch>? huntingScratch,
+        IReadOnlyDictionary<string, long>? equipmentSpent, Allocations? opening, Scenario? fundedScenario, out Allocations prepared)
     {
-        var scenario = new Scenario(request, GetCatalog(request), conservative: false, cancellationToken: token,
+        var scenario = fundedScenario ?? new Scenario(request, GetCatalog(request), conservative: false, cancellationToken: token,
             huntingScratch: huntingScratch);
+        if (opening is { } funded) scenario.SetHuntingOpening(funded);
+        scenario.ReserveHuntingEquipment(equipmentSpent);
         var shortages = hunt.Ingredients!.Count(supply => supply.ShortageQuantity is not 0);
         var risk = (request.Model == CalculationModel.Expected ? .05 : .01) / Math.Max(1, shortages);
-        var materials = hunt.Ingredients!.Select(supply =>
-            scenario.Resolve(new(ProductionMaterialKind.Item, supply.Id), supply.RequiredQuantity, confidenceRisk: risk)).ToArray();
+        var materials = scenario.ResolveHuntingPreparation(hunt.Ingredients!, risk, out prepared);
         var nodes = materials.Select(material => material.Node).ToArray();
         var blocked = HasUnavailableSupply(nodes);
         var partial = blocked || materials.Any(material => !material.IsResolved) || nodes.Any(HasUntimedPreparation);
@@ -335,6 +468,15 @@ public static partial class ProductionChainCalculator
 
     private static decimal KnownPreparationTicks(ProductionChainNode node) => node.TotalDuration is { } total ? total.Ticks
             : (node.ProductionDuration?.Ticks ?? 0m) + (node.Ingredients?.Sum(KnownPreparationTicks) ?? 0);
+    private static IEnumerable<ProductionChainNode> HuntingEquipmentNodes(HuntingFiniteProfile profile, IReadOnlyDictionary<string, long> spent) =>
+        profile.Supplies.Where(supply => spent.GetValueOrDefault(supply.ItemId) > 0).Select(supply =>
+        {
+            var charges = spent[supply.ItemId];
+            return new ProductionChainNode(ProductionMaterialKind.Item, supply.ItemId, charges, charges,
+                0, 0, 0, null, 0, [], TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, [], [])
+                { AvailableStock = supply.Equipped, EquippedConsumable = true };
+        });
+
     private static ProductionChainNode WithHuntingPotion(ProductionChainNode hunt, HuntingPotionSupply potion, long charges) =>
         hunt with
         {
@@ -391,11 +533,21 @@ public static partial class ProductionChainCalculator
         var item = new Material(ProductionMaterialKind.Item, request.Target.ItemId);
         var expected = new Scenario(request, catalog, conservative: false, huntingScratch: huntingScratch)
             .Resolve(item, request.Target.Quantity, allocateStock: false).Node;
+        var pilotFunding = new Scenario.PilotFundingCache();
+        var optimized = OptimizeSmithingProduction(request, request.Target,
+            OptimizeCookingProduction(request, request.Target, expected, huntingScratch), huntingScratch, pilotFunding: pilotFunding);
+        if (!HasCookingParentProfile(request, request.Target))
+            optimized = new Scenario(request, catalog, conservative: false, huntingScratch: huntingScratch)
+                { _pilotFundingCache = pilotFunding }.CompareGatheringParent(request.Target, optimized);
         return new ProductionChainEstimates(
-            WithConfidenceFallback(request, OptimizeCookingProduction(request, request.Target, expected, huntingScratch)),
+            WithConfidenceFallback(request, optimized),
             new Scenario(request, catalog, conservative: true, huntingScratch: huntingScratch)
                 .Resolve(item, request.Target.Quantity, allocateStock: false).Node);
     }
+
+    private static bool HasCookingParentProfile(ProductionPlanRequest request, ProductionTarget target) =>
+        target.SourceRecipeId is not null && request.Recipes?.Any(row => row.RecipeId == target.SourceRecipeId &&
+            row.Stats?.Cooking?.Optimization is { Options.Count: > 0 }) == true;
 
     private static ProductionChainNode WithConfidenceFallback(ProductionPlanRequest request, ProductionChainNode root)
     {
@@ -423,9 +575,33 @@ public static partial class ProductionChainCalculator
         cancellationToken.ThrowIfCancellationRequested();
         var catalog = GetCatalog(request);
         var huntingScratch = NewHuntingScratch();
+        var pilotFunding = new Scenario.PilotFundingCache();
         RankedRecipe? best = null;
         RankedRecipe? defaultEstimate = null;
         var optionalCooking = OptionalSearchLimit.Adaptive(cancellationToken);
+        // Establish the fastest completed baseline before sharing the optional allowance.
+        var baselines = new Dictionary<RecipeCandidate, Resolution>();
+        RecipeCandidate? priority = null;
+        RankedRecipe? fastest = null;
+        if (candidates.Count > 1 && candidates.Any(candidate => candidate.Target.SourceSkillId is
+            "MelvorBase:Cooking" or "MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore"))
+        {
+            foreach (var candidate in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (candidate.Target is not { Quantity: > 0, SourceRecipeId: not null } target)
+                    continue;
+                var baseline = Baseline(target);
+                baselines[candidate] = baseline;
+                if (Qualified(target, baseline) && (fastest is null ||
+                    baseline.Node.TotalDuration < fastest.Estimate.TotalDuration ||
+                    baseline.Node.TotalDuration == fastest.Estimate.TotalDuration && BreaksTie(candidate, baseline.Node, fastest)))
+                    fastest = new(candidate, baseline.Node);
+            }
+            priority = fastest?.Candidate;
+            if (priority is not null)
+                baselines[priority] = Estimate(priority.Target, baselines[priority]);
+        }
         var qualified = 0;
         foreach (var candidate in candidates)
         {
@@ -433,11 +609,11 @@ public static partial class ProductionChainCalculator
             var target = candidate.Target;
             if (target.Quantity <= 0 || target.SourceRecipeId is null)
                 continue;
-            var resolution = Estimate(target);
+            var baseline = baselines.TryGetValue(candidate, out var cached) ? cached : Baseline(target);
+            var resolution = candidate == priority ? baseline : Estimate(target, baseline);
             if (candidate == fallback)
                 defaultEstimate = new(candidate, WithConfidenceFallback(request, resolution.Node));
-            if (!resolution.IsResolved || !IsCompleteEstimate(resolution.Node) ||
-                target.SourceSkillId == "MelvorBase:Herblore" && HasFundingGap(resolution.Node))
+            if (!Qualified(target, resolution))
                 continue;
             qualified++;
             if (best is null || resolution.Node.TotalDuration < best.Estimate.TotalDuration ||
@@ -446,14 +622,29 @@ public static partial class ProductionChainCalculator
         }
         cancellationToken.ThrowIfCancellationRequested();
         return qualified >= (allowSingleCompleteRoute ? 1 : 2) ? best : defaultEstimate ??
-            (fallback is null ? null : new(fallback, WithConfidenceFallback(request, Estimate(fallback.Target).Node)));
+            (fallback is null ? null : new(fallback, WithConfidenceFallback(request, Estimate(fallback.Target, Baseline(fallback.Target)).Node)));
 
-        Resolution Estimate(ProductionTarget target)
-        {
-            var result = new Scenario(request, catalog, conservative: false, cancellationToken: cancellationToken, rankedTarget: target,
+        static bool Qualified(ProductionTarget target, Resolution result) =>
+            result.IsResolved && IsCompleteEstimate(result.Node) &&
+            (target.SourceSkillId != "MelvorBase:Herblore" || !HasFundingGap(result.Node));
+
+        Resolution Baseline(ProductionTarget target) =>
+            new Scenario(request, catalog, conservative: false, cancellationToken: cancellationToken, rankedTarget: target,
                 huntingScratch: huntingScratch)
                 .Resolve(new(ProductionMaterialKind.Item, target.ItemId), target.Quantity, allocateStock: false);
-            return result with { Node = OptimizeCookingProduction(request, target, result.Node, huntingScratch, cancellationToken, optionalCooking) };
+
+        Resolution Estimate(ProductionTarget target, Resolution result)
+        {
+            var compareRecursive = priority is null || priority.Target == target;
+            var node = OptimizeSmithingProduction(request, target,
+                OptimizeCookingProduction(request, target, result.Node, huntingScratch, cancellationToken, optionalCooking, compareRecursive),
+                huntingScratch, cancellationToken, optionalCooking, pilotFunding);
+            if (compareRecursive && !HasCookingParentProfile(request, target))
+                node = new Scenario(request, catalog, conservative: false, cancellationToken: cancellationToken,
+                    rankedTarget: target, huntingScratch: huntingScratch)
+                    { _pilotFundingCache = pilotFunding }.CompareGatheringParent(target, node);
+            return target.SourceSkillId is ("MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore") && IsCompleteEstimate(node)
+                ? new Resolution(node, true) : result with { Node = node };
         }
 
         static bool BreaksTie(RecipeCandidate candidate, ProductionChainNode estimate, RankedRecipe best)
@@ -533,6 +724,9 @@ public static partial class ProductionChainCalculator
                 keys.Add(stats is null ? null : stats with
                 {
                     ItemCosts = null, CurrencyCosts = null, Products = null,
+                    SmithingOptimization = null,
+                    RuneSupply = StripRuneLots(stats.RuneSupply),
+                    RuneToolSupply = StripRuneLots(stats.RuneToolSupply),
                     RawPreservation = request.UsesFullInputCosts ? null : stats.RawPreservation,
                     Cooking = stats.Cooking is { } cooking ? cooking with
                     {
@@ -540,12 +734,43 @@ public static partial class ProductionChainCalculator
                         Optimization = null
                     } : null
                 });
+                foreach (var supply in new[] { stats?.RuneSupply, stats?.RuneToolSupply })
+                {
+                    AddValues(supply?.OrdinaryProducts);
+                    AddValues(supply?.BoostedProducts);
+                }
                 if (root && stats?.Cooking?.Optimization is { } profile)
                 {
                     keys.Add((profile.OrdinaryProficiency, profile.Difficulty));
                     AddValues(profile.Options);
                     foreach (var option in profile.Options)
                         Visit(option.Id);
+                }
+                if (root && source?.SourceSkillId is ("MelvorBase:Smithing" or "MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore") && stats?.SmithingOptimization is { } smithingProfile)
+                {
+                    foreach (var potion in smithingProfile.Potions)
+                    {
+                        keys.Add(potion with { OrdinaryRuneProducts = null, BoostedRuneProducts = null, CombinedRuneProducts = null });
+                        AddValues(potion.OrdinaryRuneProducts);
+                        AddValues(potion.BoostedRuneProducts);
+                        AddValues(potion.CombinedRuneProducts);
+                    }
+                    keys.Add(smithingProfile.Scarstone);
+                    AddValues(smithingProfile.Chisels);
+                    AddValues(smithingProfile.Catalysts ?? []);
+                    foreach (var catalyst in smithingProfile.Catalysts ?? []) Visit(catalyst.Supply.Id);
+                    if (smithingProfile.RuneTool is { } runeTool)
+                    {
+                        keys.Add(StripRuneLots(runeTool));
+                        AddValues(runeTool.OrdinaryProducts);
+                        AddValues(runeTool.BoostedProducts);
+                        Visit(runeTool.Id);
+                    }
+                    foreach (var chisel in smithingProfile.Chisels) Visit(chisel.SupplyId);
+                    foreach (var option in smithingProfile.Potions)
+                        Visit(option.Id);
+                    if (smithingProfile.Scarstone is not null)
+                        keys.Add(request.Inventory.GetItemQuantity(SmithingScarstoneSupply.ItemId));
                 }
                 AddValues(stats?.ItemCosts);
                 AddValues(stats?.CurrencyCosts);
@@ -578,8 +803,18 @@ public static partial class ProductionChainCalculator
                     keys.Add(request.Inventory.GetItemQuantity(logs.ItemId));
                 if (activity.Cycle is FishingCycle { Bait: { } fishingBait })
                     keys.Add(request.Inventory.GetItemQuantity(fishingBait.ItemId));
-                if (activity.Cycle is ThievingCycle { Lockpicks: { } picks })
-                    keys.Add(request.Inventory.GetItemQuantity(picks.ItemId));
+                if (activity.Cycle is ThievingCycle thieving)
+                {
+                    if (thieving.Lockpicks is { } picks)
+                        keys.Add(request.Inventory.GetItemQuantity(picks.ItemId));
+                    AddSelectedFood(thieving.Training);
+                    AddSelectedFood(thieving.TrainingWithoutDoubling);
+                    void AddSelectedFood(ThievingTraining.Method? method)
+                    {
+                        if (method?.SelectedFood is { Id.Length: > 0 } food)
+                            keys.Add(request.Inventory.GetItemQuantity(food.Id));
+                    }
+                }
                 keys.Add(activity with { Prerequisites = [], Cycle = CaptureCycle(activity.Cycle, keys) });
             }
 
@@ -608,6 +843,9 @@ public static partial class ProductionChainCalculator
                     keys.Add(value);
         }
     }
+
+    private static RuneOutputSupply? StripRuneLots(RuneOutputSupply? supply) =>
+        supply is null ? null : supply with { OrdinaryProducts = null, BoostedProducts = null };
 
     private static bool RequiresRecipe(ProductionTarget? source) =>
         source?.SourceSkillId is not null || source?.SourceRecipeId is not null || source is { Unit: not ProductionTargetUnit.Items };
@@ -699,6 +937,7 @@ public static partial class ProductionChainCalculator
         var items = new HashSet<string>(StringComparer.Ordinal);
         var currencies = new HashSet<string>(StringComparer.Ordinal);
         var recipes = new HashSet<string>(StringComparer.Ordinal);
+        var selectedFoods = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<string>();
         var pendingRecipes = new Queue<string>();
         var seeds = farming?.Plantings.ToLookup(planting => planting.HerbId, planting => planting.SeedId, StringComparer.Ordinal);
@@ -771,15 +1010,17 @@ public static partial class ProductionChainCalculator
                     case MiningCycle { SightingsLogs: { } logs }:
                         Visit(logs.ItemId);
                         break;
-                    case ThievingCycle { Lockpicks: { } picks }:
-                        Visit(picks.ItemId);
+                    case ThievingCycle thieving:
+                        if (thieving.Lockpicks is { } picks) Visit(picks.ItemId);
+                        if (thieving.Training?.SelectedFood is { Id.Length: > 0 } food) selectedFoods.Add(food.Id);
+                        if (thieving.TrainingWithoutDoubling?.SelectedFood is { Id.Length: > 0 } ordinaryFood) selectedFoods.Add(ordinaryFood.Id);
                         break;
                     case AgilityCycle agility:
                         foreach (var cost in agility.EntryCosts)
                             if (cost.Kind == ProductionMaterialKind.Currency) currencies.Add(cost.Id);
                             else Visit(cost.Id);
                         break;
-                    case null or WoodcuttingCycle or FishingCycle or MiningCycle or ThievingCycle:
+                    case null or WoodcuttingCycle or FishingCycle or MiningCycle:
                         break;
                     default:
                         yield break;
@@ -789,7 +1030,8 @@ public static partial class ProductionChainCalculator
             }
             yield return null;
         }
-        yield return new(items, currencies, recipes);
+        items.UnionWith(selectedFoods);
+        if (!OverLimit()) yield return new(items, currencies, recipes);
 
         void Visit(string item)
         {
@@ -909,7 +1151,7 @@ public static partial class ProductionChainCalculator
         private bool UsesConfidence => !conservative && request.Model is not null;
         private bool PlansHuntingTraps => !conservative &&
             (request.Target.SourceSkillId is "MelvorBase:Beastcrafting" or "MelvorBase:Herblore" || _farmingSeedDepth > 0 ||
-                OptionalCookingWork is not null);
+                OptionalCookingWork is not null || _recursivePilot?.Family == RecursiveSupplyFamily.Hunting || _procurementCreditSkill == "MelvorBase:Hunting");
         private readonly HashSet<string> _activeItems = new(StringComparer.Ordinal);
         private string _path = "";
 
@@ -920,28 +1162,53 @@ public static partial class ProductionChainCalculator
             OptionalCookingWork?.Visit();
             var risk = confidenceRisk ?? (request.Model == CalculationModel.Expected ? 0.05 : 0.01);
             if (!allocateStock)
+            {
+                _trapFundingDependencies?.Add(material);
                 return ResolveMaterial(material, required, stock: null, risk, allowGoldFunding);
+            }
 
             var stock = GetStock(material);
             // Capture the balance before this branch or any nested ingredients change it.
+            var surplus = stock.Surplus;
             decimal? available = stock.Inventory is { } inventory
-                ? stock.Surplus + Math.Min(inventory, decimal.MaxValue - stock.Surplus)
+                ? surplus + Math.Min(inventory, decimal.MaxValue - surplus)
                 : null;
+            var starting = material.Kind == ProductionMaterialKind.Item
+                ? request.Inventory.GetItemQuantity(material.Id) : request.Inventory.GetCurrencyQuantity(material.Id);
+            var suppliedBy = _allocations.SupplyWork?.GetValueOrDefault(material);
+            // Covered dependencies need the same ledger debit but no acquisition search or node copy.
+            if (required is >= 0 and var amount && amount <= (available ?? surplus))
+            {
+                var inventoryUsed = amount == 0 ? 0 : Math.Min(amount, stock.Inventory.GetValueOrDefault());
+                var surplusUsed = amount - inventoryUsed;
+                if (surplusUsed <= surplus)
+                {
+                    if (amount > 0)
+                        SetStock(material, stock.Spend(inventoryUsed, surplusUsed));
+                    return new(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
+                        0, 0, null, 0, [], TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, [], [])
+                    {
+                        AvailableStock = available,
+                        StartingStock = starting,
+                        PreparationWork = suppliedBy is not null && surplusUsed > 0
+                            ? new(TimeSpan.Zero, false, [suppliedBy, NoPreparation]) : null
+                    }, true);
+                }
+            }
+
             var parentPath = _path;
             if (request.UpgradeRoutes is not null)
                 _path = $"{parentPath}/{material.Kind}:{material.Id}";
             try
             {
-                var suppliedBy = _allocations.SupplyWork?.GetValueOrDefault(material);
                 var result = ResolveMaterial(material, required, stock, risk, allowGoldFunding);
                 var node = result.Node;
-                if (suppliedBy is not null && node.ProjectedSurplusUsed > 0)
-                    node = node with { PreparationWork = new(TimeSpan.Zero, false, [suppliedBy, WorkFor(node)]) };
                 return result with { Node = node with
                 {
                     AvailableStock = available,
-                    StartingStock = material.Kind == ProductionMaterialKind.Item
-                        ? request.Inventory.GetItemQuantity(material.Id) : request.Inventory.GetCurrencyQuantity(material.Id)
+                    StartingStock = starting,
+                    PreparationWork = suppliedBy is not null && node.ProjectedSurplusUsed > 0
+                        ? new(TimeSpan.Zero, false, [suppliedBy, WorkFor(node)]) : node.PreparationWork
                 } };
             }
             finally
@@ -1056,6 +1323,8 @@ public static partial class ProductionChainCalculator
                 }, route);
             }
 
+            (Resolution? Result, Allocations After, Allocations Opening)? fullGatherAttempt = null;
+
             Resolution? AcquireOutsideRecipes(bool locked)
             {
                 if (requiresRecipe || BankOnly)
@@ -1065,8 +1334,15 @@ public static partial class ProductionChainCalculator
 
                 var passiveSource = passive;
                 var beforeGathering = _allocations;
-                var gathering = Gather(material, required.Value, inventoryUsed, surplusUsed, shortage.Value, passiveSource is not null,
-                    locked, confidenceRisk: confidenceRisk);
+                Resolution? gathering;
+                if (!locked && fullGatherAttempt is { } attempted && attempted.Opening.Equals(beforeGathering))
+                {
+                    gathering = attempted.Result;
+                    _allocations = attempted.After;
+                }
+                else
+                    gathering = Gather(material, required.Value, inventoryUsed, surplusUsed, shortage.Value, passiveSource is not null,
+                        locked, confidenceRisk: confidenceRisk);
                 if (gathering is { CanProject: true, NeedsExternalSupply: false } &&
                     (locked || conservative || !request.ShopPurchases[material.Id].Any()))
                     return gathering;
@@ -1095,6 +1371,7 @@ public static partial class ProductionChainCalculator
             Resolution? failedRecipe = null;
             (Resolution Result, Allocations Allocations)? conditional = null;
             (Resolution? Result, Allocations After, AllocationCheckpointKey Opening)? fullFarmAttempt = null;
+            Dictionary<(Recipe Recipe, Allocations Opening), (Resolution Result, Allocations After)>? fullRecipeAttempts = null;
             List<(Resolution Result, Allocations After)>? conditionalRecipes = null;
 
             Resolution Unestimated(Recipe recipe, IReadOnlyList<ProductionDataGap> gaps, bool usesBase = false,
@@ -1145,9 +1422,24 @@ public static partial class ProductionChainCalculator
                             return Unestimated(recipe, [new(recipe.Id, unavailable)], usesBase);
                         continue;
                     }
+                    if (_smithingConfiguration is { } configuration && !usesBase &&
+                        ArtisanConsumableSkill((rankedTarget ?? request.Target).SourceSkillId) is var consumableSkill &&
+                        (recipe.Wrapper?.EntityId == consumableSkill || recipe.Definition.SkillId == consumableSkill))
+                    {
+                        if (stats.SmithingOptimization is null && (stats.SmithingSupply is not null ||
+                            stats.SmithingScarstone is not null || stats.FiremakingSupply is not null || stats.ConsumableTimingLimitation is not null))
+                        {
+                            fallback ??= Unestimated(recipe, [new(recipe.Id, "Smithing consumable substitution is unavailable for this recipe.")]);
+                            if (source?.SourceRecipeId is not null)
+                                return fallback;
+                            continue;
+                        }
+                        stats = WithSmithingConfiguration(stats, configuration);
+                    }
 
                     var estimateStats = stats.SmithingSupply is { } supply ? WithoutSmithingSupply(stats, supply) :
-                        stats.RuneSupply is { } rune ? stats with { Products = [rune.OrdinaryProduct], RuneSupply = null } : stats;
+                        WithoutRuneSupplies(stats);
+                    estimateStats = WithoutScarstone(estimateStats);
                     var wrapper = new EffectiveArtisanRecipeSnapshot(recipe.Wrapper?.EntityId ?? recipe.Definition.SkillId ?? "",
                         recipe.Id, false, false, estimateStats);
                     var quantity = remainder ?? shortage.Value;
@@ -1176,9 +1468,46 @@ public static partial class ProductionChainCalculator
                     Resolution expanded;
                     try
                     {
-                        expanded = Expand(material, remainder ?? required.Value, remainder is null ? inventoryUsed : 0,
-                            remainder is null ? surplusUsed : 0, quantity, recipe, stats,
-                            estimate, unit, usesBase, tracksOutput, source, branchRisk ?? confidenceRisk);
+                        // If ranked acquisition found no complete route, the fallback revisits
+                        // these same unlocked recipes from the original transaction.
+                        var reuse = _renewHerbloreCaches && source is null && !locked && remainder is null &&
+                            branchRisk is null && fundedRecipe is null;
+                        var key = (recipe, before);
+                        if (reuse && fullRecipeAttempts?.TryGetValue(key, out var attempt) == true)
+                        {
+                            expanded = attempt.Result;
+                            _allocations = attempt.After;
+                        }
+                        else
+                        {
+                            expanded = Expand(material, remainder ?? required.Value, remainder is null ? inventoryUsed : 0,
+                                remainder is null ? surplusUsed : 0, quantity, recipe, stats,
+                                estimate, unit, usesBase, tracksOutput, source, branchRisk ?? confidenceRisk);
+                            if (CanOptimizeRecursiveSupply(RecursiveSupplyFamily.Cooking, material) &&
+                                !locked && !usesBase && source is null && stats.Cooking?.Optimization is { } cooking)
+                                expanded = PilotCooking(material, quantity, cooking, before, expanded, branchRisk ?? confidenceRisk,
+                                    (ordinary, supplies, risk) => Expand(material, remainder ?? required.Value,
+                                        remainder is null ? inventoryUsed : 0, remainder is null ? surplusUsed : 0,
+                                        quantity, recipe, ordinary, SingleRecipeCalculator.Estimate(material.Id, quantity,
+                                            wrapper with { Stats = ordinary }, null, false, unit: unit,
+                                            noPreservation: request.UsesFullInputCosts), unit, false, tracksOutput, null, risk, supplies), stats);
+                            if (!locked && !usesBase && source is null &&
+                                CanOptimizeRecursiveSupply(RecursiveSupplyFamily.Artisan, material) &&
+                                stats.SmithingOptimization is { Firemaking: null })
+                                expanded = PilotArtisan(material, stats, before, expanded, branchRisk ?? confidenceRisk,
+                                    (configured, supplies) => Expand(material, remainder ?? required.Value, remainder is null ? inventoryUsed : 0,
+                                        remainder is null ? surplusUsed : 0, quantity, recipe, configured, estimate, unit,
+                                        false, tracksOutput, null, branchRisk ?? confidenceRisk, prepaidArtisan: supplies));
+                            if (!locked && !usesBase && source is null &&
+                                CanOptimizeRecursiveSupply(RecursiveSupplyFamily.Firemaking, material) &&
+                                stats.SmithingOptimization?.Firemaking is { EventItem: null or "MelvorBase:Firefly" } firemaking)
+                                expanded = PilotFiremaking(material, firemaking, stats, before, expanded, branchRisk ?? confidenceRisk,
+                                    configured => Expand(material, remainder ?? required.Value, remainder is null ? inventoryUsed : 0,
+                                        remainder is null ? surplusUsed : 0, quantity, recipe, configured, estimate, unit,
+                                        false, tracksOutput, null, branchRisk ?? confidenceRisk, prepaidFiremaking: true));
+                            if (reuse && compare is not null)
+                                (fullRecipeAttempts ??= new())[key] = (expanded, _allocations);
+                        }
                     }
                     finally
                     {
@@ -1595,16 +1924,21 @@ public static partial class ProductionChainCalculator
                 }
                 var gathering = Gather(material, remainder ? quantity : required.Value, remainder ? 0 : inventoryUsed,
                     remainder ? 0 : surplusUsed, quantity, passive is not null, locked: false, confidenceRisk: branchRisk ?? confidenceRisk);
+                if (_renewHerbloreCaches && !remainder && branchRisk is null)
+                    fullGatherAttempt = (gathering, _allocations, start);
                 Add(gathering);
                 _allocations = start;
                 var activities = request.GatheringSources?[material.Id] ?? [];
                 var gatheredFamily = activities.FirstOrDefault(activity => activity.ActivityId == gathering?.Node.Gathering?.ActivityId &&
                     gathering.Node.TotalDuration.HasValue) is { } selected ? AcquisitionRankingFamily(selected) : null;
+                HashSet<string>? visited = null;
                 foreach (var activity in activities)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!activity.IsAvailable || activity.IsHidden || gatheredFamily is not null && AcquisitionRankingFamily(activity) == gatheredFamily ||
                         activity.ActivityId == gathering?.Node.Gathering?.ActivityId)
+                        continue;
+                    if (_renewHerbloreCaches && !(visited ??= new(StringComparer.Ordinal)).Add(activity.ActivityId))
                         continue;
                     Add(Gather(material, remainder ? quantity : required.Value, remainder ? 0 : inventoryUsed,
                         remainder ? 0 : surplusUsed, quantity, hasPassiveSource: false, locked: false, activity.ActivityId,
@@ -1782,12 +2116,20 @@ public static partial class ProductionChainCalculator
             var reserved = source.Cycle is FishingCycle { Bait: { } bait }
                 ? bait.Stock - Math.Min(bait.Stock, AvailableBait(bait.ItemId) ?? 0) : 0;
             var key = new AcquisitionEstimateKey(adjusted, shortage, reserved, null, null, 0, Refined: true);
-            return _sharedAcquisitionEstimates is { } cache ? CachedAcquisition(cache, key, 16_384) : CalculateAcquisition(key);
+            return _sharedAcquisitionEstimates is { } cache
+                ? CachedAcquisition(cache, key, _renewHerbloreCaches ? 32_768 : 16_384) : CalculateAcquisition(key);
         }
 
         public readonly record struct AcquisitionEstimateKey(GatheringActivitySnapshot Activity, decimal Shortage,
             long ReservedFishingBait, decimal? Traps, long? HuntingBait, long ReservedOvergrowth, bool Refined = false,
-            bool Conservative = false, bool NoPreservation = false, bool AcquireHuntingTraps = false);
+            bool Conservative = false, bool NoPreservation = false, bool AcquireHuntingTraps = false)
+        {
+            // Equality still compares the entire effective snapshot. Hash the stable identities
+            // and changing forecast inputs without repeatedly hashing nested reward definitions.
+            public override int GetHashCode() => HashCode.Combine(Activity.ActivityId, Activity.ItemId, Shortage,
+                ReservedFishingBait, Traps, HuntingBait, ReservedOvergrowth,
+                HashCode.Combine(Refined, Conservative, NoPreservation, AcquireHuntingTraps));
+        }
         private Dictionary<AcquisitionEstimateKey, GatheringCalculator.Estimate>? _huntingAcquisitionEstimates;
         private Dictionary<AcquisitionEstimateKey, GatheringCalculator.Estimate>? _sharedAcquisitionEstimates;
         private HuntingProgressionForecaster.Scratch? _gatheringHuntingScratch;
@@ -1797,23 +2139,52 @@ public static partial class ProductionChainCalculator
         public void ShareAcquisitionEstimates(Dictionary<AcquisitionEstimateKey, GatheringCalculator.Estimate>? cache) =>
             _sharedAcquisitionEstimates = cache;
 
+        private Queue<AcquisitionEstimateKey>? _trapGatheringOrder;
+        private Dictionary<AcquisitionEstimateKey, GatheringCalculator.Estimate>? _trapGatheringCache;
+        private Dictionary<ProductionConfidenceBudget.JointBudgetKey, int>? _trapJointBudgets;
+        internal long TrapGatheringHits { get; private set; }
+        internal long TrapGatheringMisses { get; private set; }
+
         private GatheringCalculator.Estimate EstimateAcquisition(GatheringActivitySnapshot activity,
-            GatheringActivitySnapshot available, decimal shortage)
+            GatheringActivitySnapshot available, decimal shortage, bool fundedFishingBait = false)
         {
             if (!conservative && available.Cycle is WoodcuttingCycle { Rewards: { } wood } tree &&
                 _allocations.ProjectedOvergrowth?.GetValueOrDefault(activity.ActivityId) is > 0 and var generated)
                 available = available with { Cycle = tree with { Rewards = wood with { ProjectedOvergrowth = generated } } };
             var acquireTraps = PlansHuntingTraps && activity.IsAvailable;
             var key = new AcquisitionEstimateKey(request.ExcludesDoubling ? WithoutAcquisitionDoubling(available) : available,
-                shortage, activity.Cycle is FishingCycle { Bait: { } fishingBait }
+                shortage, !fundedFishingBait && activity.Cycle is FishingCycle { Bait: { } fishingBait }
                     ? fishingBait.Stock - Math.Min(fishingBait.Stock, AvailableBait(fishingBait.ItemId) ?? 0) : 0,
                 !acquireTraps && activity.Cycle is HuntingCycle { TrapItemId: { } trapId }
                     ? GetStock(new Material(ProductionMaterialKind.Item, trapId)).Inventory : null,
                 activity.Cycle is HuntingCycle { Bait: { } huntingBait } ? AvailableBait(huntingBait.ItemId) : null,
                 activity.Cycle is WoodcuttingCycle ? _allocations.Overgrowth.GetValueOrDefault(activity.ActivityId) : 0,
                 Conservative: conservative, NoPreservation: request.UsesFullInputCosts, AcquireHuntingTraps: acquireTraps);
+            if (_trapFundingDependencies is not null && OptionalCookingWork is null)
+            {
+                if (_sharedAcquisitionEstimates?.TryGetValue(key, out var sharedHit) == true)
+                {
+                    SharedGatheringHits++;
+                    TrapGatheringHits++;
+                    return sharedHit;
+                }
+                var cache = _trapGatheringCache ??= new();
+                if (cache.TryGetValue(key, out var hit))
+                {
+                    TrapGatheringHits++;
+                    return hit;
+                }
+                TrapGatheringMisses++;
+                var result = CalculateAcquisition(key);
+                var order = _trapGatheringOrder ??= new();
+                if (cache.Count == 32_768)
+                    cache.Remove(order.Dequeue());
+                cache.Add(key, result);
+                order.Enqueue(key);
+                return result;
+            }
             if (_sharedAcquisitionEstimates is { } shared)
-                return CachedAcquisition(shared, key, 16_384);
+                return CachedAcquisition(shared, key, _renewHerbloreCaches ? 32_768 : 16_384);
             if (_huntingSupplies is null && !(PlansHuntingTraps && activity.Cycle is HuntingCycle))
                 return CalculateAcquisition(key);
             cancellationToken.ThrowIfCancellationRequested();
@@ -1854,6 +2225,8 @@ public static partial class ProductionChainCalculator
             if (ReferenceEquals(cache, _sharedAcquisitionEstimates))
                 SharedGatheringMisses++;
             var result = CalculateAcquisition(key);
+            if (_renewHerbloreCaches && cache.Count >= limit)
+                cache.Clear();
             if (cache.Count < limit)
                 cache.Add(key, result);
             return result;
@@ -1877,118 +2250,173 @@ public static partial class ProductionChainCalculator
             static bool Overlaps(GatheringCalculator.Estimate first, GatheringCalculator.Estimate second) =>
                 first.FishingMilliseconds is { } a && second.FishingMilliseconds is { } b &&
                 (!a.IsExact || !b.IsExact) && a.Lower <= b.Upper && b.Lower <= a.Upper;
-            ThievingTraining.Method RemainingTraining(ThievingTraining.Method method) =>
-                method.Supplies.All(supply => _allocations.EquippedSupplies.GetValueOrDefault(supply.Id) == 0) ? method : method with
-                {
-                    Supplies = method.Supplies.Select(supply => supply with
-                    {
-                        Equipped = Math.Max(0, supply.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(supply.Id))
-                    }).ToArray()
-                };
-            foreach (var activity in request.GatheringSources?[material.Id] ?? [])
+            ThievingTraining.Method RemainingTraining(ThievingTraining.Method method)
             {
-                _allocations = opening;
-                cancellationToken.ThrowIfCancellationRequested();
-                if (activity.IsAvailable == locked || selectedId is not null && selectedId != activity.ActivityId)
-                    continue;
-                if (activity.IsAlternateHuntingSetup && (!PlansHuntingTraps || locked))
-                    continue;
-                if (activity.IsAlternateHuntingSetup)
-                    OptionalCookingWork?.Visit();
-                var candidateFamily = AcquisitionRankingFamily(activity);
-                if (rankingFamily is not null && candidateFamily != rankingFamily)
-                    continue;
-                if (activity.IsIncidental && (hasPassiveSource || estimate is not null && chosen?.IsIncidental == false))
-                    break;
-
-                if (!locked && activity.IsHidden)
+                ThievingTraining.Supply[]? adjusted = null;
+                for (var index = 0; index < method.Supplies.Length; index++)
                 {
-                    if (!hasPassiveSource)
-                        chosen ??= activity;
-                    continue;
+                    var supply = method.Supplies[index];
+                    var remaining = Math.Max(0, supply.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(supply.Id));
+                    if (remaining == supply.Equipped)
+                        continue;
+                    adjusted ??= method.Supplies.ToArray();
+                    adjusted[index] = supply with { Equipped = remaining };
                 }
-
-                // All forecasts read the current ledger. Reserve supplies only after selecting a route.
-                var available = AvailableMiningEquipment(activity);
-                if (available.Cycle is ThievingCycle { Training: { } training } thieving)
-                    available = available with { Cycle = thieving with { Training = RemainingTraining(training),
-                        TrainingWithoutDoubling = thieving.TrainingWithoutDoubling is { } without
-                            ? RemainingTraining(without) : null } };
-
-                var candidate = activity.Cycle is ThievingCycle { Lockpicks: { } selfSupply } && selfSupply.ItemId == material.Id
-                    ? new GatheringCalculator.Estimate(null, null, null,
-                        [new(activity.ActivityId, "This Thieving route requires the item it would supply.")])
-                    : activity.Cycle is null
-                    ? new GatheringCalculator.Estimate(null, null, null,
-                        [new(activity.ActivityId, activity.HasLiveWrapper
-                            ? activity.TimingLimitation ?? "Gathering timing is unavailable for this activity."
-                            : "The activity has no live statistics wrapper.")])
-                    : EstimateAcquisition(activity, available, shortage);
-                if (activity.IsAlternateHuntingSetup &&
-                    (candidate.Duration is null || selectedTime is { } incumbent && candidate.Duration >= incumbent))
-                    continue;
-                var traps = PlansHuntingTraps && !locked && candidate.TrapsRequired > 0 && candidate.Duration.HasValue &&
-                    activity.Cycle is HuntingCycle { TrapItemId: { } trapId }
-                    ? ResolveTraps(trapId, candidate) : null;
-                var candidateTime = traps is null ? candidate.Duration
-                    : traps.IsResolved ? AddTime(candidate.Duration, traps.Node.TotalDuration) : null;
-                if (activity.IsAlternateHuntingSetup &&
-                    (candidateTime is null || traps is not null && (traps.RequiresUnlock || HasBudgetGap(traps.Node))))
-                    continue;
-                if (rankingFamily == typeof(FishingCycle) && chosen is not null && estimate is not null &&
-                    Overlaps(candidate, estimate))
+                var food = method.SelectedFood;
+                if (food is not null)
                 {
-                    if (refinements > 0)
+                    var balance = GetStock(new Material(ProductionMaterialKind.Item, food.Id)).Inventory;
+                    if (balance < food.Stock)
+                        food = food with { Stock = (long)balance.Value };
+                }
+                return adjusted is null && ReferenceEquals(food, method.SelectedFood) ? method :
+                    method with { Supplies = adjusted ?? method.Supplies, SelectedFood = food };
+            }
+            IReadOnlyList<ProductionChainNode> chosenPilotCosts = [];
+            var chosenPilotPreparation = TimeSpan.Zero;
+            foreach (var original in request.GatheringSources?[material.Id] ?? [])
+            {
+                using var rabbit = !locked && CanOptimizeRecursiveSupply(RecursiveSupplyFamily.Hunting, material)
+                    ? RabbitHuntingCandidates(original, material, opening, shortage, confidenceRisk).GetEnumerator() : null;
+                LevelEvaluation? funding = null;
+                var activity = original;
+                var stopGathering = false;
+                do
+                {
+                    _allocations = funding?.Ledger ?? opening;
+                    IReadOnlyList<ProductionChainNode> pilotCosts = funding?.Costs ?? [];
+                    var pilotPreparation = funding?.Preparation ?? TimeSpan.Zero;
+                    GatheringCalculator.Estimate? pilotEstimate = null;
+                    if (!locked && CanOptimizeRecursiveSupply(RecursiveSupplyFamily.Mining, material) &&
+                        PilotMining(material, original, shortage, confidenceRisk) is { } mining)
+                        (activity, pilotCosts, pilotPreparation, pilotEstimate) = mining;
+                    if (!locked && _recursivePilot is { Family: RecursiveSupplyFamily.Woodcutting or RecursiveSupplyFamily.Fishing or RecursiveSupplyFamily.Thieving } &&
+                        PilotGathering(material, original, shortage, confidenceRisk) is { } gatheringPilot)
+                        (activity, pilotCosts, pilotPreparation, pilotEstimate) = gatheringPilot;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (activity.IsAvailable == locked || selectedId is not null && selectedId != activity.ActivityId)
+                        continue;
+                    if (activity.IsAlternateHuntingSetup && (!PlansHuntingTraps || locked))
+                        continue;
+                    if (activity.IsAlternateHuntingSetup)
+                        OptionalCookingWork?.Visit();
+                    var candidateFamily = AcquisitionRankingFamily(activity);
+                    if (rankingFamily is not null && candidateFamily != rankingFamily)
+                        continue;
+                    if (activity.IsIncidental && (hasPassiveSource || estimate is not null && chosen?.IsIncidental == false))
                     {
-                        refinements--;
-                        if (estimate.FishingMilliseconds is { IsExact: false })
-                            estimate = RefineFishing(chosen, shortage);
-                        if (candidate.FishingMilliseconds is { IsExact: false } && Overlaps(candidate, estimate))
-                            candidate = RefineFishing(activity, shortage);
-                    }
-                    uncertainFishingComparison |= Overlaps(candidate, estimate);
-                }
-                var faster = candidate.FishingMilliseconds is { } candidateBounds && estimate?.FishingMilliseconds is { } currentBounds &&
-                    candidate.Duration.HasValue && estimate.Duration.HasValue
-                    ? candidateBounds.Midpoint < currentBounds.Midpoint
-                    : candidateTime < selectedTime;
-                var suppliesNeeded = activity.Cycle switch
-                {
-                    MiningCycle { SightingsLogs: { } logs } when candidate.MiningHitsRequired is { } hits =>
-                        (logs.ItemId, logs.Equipped, Required: hits),
-                    ThievingCycle { Lockpicks: { } picks } when candidate.Cycles is { } attempts =>
-                        (picks.ItemId, picks.Equipped, Required: picks.Required(attempts)),
-                    _ => default
-                };
-                MiningLogEstimate? candidateSupply = null;
-                if (suppliesNeeded.ItemId is { } id)
-                {
-                    var equipped = Math.Max(0, suppliesNeeded.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(id));
-                    var bank = GetStock(new(ProductionMaterialKind.Item, id)).Inventory;
-                    candidateSupply = new(suppliesNeeded.Required, equipped, bank is { } stock ? (long)decimal.Floor(stock) : null);
-                }
-                var needsSupply = candidateSupply?.NeedsExternalSupply == true || traps is { IsResolved: false };
-                var selectedNeedsSupply = supplyUse?.NeedsExternalSupply == true || chosenTraps is { IsResolved: false };
-                if ((rankingFamily is not null && !needsSupply && faster) ||
-                    estimate is null || (estimate.Cycles is null && candidate.Cycles is not null) ||
-                    (candidate.Cycles is not null && selectedNeedsSupply && !needsSupply) ||
-                    (selectedTime is null && candidateTime is not null && !needsSupply))
-                {
-                    chosen = available;
-                    estimate = candidate;
-                    supplyUse = candidateSupply;
-                    supplyItem = suppliesNeeded.ItemId;
-                    chosenTraps = traps;
-                    afterTraps = _allocations;
-                    selectedTime = candidateTime;
-                }
-                if (selectedTime is not null && supplyUse?.NeedsExternalSupply != true)
-                {
-                    // The legacy conservative bounds are separate from the expected timing used by every player model.
-                    if (conservative || locked || candidateFamily is null ||
-                        selectedId is not null && candidateFamily != typeof(HuntingCycle))
+                        stopGathering = true;
                         break;
-                    rankingFamily = candidateFamily;
+                    }
+
+                    if (!locked && activity.IsHidden)
+                    {
+                        if (!hasPassiveSource)
+                            chosen ??= activity;
+                        continue;
+                    }
+
+                    // All forecasts read equivalent opening allocations. Reserve finite Hunting equipment before trap preparation.
+                    var available = pilotCosts.Count == 0 ? AvailableGatheringEquipment(activity) : activity;
+                    if (_procurementCreditSkill == "MelvorBase:Hunting" && available.Cycle is HuntingCycle
+                        { PreparationAward: > 0, Journal: not null, Rewards: not null } preparation)
+                        available = available with { Cycle = AdvanceHuntingJournal(preparation, activity.ActivityId, _allocations)
+                            with { CreditPreparation = true } };
+                    if (pilotEstimate is null && available.Cycle is ThievingCycle { Training: { } training } thieving)
+                        available = available with { Cycle = thieving with { Training = RemainingTraining(training),
+                            TrainingWithoutDoubling = thieving.TrainingWithoutDoubling is { } without
+                                ? RemainingTraining(without) : null } };
+
+                    var candidate = activity.Cycle is ThievingCycle { Lockpicks: { } selfSupply } && selfSupply.ItemId == material.Id
+                        ? new GatheringCalculator.Estimate(null, null, null,
+                            [new(activity.ActivityId, "This Thieving route requires the item it would supply.")])
+                        : activity.Cycle is null
+                        ? new GatheringCalculator.Estimate(null, null, null,
+                            [new(activity.ActivityId, activity.HasLiveWrapper
+                                ? activity.TimingLimitation ?? "Gathering timing is unavailable for this activity."
+                                : "The activity has no live statistics wrapper.")])
+                        : pilotEstimate ?? EstimateAcquisition(activity, available, shortage);
+                    if (funding is null) ReserveHuntingEquipment(candidate.HuntingEquipmentSpent);
+                    if (activity.IsAlternateHuntingSetup &&
+                        (candidate.Duration is null || selectedTime is { } incumbent && candidate.Duration >= incumbent))
+                        continue;
+                    var traps = PlansHuntingTraps && !locked && candidate.TrapsRequired > 0 && candidate.Duration.HasValue &&
+                        activity.Cycle is HuntingCycle { TrapItemId: { } trapId }
+                        ? ResolveTraps(trapId, candidate) : null;
+                    var candidateTime = traps is null ? AddTime(candidate.Duration, pilotPreparation)
+                        : traps.IsResolved ? AddTime(AddTime(candidate.Duration, traps.Node.TotalDuration), pilotPreparation) : null;
+                    if (activity.IsAlternateHuntingSetup &&
+                        (candidateTime is null || traps is not null && (traps.RequiresUnlock || HasBudgetGap(traps.Node))))
+                        continue;
+                    if (rankingFamily == typeof(FishingCycle) && chosen is not null && estimate is not null &&
+                        Overlaps(candidate, estimate))
+                    {
+                        if (refinements > 0)
+                        {
+                            refinements--;
+                            if (estimate.FishingMilliseconds is { IsExact: false })
+                                estimate = RefineFishing(chosen, shortage);
+                            if (candidate.FishingMilliseconds is { IsExact: false } && Overlaps(candidate, estimate))
+                                candidate = RefineFishing(available, shortage);
+                        }
+                        uncertainFishingComparison |= Overlaps(candidate, estimate);
+                    }
+                    var faster = pilotCosts.Count == 0 && chosenPilotCosts.Count == 0 &&
+                        candidate.FishingMilliseconds is { } candidateBounds && estimate?.FishingMilliseconds is { } currentBounds &&
+                        candidate.Duration.HasValue && estimate.Duration.HasValue
+                        ? candidateBounds.Midpoint < currentBounds.Midpoint
+                        : candidateTime < selectedTime;
+                    var suppliesNeeded = activity.Cycle switch
+                    {
+                        MiningCycle { SightingsLogs: { } logs } when candidate.MiningHitsRequired is { } hits =>
+                            (logs.ItemId, logs.Equipped, Required: hits),
+                        ThievingCycle { Lockpicks: { } picks } when candidate.Cycles is { } attempts =>
+                            (picks.ItemId, picks.Equipped, Required: picks.Required(attempts)),
+                        _ => default
+                    };
+                    MiningLogEstimate? candidateSupply = null;
+                    if (suppliesNeeded.ItemId is { } id)
+                    {
+                        var equipped = Math.Max(0, suppliesNeeded.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(id));
+                        var bank = GetStock(new(ProductionMaterialKind.Item, id)).Inventory;
+                        candidateSupply = new(suppliesNeeded.Required, equipped, bank is { } stock ? (long)decimal.Floor(stock) : null);
+                    }
+                    var needsSupply = candidateSupply?.NeedsExternalSupply == true || traps is { IsResolved: false };
+                    var selectedNeedsSupply = supplyUse?.NeedsExternalSupply == true || chosenTraps is { IsResolved: false };
+                    if ((rankingFamily is not null && !needsSupply && faster) ||
+                        estimate is null || (estimate.Cycles is null && candidate.Cycles is not null) ||
+                        (candidate.Cycles is not null && selectedNeedsSupply && !needsSupply) ||
+                        (selectedTime is null && candidateTime is not null && !needsSupply))
+                    {
+                        chosen = available;
+                        estimate = candidate;
+                        supplyUse = candidateSupply;
+                        supplyItem = suppliesNeeded.ItemId;
+                        chosenTraps = traps;
+                        afterTraps = _allocations;
+                        selectedTime = candidateTime;
+                        chosenPilotCosts = pilotCosts;
+                        chosenPilotPreparation = pilotPreparation;
+                    }
+                    if (selectedTime is not null && supplyUse?.NeedsExternalSupply != true)
+                    {
+                        // The legacy conservative bounds are separate from the expected timing used by every player model.
+                        if (conservative || locked || candidateFamily is null ||
+                            selectedId is not null && candidateFamily != typeof(HuntingCycle))
+                        {
+                            stopGathering = true;
+                            break;
+                        }
+                        rankingFamily = candidateFamily;
+                    }
+                } while (NextRabbitVariant());
+                if (stopGathering) break;
+
+                bool NextRabbitVariant()
+                {
+                    if (rabbit?.MoveNext() != true) return false;
+                    (activity, funding) = rabbit.Current;
+                    return true;
                 }
             }
 
@@ -1996,9 +2424,47 @@ public static partial class ProductionChainCalculator
             if (chosen is null)
                 return null;
 
-            var confidenceFallback = UsesConfidence;
+            if (estimate?.HuntingProgress is { } huntingProgress && !locked && chosen.Cycle is HuntingCycle { Journal: { } openingJournal })
+            {
+                var journals = _allocations.HuntingJournals ?? ImmutableDictionary<string, HuntingPreparationProgress>.Empty;
+                var previous = journals.GetValueOrDefault(chosen.ActivityId);
+                _allocations = _allocations with
+                {
+                    HuntingXp = _allocations.HuntingXp + huntingProgress.SkillXp,
+                    HuntingJournals = journals.SetItem(chosen.ActivityId, new(
+                        0, Math.Max(previous?.JournalXp ?? openingJournal.Experience, openingJournal.Experience) + huntingProgress.JournalXp,
+                        huntingProgress.Discovered || previous?.Discovered == true))
+                };
+            }
+
+            // Capture expected mining credit before replacing output counts with material confidence reserves.
+            var expectedMining = estimate;
+            var miningXp = !locked && !chosen.UsesBaseStats && estimate?.Duration is not null &&
+                chosen.Cycle is MiningCycle { BreakXp: > 0 and < double.PositiveInfinity and var award,
+                    RawShatterChance: >= 0 and <= 1 and var shatter, FiniteSupplies: null, Consumable: null } &&
+                estimate.Cycles is > 0 and var breaks ? breaks * award * (1 + shatter) : (double?)null;
+            var woodcuttingXp = !locked && !chosen.UsesBaseStats && estimate?.Duration is not null &&
+                chosen.Cycle is WoodcuttingCycle { CutXp: > 0 and < double.PositiveInfinity and var cutAward } &&
+                estimate.Cycles is > 0 and var woodCuts ? woodCuts * cutAward : (double?)null;
+            var fishingXp = !locked && !chosen.UsesBaseStats && estimate?.Duration is not null &&
+                chosen.Cycle is FishingCycle { XpPerCast: > 0 and var castXp } &&
+                (estimate.FishingExpectedCasts ?? estimate.Cycles) is > 0 and var casts ? casts * castXp : (double?)null;
+            var confidenceFallback = UsesConfidence && (chosenPilotCosts.Count == 0 || estimate?.DependableOutput is null);
+            if (UsesConfidence && !locked && !chosen.UsesBaseStats && estimate is { Duration: not null } fishingEstimate &&
+                (chosen.Cycle is FishingCycle { Potion: not null } or FishingCycle { Bait: not null }))
+            {
+                confidenceFallback = true;
+                if (!request.ExcludesDoubling &&
+                    GatheringCalculator.BudgetFiniteFishingAcquisition(chosen, shortage, confidenceRisk, cancellationToken) is { } fishingBudget)
+                {
+                    estimate = fishingEstimate with { DependableOutput = shortage,
+                        BaitRequired = Math.Max(fishingEstimate.BaitRequired, fishingBudget.Bait),
+                        FishingDosesUsed = Math.Max(fishingEstimate.FishingDosesUsed, fishingBudget.Potion) };
+                    confidenceFallback = false;
+                }
+            }
             if (UsesConfidence && !locked && !chosen.UsesBaseStats && estimate?.Cycles is not null &&
-                chosen.Cycle is MiningCycle { SightingsLogs: null, Consumable: null, RewardItemId: null } or WoodcuttingCycle &&
+                chosen.Cycle is MiningCycle { SightingsLogs: null, Consumable: null, FiniteSupplies: null, RewardItemId: null } or WoodcuttingCycle &&
                 (chosen.Cycle is not WoodcuttingCycle { Rewards: { } wood } ||
                     !wood.Entries.Any(row => row.ItemId == material.Id && row.Cadence == GatheringRewardCadence.OnHit)))
             {
@@ -2015,7 +2481,12 @@ public static partial class ProductionChainCalculator
                         estimate = estimate.ProjectedOvergrowthSpent > 0
                             ? estimate with { DependableOutput = shortage, OvergrowthSpent = Math.Max(
                                 estimate.OvergrowthSpent, floor.OvergrowthSpent) }
-                            : floor with { Duration = timing.Duration, Gaps = timing.Gaps };
+                            : (_procurementCreditSkill == "MelvorBase:Mining" && miningXp is not null ||
+                               _procurementCreditSkill == "MelvorBase:Woodcutting" && woodcuttingXp is not null)
+                                ? expectedMining! with { DependableOutput = floor.Output }
+                                : floor with { Duration = timing.Duration, Gaps = timing.Gaps,
+                                    WoodcuttingExpectedHits = timing.WoodcuttingExpectedHits,
+                                    WoodcuttingSupplyDosesUsed = timing.WoodcuttingSupplyDosesUsed };
                         confidenceFallback = false;
                     }
                 }
@@ -2040,8 +2511,8 @@ public static partial class ProductionChainCalculator
                 }
                 if (chosen.Cycle is WoodcuttingCycle { OvergrowthGeneration: { } generation } tree &&
                     generation.Chance is > 0 and <= 1 && routeEstimate.Cycles is > 0 and var cuts &&
-                    GatheringCalculator.HitsPerTree(tree, false) is > 0 and var hits &&
-                    hits * cuts * generation.Chance is > 0 and < (double)decimal.MaxValue and var expected)
+                    (routeEstimate.WoodcuttingExpectedHits ?? GatheringCalculator.HitsPerTree(tree, false) * cuts) is > 0 and var hits &&
+                    hits * generation.Chance is > 0 and < (double)decimal.MaxValue and var expected)
                 {
                     var recipientGrowth = _allocations.ProjectedOvergrowth ?? ImmutableDictionary<string, decimal>.Empty;
                     // Every successful roll supplies the same stack to each eligible bush.
@@ -2067,19 +2538,51 @@ public static partial class ProductionChainCalculator
                 FishingCycle fishing => fishing.Bait?.ItemId,
                 _ => null
             };
-            if (estimate is { BaitRequired: > 0 } && usedBaitId is not null)
+            if (estimate is { BaitRequired: > 0 } && usedBaitId is not null &&
+                !chosenPilotCosts.Any(row => row.Id == usedBaitId))
             {
                 var bait = new Material(ProductionMaterialKind.Item, usedBaitId);
                 var stock = GetStock(bait);
                 var fromInventory = Math.Min(decimal.Floor(stock.Inventory ?? 0), estimate.BaitRequired);
                 SetStock(bait, stock.Spend(fromInventory, estimate.BaitRequired - fromInventory));
             }
+            if (chosenPilotCosts.Count == 0 && estimate is { FishingDosesUsed: > 0 } && chosen.Cycle is FishingCycle { Potion: { } fishingPotion })
+            {
+                var used = _allocations.EquippedSupplies.GetValueOrDefault(fishingPotion.ItemId) + estimate.FishingDosesUsed;
+                _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(fishingPotion.ItemId, used) };
+            }
             if (estimate is { MiningDosesUsed: > 0 } && chosen.Cycle is MiningCycle { Consumable: { } dose })
             {
                 var used = _allocations.EquippedSupplies.GetValueOrDefault(dose.ItemId) + estimate.MiningDosesUsed;
                 _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(dose.ItemId, used) };
             }
+            if (chosenPilotCosts.Count == 0 && estimate?.WoodcuttingSupplyDosesUsed is { } woodSpent)
+                foreach (var entry in woodSpent)
+                {
+                    var used = _allocations.EquippedSupplies.GetValueOrDefault(entry.Key) + entry.Value;
+                    _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Key, used) };
+                }
+            if (chosenPilotCosts.Count == 0 && estimate?.MiningSupplyDosesUsed is { } miningSpent)
+                foreach (var entry in miningSpent)
+                {
+                    var used = _allocations.EquippedSupplies.GetValueOrDefault(entry.Key) + entry.Value;
+                    _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Key, used) };
+                }
             IReadOnlyList<ProductionChainNode> supplies = chosenTraps is null ? [] : [chosenTraps.Node];
+            if (chosenPilotCosts.Count == 0 && estimate is { FishingDosesUsed: > 0 } &&
+                chosen.Cycle is FishingCycle { Potion: { } equippedFishing })
+                supplies = [.. supplies, EquippedMaterial(equippedFishing.ItemId, equippedFishing.Equipped, estimate.FishingDosesUsed)];
+            if (chosenPilotCosts.Count == 0 && estimate?.WoodcuttingSupplyDosesUsed is { } woodReservations &&
+                chosen.Cycle is WoodcuttingCycle { FiniteSupplies: { } finiteWood })
+                supplies = [.. supplies, .. finiteWood.Supplies.Where(supply => woodReservations.GetValueOrDefault(supply.ItemId) > 0)
+                    .Select(supply => EquippedMaterial(supply.ItemId, supply.Equipped, woodReservations[supply.ItemId]))];
+            if (chosenPilotCosts.Count == 0 && estimate is { MiningDosesUsed: > 0 } &&
+                chosen.Cycle is MiningCycle { Consumable: { } equippedMining })
+                supplies = [.. supplies, EquippedMaterial(equippedMining.ItemId, equippedMining.Equipped, estimate.MiningDosesUsed)];
+            if (chosenPilotCosts.Count == 0 && estimate?.MiningSupplyDosesUsed is { } miningReservations &&
+                chosen.Cycle is MiningCycle { FiniteSupplies: { } finiteMining })
+                supplies = [.. supplies, .. finiteMining.Supplies.Where(supply => miningReservations.GetValueOrDefault(supply.ItemId) > 0)
+                    .Select(supply => EquippedMaterial(supply.ItemId, supply.Equipped, miningReservations[supply.ItemId]))];
             if (supplyUse is not null && supplyItem is { } supplyId)
             {
                 var equippedUsed = _allocations.EquippedSupplies.GetValueOrDefault(supplyId) + supplyUse.EquippedUsed;
@@ -2090,9 +2593,12 @@ public static partial class ProductionChainCalculator
                 var supplyNode = MiningLogNode(supplyId, supplyUse);
                 supplies = [chosen.Cycle is ThievingCycle ? supplyNode with { MiningLogs = null, Lockpicks = supplyUse } : supplyNode];
             }
+            if (chosenPilotCosts.Count == 0 && chosen.Cycle is HuntingCycle { FiniteEquipment: { } finite } &&
+                estimate?.HuntingEquipmentSpent is { } huntingSpent)
+                supplies = [.. supplies, .. HuntingEquipmentNodes(finite, huntingSpent)];
             if (estimate is { ThievingSupplies.Count: > 0 })
             {
-                foreach (var entry in estimate.ThievingSupplies)
+                foreach (var entry in estimate.ThievingSupplies.Where(entry => !chosenPilotCosts.Any(row => row.Id == entry.Supply.Id)))
                 {
                     var used = _allocations.EquippedSupplies.GetValueOrDefault(entry.Supply.Id) + entry.Used;
                     _allocations = _allocations with
@@ -2100,22 +2606,45 @@ public static partial class ProductionChainCalculator
                         EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Supply.Id, used)
                     };
                 }
-                supplies = [.. supplies, .. estimate.ThievingSupplies.Select(entry => ThievingEquippedSupply(entry.Supply, entry.Used))];
+                supplies = [.. supplies, .. estimate.ThievingSupplies.Where(entry => !chosenPilotCosts.Any(row => row.Id == entry.Supply.Id))
+                    .Select(entry => ThievingEquippedSupply(entry.Supply, entry.Used))];
             }
+            if (estimate?.ThievingFood is { } foodUse && !chosenPilotCosts.Any(row => row.Id == foodUse.Id))
+            {
+                var foodMaterial = new Material(ProductionMaterialKind.Item, foodUse.Id);
+                var foodStock = GetStock(foodMaterial);
+                if (foodStock.Inventory is null)
+                    foodStock = foodStock with { Inventory = foodUse.Stock };
+                SetStock(foodMaterial, foodStock.Spend(foodUse.Used));
+                supplies = [.. supplies, ThievingFoodSupply(foodUse.Id, foodUse.Used, foodStock.Inventory)];
+            }
+            if (estimate?.ThievingHealing is { } healing)
+                supplies = ThievingFoodMaterialRows(supplies, healing);
             var canProject = estimate?.Cycles is not null ||
                 chosen.Cycle is MiningCycle { RewardItemId: not null } && estimate?.Duration is not null;
             var node = SchedulePreparation(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed, surplusUsed,
                 shortage, canProject ? 0 : shortage, null, null, [new(material.Id, estimate?.Output)],
-                estimate?.Duration, chosenTraps?.Node.TotalDuration ?? (chosenTraps is null && canProject ? TimeSpan.Zero : null),
-                chosenTraps is null ? estimate?.Duration : selectedTime, supplies, gaps.AsReadOnly())
+                estimate?.Duration, chosenTraps is not null ? AddTime(chosenTraps.Node.TotalDuration, chosenPilotPreparation) :
+                    canProject ? chosenPilotPreparation : null,
+                chosenTraps is null ? AddTime(estimate?.Duration, chosenPilotPreparation) : selectedTime,
+                chosenPilotCosts.Count == 0 ? supplies : [.. chosenPilotCosts, .. supplies], gaps.AsReadOnly())
             {
                 Gathering = new GatheringActivityEstimate(chosen.ActivityId, estimate?.Cycles)
-                { Identity = chosen.Identity, IsApproximate = estimate?.IsApproximate == true },
+                { Identity = chosen.Identity, IsApproximate = estimate?.IsApproximate == true,
+                    HuntingSetup = estimate?.Duration is not null && chosen.Cycle is HuntingCycle setup &&
+                        (setup.TraplessEnabled || setup.TrapItemId is not null)
+                        ? new(setup.TraplessEnabled, setup.TrapItemId, estimate.BaitRequired > 0 ? setup.Bait?.ItemId : null)
+                        : null,
+                    ThievingLethalRisk = estimate?.ThievingLethalRisk == true, ThievingHealing = estimate?.ThievingHealing },
                 IsLocked = locked,
                 HasPreservableCosts = chosen.Cycle is HuntingCycle { TrapItemId: not null, Limitation: null,
                     RawTrapPreservation: null or > 0 and <= 1 },
                 UsesBaseStats = chosen.UsesBaseStats,
                 HasConfidenceFallback = confidenceFallback,
+                MiningPreparationXp = miningXp,
+                WoodcuttingPreparationXp = woodcuttingXp,
+                FishingPreparationXp = fishingXp,
+                ThievingPreparationXp = !locked && !chosen.UsesBaseStats ? estimate?.ThievingXp : null,
                 Prerequisites = chosen.Prerequisites
             });
             if (request.FarmingHerbs is not null && node.PreparationWork is null)
@@ -2138,11 +2667,7 @@ public static partial class ProductionChainCalculator
                 _activeItems.Add(material.Id);
                 try
                 {
-                    var trap = new Material(ProductionMaterialKind.Item, id);
-                    var result = Resolve(trap, hunt.TrapsRequired, confidenceRisk: confidenceRisk);
-                    if (hunt.ExpectedTrapsConsumed == 0 && result.IsResolved)
-                        ReturnUnconsumedStock(new(ProductionMaterialKind.Item, id, hunt.TrapsRequired, null, null), result.Node, []);
-                    return result;
+                    return FundHuntingTraps(id, hunt.TrapsRequired, confidenceRisk, hunt.ExpectedTrapsConsumed == 0);
                 }
                 finally
                 {
@@ -2151,8 +2676,60 @@ public static partial class ProductionChainCalculator
             }
         }
 
-        private GatheringActivitySnapshot AvailableMiningEquipment(GatheringActivitySnapshot activity)
+        internal void SetHuntingOpening(Allocations opening) => _allocations = opening;
+
+        private bool? _tracksHuntingPreparation;
+        private bool TracksHuntingPreparation => _tracksHuntingPreparation ??= request.GatheringSources?.Any(group =>
+            group.Any(source => source.Cycle is HuntingCycle { PreparationAward: > 0, Journal: not null, Rewards: not null })) == true;
+
+        internal Resolution[] ResolveHuntingPreparation(IReadOnlyList<ProductionChainNode> supplies, double risk, out Allocations prepared)
         {
+            _procurementCreditSkill = TracksHuntingPreparation ? "MelvorBase:Hunting" : null;
+            try
+            {
+                var materials = supplies.Select(supply => Resolve(new(ProductionMaterialKind.Item, supply.Id),
+                    supply.RequiredQuantity, confidenceRisk: risk)).ToArray();
+                prepared = _allocations;
+                return materials;
+            }
+            finally { _procurementCreditSkill = null; }
+        }
+
+        internal void ReserveHuntingEquipment(IReadOnlyDictionary<string, long>? spent)
+        {
+            if (spent is null)
+                return;
+            foreach (var entry in spent)
+                _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(entry.Key,
+                    _allocations.EquippedSupplies.GetValueOrDefault(entry.Key) + entry.Value) };
+        }
+
+        private HuntingCycle RemainingHuntingEquipment(HuntingCycle hunt) =>
+            hunt.FiniteEquipment is { } finite && finite.Supplies.Any(supply =>
+                _allocations.EquippedSupplies.GetValueOrDefault(supply.ItemId) > 0) ? hunt with { FiniteEquipment = finite with
+            {
+                Supplies = finite.Supplies.Select(supply => supply with
+                { Equipped = Math.Max(0, supply.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(supply.ItemId)) }).ToArray()
+            } } : hunt;
+
+        private GatheringActivitySnapshot AvailableGatheringEquipment(GatheringActivitySnapshot activity)
+        {
+            if (activity.Cycle is HuntingCycle { FiniteEquipment: not null } hunting)
+                return activity with { Cycle = RemainingHuntingEquipment(hunting) };
+            if (activity.Cycle is FishingCycle { Potion: { } potion } fishing)
+                return activity with { Cycle = fishing with { Potion = potion with
+                    { Equipped = Math.Max(0, potion.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(potion.ItemId)) } } };
+            if (activity.Cycle is WoodcuttingCycle { FiniteSupplies: not null })
+                return WoodcuttingTimeline.WithRemaining(activity, _allocations.EquippedSupplies);
+            if (activity.Cycle is MiningCycle { FiniteSupplies: not null })
+            {
+                var remaining = WithRemainingDoses(activity, _allocations.EquippedSupplies);
+                if (remaining.Cycle is MiningCycle { FiniteSupplies: not null, SightingsLogs: { } logs } finite &&
+                    _allocations.EquippedSupplies.GetValueOrDefault(logs.ItemId) > 0)
+                    remaining = remaining with { Cycle = finite with { SightingsLogs = logs with
+                        { Equipped = Math.Max(0, logs.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(logs.ItemId)) } } };
+                return remaining;
+            }
             if (activity.Cycle is not MiningCycle { Consumable: { } effect } rock)
                 return activity;
             var left = Math.Max(0, effect.Equipped - _allocations.EquippedSupplies.GetValueOrDefault(effect.ItemId));
@@ -2181,11 +2758,11 @@ public static partial class ProductionChainCalculator
                 return false;
             return source.Cycle switch
             {
-                WoodcuttingCycle { Rewards: null } => true,
-                WoodcuttingCycle { Rewards: { HasCompleteRewardTable: true } rewards } =>
+                WoodcuttingCycle { Rewards: null, FiniteSupplies: null } => true,
+                WoodcuttingCycle { Rewards: { HasCompleteRewardTable: true } rewards, FiniteSupplies: null } =>
                     rewards.Entries.Where(row => row.ItemId == source.ItemId).All(row => row.Chance == 0 ||
                         row.Chance == 1 && row.Cadence != GatheringRewardCadence.OnHit),
-                MiningCycle { RawExtraProductChance: 0 or 1, RawShatterChance: 0 or 1, RewardItemId: null, Consumable: null } rock =>
+                MiningCycle { RawExtraProductChance: 0 or 1, RawShatterChance: 0 or 1, RewardItemId: null, Consumable: null, FiniteSupplies: null } rock =>
                     !(UsesConfidence || conservative) || rock is { RawExtraProductChance: 0, RawShatterChance: 0 },
                 _ => false
             };
@@ -2193,13 +2770,58 @@ public static partial class ProductionChainCalculator
 
         private Resolution Expand(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
             decimal shortage, Recipe recipe, EffectiveArtisanRecipeStats stats, ProductionEstimate estimate,
-            ProductionTargetUnit unit, bool usesBase, bool tracksOutput, ProductionTarget? source, double confidenceRisk)
+            ProductionTargetUnit unit, bool usesBase, bool tracksOutput, ProductionTarget? source, double confidenceRisk,
+            IReadOnlyList<CookingSupply>? pilotSupplies = null, bool prepaidFiremaking = false,
+            IReadOnlyList<CookingSupply>? prepaidArtisan = null)
+        {
+            if (_preparationPotionSplit is { PreparationItem: { } first, SecondPreparationItem: not null } allocation &&
+                first == material.Id && stats.SmithingSupply is { } potion && potion.Id == allocation.Potion.Id)
+            {
+                var opening = _allocations.EquippedSupplies.GetValueOrDefault(potion.Id, potion.Quantity);
+                // The first dependency can be fulfilled by several resolver fragments.
+                // Apply one cap across the whole preparation checkpoint.
+                var used = Math.Max(0, _preparationPotionOpening - opening);
+                var allowed = Math.Max(0, allocation.FirstPreparationLimit - used);
+                var hidden = Math.Max(0, opening - allowed);
+                if (hidden > 0)
+                {
+                    _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(potion.Id, opening - hidden) };
+                    try
+                    {
+                        return ExpandRecipe(material, required, inventoryUsed, surplusUsed, shortage, recipe, stats,
+                            estimate, unit, usesBase, tracksOutput, source, confidenceRisk, pilotSupplies, prepaidFiremaking, prepaidArtisan);
+                    }
+                    finally
+                    {
+                        var remaining = _allocations.EquippedSupplies.GetValueOrDefault(potion.Id, opening - hidden);
+                        _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(potion.Id, remaining + hidden) };
+                    }
+                }
+            }
+            return ExpandRecipe(material, required, inventoryUsed, surplusUsed, shortage, recipe, stats,
+                estimate, unit, usesBase, tracksOutput, source, confidenceRisk, pilotSupplies, prepaidFiremaking, prepaidArtisan);
+        }
+
+        private Resolution ExpandRecipe(Material material, decimal required, decimal? inventoryUsed, decimal surplusUsed,
+            decimal shortage, Recipe recipe, EffectiveArtisanRecipeStats stats, ProductionEstimate estimate,
+            ProductionTargetUnit unit, bool usesBase, bool tracksOutput, ProductionTarget? source, double confidenceRisk,
+            IReadOnlyList<CookingSupply>? pilotSupplies, bool prepaidFiremaking, IReadOnlyList<CookingSupply>? prepaidArtisan)
         {
             var assistedStats = stats;
+            if (stats.FiremakingSupply is not null)
+            {
+                stats = FiremakingBudgetStats(stats);
+                estimate = SingleRecipeCalculator.Estimate(material.Id, shortage,
+                    new EffectiveArtisanRecipeSnapshot("", recipe.Id, false, false, stats),
+                    null, conservative, unit: unit, noPreservation: request.UsesFullInputCosts);
+            }
             var smithingSupply = stats.SmithingSupply;
+            var deferPotion = _preparationPotionSplit is { PreparationItem: { } item } split && item != material.Id &&
+                split.SecondPreparationItem != material.Id && smithingSupply?.Id == split.Potion.Id;
             var runeSupply = stats.RuneSupply;
             var herbloreSupply = stats.HerbloreSupply;
-            if (herbloreSupply is not null)
+            var catalyst = stats.HerbloreCatalyst;
+            if (herbloreSupply is not null || catalyst is not null)
             {
                 stats = WithoutHerbloreSupply(stats);
                 estimate = SingleRecipeCalculator.Estimate(material.Id, shortage,
@@ -2208,9 +2830,17 @@ public static partial class ProductionChainCalculator
             }
             if (smithingSupply is not null)
                 stats = WithoutSmithingSupply(stats, smithingSupply);
-            if (runeSupply is not null)
-                stats = stats with { Products = [runeSupply.OrdinaryProduct], RuneSupply = null };
+            if (deferPotion)
+            {
+                assistedStats = WithoutSmithingSupply(assistedStats, smithingSupply!);
+                smithingSupply = null;
+            }
+            stats = WithoutScarstone(stats);
+            stats = WithoutRuneSupplies(stats);
             var confidenceFallback = false;
+            var cookingSuccesses = !conservative && !usesBase && !recipe.IsLocked &&
+                stats.Cooking?.RawSuccessChance is > 0 and <= 1 and var success && estimate.ExpectedCrafts is > 0 and var attempts
+                ? (double)attempts * success : (double?)null;
             string? cookingMaterialConfidenceNote = null;
             if (UsesConfidence)
             {
@@ -2224,8 +2854,8 @@ public static partial class ProductionChainCalculator
                 ProductionEstimate? budget = null;
                 if (!usesBase && !recipe.IsLocked)
                 {
-                    var key = (recipe, material.Id, shortage, confidenceRisk);
-                    if (source is not null || _levelProductionBudgets is null || !_levelProductionBudgets.TryGetValue(key, out budget))
+                    var key = new LevelProductionBudgetKey(recipe, _smithingConfiguration, material.Id, shortage, confidenceRisk, unit);
+                    if (source is not null || pilotSupplies is not null || _levelProductionBudgets is null || !_levelProductionBudgets.TryGetValue(key, out budget))
                     {
                         var sacrificed = source?.SacrificialAnvil is not null;
                         var budgetUnit = sacrificed ? ProductionTargetUnit.CompletedCrafts : unit;
@@ -2244,9 +2874,10 @@ public static partial class ProductionChainCalculator
                         budget = ProductionConfidenceBudget.Calculate(material.Id,
                             sacrificed ? budgetBasis.CraftsRequired.GetValueOrDefault() : shortage,
                             budgetStats, budgetBasis, budgetUnit,
-                            confidenceRisk / 2, source is not null, recipe.Definition?.PassiveAcquisitionSource is not null,
+                            confidenceRisk / 2, source is not null || pilotSupplies is not null, recipe.Definition?.PassiveAcquisitionSource is not null,
                             recipe.Id, request.UsesFullInputCosts, _levelQuantiles, cancellationToken,
-                            source is not null ? _cookingProductionSupplies : null, OptionalCookingWork);
+                            pilotSupplies ?? (source is not null ? _cookingProductionSupplies : null), OptionalCookingWork,
+                            _trapFundingDependencies is not null && OptionalCookingWork is null ? _trapJointBudgets ??= new() : null);
                         if (budget is null && source is not null && _cookingProductionSupplies is { Count: > 0 } &&
                             budgetStats.Cooking is { RawPreservationOnFailure: >= 0 and <= 1 and var fail } cooking &&
                             budgetStats.RawPreservation is >= 0 and <= 1 and var successPreservation)
@@ -2270,7 +2901,7 @@ public static partial class ProductionChainCalculator
                         }
                         if ((sacrificed || unit == ProductionTargetUnit.AggregateProductItems) && budget is not null)
                             budget = budget with { Outputs = sacrificed ? [] : estimate.Outputs };
-                        if (source is null && _levelProductionBudgets is { } cache)
+                        if (source is null && pilotSupplies is null && _levelProductionBudgets is { } cache)
                         {
                             var order = _levelProductionBudgetOrder!;
                             if (cache.Count == LevelProductionBudgetLimit)
@@ -2283,7 +2914,10 @@ public static partial class ProductionChainCalculator
                 if (budget is not null)
                     estimate = recipe.Definition?.IsFiremakingEventAcquisition == true ||
                         source is not null && request.ExcludesDoubling ||
-                        !bankedOnly && _smithingPreparation?.ContainsKey(recipe.Id) == true
+                        !bankedOnly && _smithingPreparation?.ContainsKey(recipe.Id) == true ||
+                        _procurementCreditSkill == "MelvorBase:Cooking" && cookingSuccesses is not null ||
+                        _procurementCreditSkill is ("MelvorBase:Crafting" or "MelvorBase:Beastcrafting" or "MelvorBase:Fletching" or "MelvorBase:Runecrafting" or "MelvorBase:Herblore" or "MelvorBase:Firemaking") &&
+                        recipe.Wrapper?.EntityId == _procurementCreditSkill
                         ? estimate with { Materials = budget.Materials, Outputs = budget.Outputs } : budget;
                 else
                 {
@@ -2294,6 +2928,61 @@ public static partial class ProductionChainCalculator
                             : budgetBasis;
                 }
             }
+            var ordinaryMaterials = estimate.Materials;
+            var craftingOpening = _allocations;
+            var burnPotion = FiremakingPreservationSupply(assistedStats);
+            var burnQuantity = burnPotion is null ? 0 : FiremakingRemaining(craftingOpening, burnPotion);
+            if (!conservative && !request.UsesFullInputCosts && !confidenceFallback &&
+                unit == ProductionTargetUnit.CompletedCrafts && burnPotion is not null &&
+                estimate.CraftsRequired is > 0 and var burns &&
+                FiremakingPreservationMaterials(assistedStats, burnPotion, burnQuantity, burns, ordinaryMaterials,
+                    UsesConfidence ? confidenceRisk / 2 : null) is { } burnMaterials)
+                estimate = estimate with { Materials = burnMaterials };
+            var craftingQuantity = 0L;
+            if (!conservative && !request.UsesFullInputCosts && !confidenceFallback &&
+                smithingSupply is { UsesFiniteIngredientPreservation: true } craftingPotion && estimate.CraftsRequired is > 0 and var count)
+            {
+                craftingQuantity = prepaidArtisan is null
+                    ? _allocations.EquippedSupplies.GetValueOrDefault(craftingPotion.Id, craftingPotion.Quantity) : craftingPotion.Quantity;
+                var budgetCrafts = (long)(estimate.ConfidenceAttempts ?? (int)Math.Min(int.MaxValue, count));
+                if (unit is not (ProductionTargetUnit.CompletedCrafts or ProductionTargetUnit.CreditedSteps))
+                {
+                    // Use a deterministic output upper bound when preservation and output
+                    // confidence would otherwise share the same risk allowance.
+                    budgetCrafts = stats.Products?.Where(product => product.ItemId == material.Id && product.RawChance > 0)
+                        .ToArray() is [{ RawChance: 1, Quantity: > 0 and var lot }] &&
+                        decimal.Ceiling(shortage / lot) is > 0 and <= int.MaxValue and var lots
+                        ? Math.Max(budgetCrafts, (long)lots) : 0;
+                }
+                if (CraftingPreservationMaterials(stats, craftingPotion, craftingQuantity, budgetCrafts,
+                    ordinaryMaterials, UsesConfidence ? confidenceRisk / 2 : null) is { } improved)
+                    estimate = estimate with { Materials = improved };
+            }
+            var catalystQuantity = catalyst is null ? 0 : prepaidArtisan is null
+                ? _allocations.EquippedSupplies.GetValueOrDefault(catalyst.Id, catalyst.Quantity) : catalyst.Quantity;
+            if (!conservative && !request.UsesFullInputCosts && !confidenceFallback &&
+                catalyst is { IngredientPreservationBonus: > 0 } && estimate.CraftsRequired is > 0 and var brewTicks)
+            {
+                var budgetTicks = unit == ProductionTargetUnit.CompletedCrafts ? brewTicks :
+                    (long)Math.Min(int.MaxValue, decimal.Ceiling(shortage / Math.Max(1, stats.Products?.FirstOrDefault()?.Quantity ?? 1)));
+                if (CatalystPreservationMaterials(stats, catalyst, catalystQuantity, budgetTicks, ordinaryMaterials,
+                    UsesConfidence ? confidenceRisk / 2 : null) is { } improved)
+                    estimate = estimate with { Materials = improved };
+            }
+            var ordinaryEstimate = estimate;
+            var coveredReward = source is null && !confidenceFallback
+                ? FiniteArtisanReward(recipe, material.Id, shortage, stats, assistedStats, unit, confidenceRisk,
+                    usesBase, prepaidArtisan is not null) ??
+                    OtherFiniteArtisanReward(recipe, material.Id, shortage, stats, assistedStats, estimate, unit, confidenceRisk,
+                        usesBase, prepaidArtisan is not null || prepaidFiremaking)
+                : null;
+            if (coveredReward is { Estimate.Materials: { } coveredCosts } && ordinaryEstimate.Materials is { } currentCosts &&
+                coveredCosts.All(cost => currentCosts.Any(current => current.Kind == cost.Kind && current.Id == cost.Id &&
+                    cost.RequiredQuantity <= current.RequiredQuantity)))
+                estimate = coveredReward.Estimate;
+            else
+                coveredReward = null;
+
             Resolution BankFailure() => new(new ProductionChainNode(material.Kind, material.Id, required, inventoryUsed,
                 surplusUsed, shortage, shortage, recipe.Id, null, null, null, null, null, [], []), false);
             if (BankOnly)
@@ -2311,23 +3000,46 @@ public static partial class ProductionChainCalculator
                 _activeItems.Add(material.Id);
             try
             {
-                if (estimate.Materials is { } costs)
+                // A recursive ingredient may itself spend the equipped potion. Reprice
+                // from the opening allocation if the provisional preservation allowance
+                // no longer has its guaranteed coverage.
+                for (var pass = 0; ; pass++)
                 {
-                    ingredients = new Resolution[costs.Count];
-                    for (var index = 0; index < costs.Count; index++)
+                    if (estimate.Materials is { } costs)
                     {
-                        var cost = costs[index];
-                        var resolved = Resolve(new Material(cost.Kind, cost.Id), cost.RequiredQuantity,
-                            confidenceRisk: confidenceRisk / (2 * costs.Count));
-                        ingredients[index] = resolved;
-                        if (BankOnly && (!resolved.IsResolved || resolved.Node.TotalDuration is null || HasBudgetGap(resolved.Node)))
+                        ingredients = new Resolution[costs.Count];
+                        for (var index = 0; index < costs.Count; index++)
                         {
-                            return BankFailure();
+                            var cost = costs[index];
+                            var resolved = Resolve(new Material(cost.Kind, cost.Id), cost.RequiredQuantity,
+                                confidenceRisk: confidenceRisk / (2 * costs.Count));
+                            ingredients[index] = resolved;
+                            if (BankOnly && (!resolved.IsResolved || resolved.Node.TotalDuration is null || HasBudgetGap(resolved.Node)))
+                            {
+                                return BankFailure();
+                            }
                         }
                     }
+                    else
+                        ingredients = null;
+                    if (pass == 0 && coveredReward is not null && prepaidArtisan is null && !prepaidFiremaking &&
+                        !coveredReward.HasCoverage(_allocations))
+                    {
+                        _allocations = craftingOpening;
+                        coveredReward = null;
+                        estimate = ordinaryEstimate with { Materials = ordinaryMaterials };
+                        continue;
+                    }
+                    if (pass != 0 || coveredReward is not null || ReferenceEquals(estimate.Materials, ordinaryMaterials) ||
+                        !(burnPotion is not null && FiremakingRemaining(_allocations, burnPotion) < burnQuantity ||
+                          prepaidArtisan is null && smithingSupply is { UsesFiniteIngredientPreservation: true } finitePotion &&
+                            _allocations.EquippedSupplies.GetValueOrDefault(finitePotion.Id, finitePotion.Quantity) < craftingQuantity ||
+                          prepaidArtisan is null && catalyst is { IngredientPreservationBonus: > 0 } &&
+                            _allocations.EquippedSupplies.GetValueOrDefault(catalyst.Id, catalyst.Quantity) < catalystQuantity))
+                        break;
+                    _allocations = craftingOpening;
+                    estimate = estimate with { Materials = ordinaryMaterials };
                 }
-                else
-                    ingredients = null;
             }
             finally
             {
@@ -2338,23 +3050,86 @@ public static partial class ProductionChainCalculator
             var canProject = stats.ItemCosts is not null && stats.CurrencyCosts is not null &&
                 ingredients is not null && ingredients.All(ingredient => ingredient.CanProject);
             string? smithingTiming = null;
+            double? smithingXp = null;
             HerbloreConsumablePhase? brewingSupply = null;
-            if (canProject && !conservative && smithingSupply is not null)
+            var carver = assistedStats.SmithingScarstone is { SupplyId:
+                "MelvorBase:ElkAntlerCarver" or "MelvorBase:CaribouAntlerCarver" } cutter ? cutter : null;
+            var openingEquipped = _allocations.EquippedSupplies;
+            if (prepaidArtisan is not null)
+                _allocations = _allocations with { EquippedSupplies = openingEquipped.RemoveRange(prepaidArtisan.Select(supply => supply.Id)) };
+            if (coveredReward is null && canProject && !conservative && (smithingSupply?.OrdinaryProduct is not null || carver is not null))
+                estimate = ApplyFletchingOutput(estimate, assistedStats, stats, smithingSupply, carver,
+                    material.Id, shortage, unit);
+            if (canProject && !conservative && assistedStats.SmithingScarstone is not null)
+                estimate = ApplySmithingScarstone(estimate, assistedStats, stats, smithingSupply, material.Id, shortage,
+                    carver is null && coveredReward is null ? unit : ProductionTargetUnit.CompletedCrafts,
+                    source is not null || (assistedStats.SmithingScarstone.SupplyId != SmithingScarstoneSupply.ItemId &&
+                        !bankedOnly && _smithingPreparation?.ContainsKey(recipe.Id) == true),
+                    source?.SacrificialAnvil is not null, out smithingTiming, out smithingXp);
+            else if (canProject && !conservative && smithingSupply is not null)
                 estimate = ApplySmithingPotion(estimate, assistedStats, stats, smithingSupply, material.Id, shortage,
-                    unit, source is not null, source?.SacrificialAnvil is not null, out smithingTiming);
-            if (canProject && !conservative && runeSupply is not null)
-                estimate = ApplyRuneSupply(estimate, assistedStats, runeSupply, material.Id, shortage, unit, out smithingTiming);
-            if (!conservative && !recipe.IsLocked && herbloreSupply is not null &&
+                    coveredReward is null ? unit : ProductionTargetUnit.CompletedCrafts,
+                    source is not null, source?.SacrificialAnvil is not null, out smithingTiming);
+            if (canProject && !conservative && (assistedStats.RuneToolSupply is not null ||
+                runeSupply is not null && assistedStats.Products is { Count: > 1 }))
+                estimate = ApplyRuneTool(estimate, assistedStats, stats, runeSupply, assistedStats.RuneToolSupply, material.Id, shortage,
+                    coveredReward is null ? unit : ProductionTargetUnit.CompletedCrafts);
+            else if (canProject && !conservative && runeSupply is not null)
+                estimate = ApplyRuneSupply(estimate, assistedStats, runeSupply, material.Id, shortage,
+                    coveredReward is null ? unit : ProductionTargetUnit.CompletedCrafts, out smithingTiming);
+            if (!conservative && !recipe.IsLocked && (herbloreSupply is not null || catalyst is not null) &&
                 estimate.ExpectedCrafts is > 0 and var ordinaryTicks)
             {
-                var phase = HerblorePhase(assistedStats, ordinaryTicks, shortage, unit == ProductionTargetUnit.CompletedCrafts);
+                var phase = HerblorePhase(assistedStats, ordinaryTicks, shortage, coveredReward is not null || unit == ProductionTargetUnit.CompletedCrafts);
                 if (phase.Duration is { } duration)
                 {
                     brewingSupply = phase.Phase;
-                    SpendHerbloreSupply(herbloreSupply, phase.Phase.EstimatedChargesUsed);
+                    if (herbloreSupply is not null)
+                        SpendHerbloreSupply(herbloreSupply, phase.Phase.EstimatedChargesUsed);
                     var ticks = (long)decimal.Ceiling(phase.Ticks);
                     estimate = estimate with { ExpectedCrafts = phase.Ticks, CraftsRequired = ticks, ProductionDuration = duration,
                         Brewing = SingleRecipeCalculator.ReadBrewingEstimate(assistedStats.Herblore!, recipe.Id, ticks, []) };
+                }
+            }
+            if (!conservative && !recipe.IsLocked && assistedStats.FiremakingSupply is not null &&
+                (canProject || source is not null) &&
+                ForecastFiremaking(assistedStats, material.Id, coveredReward is null ? shortage : estimate.ExpectedCrafts!.Value,
+                    coveredReward is not null || unit == ProductionTargetUnit.CompletedCrafts) is { } fire)
+            {
+                if (canProject && !prepaidFiremaking)
+                    _allocations = fire.Ledger;
+                estimate = estimate with { CraftsRequired = (long)decimal.Ceiling(fire.Actions), ExpectedCrafts = fire.Actions,
+                    ProductionDuration = fire.Duration, Outputs = coveredReward is null ? fire.Outputs : estimate.Outputs };
+            }
+            if (prepaidArtisan is not null)
+                _allocations = _allocations with { EquippedSupplies = openingEquipped };
+            else if (canProject && !prepaidFiremaking && coveredReward is { } guaranteed)
+            {
+                // Later dependencies cannot spend charges backing this branch's input budget.
+                // The potion's extra required charge stays available after the last reward.
+                if (guaranteed.Potion is { ConsumesOnRecipe: true, Preservation: < 1 } heldPotion)
+                    Reserve(heldPotion.Id, heldPotion.Quantity, guaranteed.PotionSteps - 1);
+                if (guaranteed.Tool is { EffectivePreservation: < 1 } heldTool)
+                    Reserve(heldTool.SupplyId, heldTool.Quantity, guaranteed.ToolCrafts);
+
+                foreach (var claim in guaranteed.Claims ?? [])
+                {
+                    var debit = claim.Charges - claim.Guard;
+                    if (debit <= 0)
+                        continue;
+                    if (claim.CountsSpent)
+                        _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(claim.Id,
+                            Math.Max(openingEquipped.GetValueOrDefault(claim.Id) + debit,
+                                _allocations.EquippedSupplies.GetValueOrDefault(claim.Id))) };
+                    else
+                        Reserve(claim.Id, claim.Quantity, debit);
+                }
+
+                void Reserve(string id, long equipped, long spent)
+                {
+                    var opening = openingEquipped.GetValueOrDefault(id, equipped);
+                    _allocations = _allocations with { EquippedSupplies = _allocations.EquippedSupplies.SetItem(id,
+                        Math.Min(opening - spent, _allocations.EquippedSupplies.GetValueOrDefault(id, opening))) };
                 }
             }
             var preparation = ingredients is null || stats.ItemCosts is null || stats.CurrencyCosts is null
@@ -2371,7 +3146,12 @@ public static partial class ProductionChainCalculator
                 ExpectedCrafts = estimate.ExpectedCrafts,
                 Brewing = estimate.Brewing,
                 BrewingSupply = brewingSupply,
-                SmithingPotionTiming = smithingTiming ?? stats.ConsumableTimingLimitation,
+                SmithingPotionTiming = smithingTiming is null ? stats.ConsumableTimingLimitation :
+                    stats.ConsumableTimingLimitation is null ? smithingTiming : smithingTiming + " " + stats.ConsumableTimingLimitation,
+                SmithingPreparationXp = _procurementCreditSkill == "MelvorBase:Firemaking" && !recipe.IsLocked && !usesBase &&
+                    assistedStats.FiremakingXp is { } firemakingXp && estimate.ExpectedCrafts is { } burnsForXp
+                        ? firemakingXp * (double)burnsForXp : smithingXp,
+                CookingExpectedSuccesses = cookingSuccesses,
                 HasPreservableCosts = SingleRecipeCalculator.PreservationAffectsCosts(stats),
                 HasConfidenceFallback = confidenceFallback,
                 HasProductionConfidenceFallback = confidenceFallback,
@@ -2380,8 +3160,14 @@ public static partial class ProductionChainCalculator
                 UsesBaseStats = usesBase,
                 Prerequisites = recipe.Prerequisites()
             });
-            if (request.FarmingHerbs is not null)
+            if (request.FarmingHerbs is not null && node.PreparationWork is null)
                 node = node with { PreparationWork = WorkFor(node) };
+            if (_smithingConfiguration is null && prepaidArtisan is null && !prepaidFiremaking && canProject && !conservative)
+            {
+                var equipped = EquippedArtisanRows(assistedStats, openingEquipped).ToArray();
+                if (equipped.Length != 0)
+                    node = node with { Ingredients = [.. node.Ingredients!, .. equipped] };
+            }
             if (canProject && !confidenceFallback && herbloreSupply is null)
             {
                 bool? supportedInputs = null;
@@ -2390,7 +3176,8 @@ public static partial class ProductionChainCalculator
                         ReturnUnconsumedStock(cost, ingredient.Node, gaps);
 
                 // Inputs and external shortages are accounted for before promising any output to later branches.
-                foreach (var output in unit == ProductionTargetUnit.AggregateProductItems || recipe.Definition?.IsFiremakingEventAcquisition == true
+                foreach (var output in unit == ProductionTargetUnit.AggregateProductItems || assistedStats.FiremakingSupply is not null ||
+                             recipe.Definition?.IsFiremakingEventAcquisition == true
                              ? [] : estimate.Outputs ?? [])
                 {
                     var excess = output.Quantity - (unit is ProductionTargetUnit.Items or ProductionTargetUnit.SingleProductItems &&
@@ -2411,14 +3198,18 @@ public static partial class ProductionChainCalculator
                     !HasFundingGap(ingredient.Node) && (!UsesConfidence || !HasBudgetGap(ingredient.Node)));
             }
 
-            if (tracksOutput && request.Target.SourceSkillId == "MelvorBase:Herblore" && stats.Herblore is not null &&
+            if (tracksOutput && (request.Target.SourceSkillId == "MelvorBase:Herblore" ||
+                _procurementCreditSkill == "MelvorBase:Herblore") && stats.Herblore is not null &&
                 !recipe.IsLocked && !usesBase && !confidenceFallback && canProject &&
                 stats.Products is [{ RawChance: 1, Quantity: > 0 } produced] &&
                 ingredients!.All(ingredient => ingredient.IsResolved && !HasFundingGap(ingredient.Node) && !HasBudgetGap(ingredient.Node)))
             {
                 var maximumLot = (assistedStats.Products?.FirstOrDefault()?.Quantity ?? produced.Quantity) *
                     (assistedStats.RawDoubling > 0 ? 2m : 1m);
-                RecordProduced(produced.ItemId, decimal.Ceiling(shortage / maximumLot) * produced.Quantity);
+                var quantity = _procurementCreditSkill == "MelvorBase:Herblore" && estimate.ExpectedCrafts is > 0 and var timedTicks
+                    ? timedTicks * produced.Quantity * (1 + (decimal)(stats.RawDoubling ?? 0))
+                    : decimal.Ceiling(shortage / maximumLot) * produced.Quantity;
+                RecordProduced(produced.ItemId, quantity);
             }
 
             return new Resolution(node, canProject, ingredients?.Any(ingredient => ingredient.NeedsExternalSupply) == true,
@@ -2476,6 +3267,7 @@ public static partial class ProductionChainCalculator
 
         private Stock GetStock(Material material)
         {
+            _trapFundingDependencies?.Add(material);
             if (_allocations.Stock.TryGetValue(material, out var stock))
                 return stock;
 
@@ -2495,6 +3287,7 @@ public static partial class ProductionChainCalculator
 
         private void SetStock(Material material, Stock stock)
         {
+            _trapFundingDependencies?.Add(material);
             _allocations = _allocations with { Stock = _allocations.Stock.SetItem(material, stock) };
             if (stock.Surplus == 0 && _allocations.SupplyWork is { } supply && supply.ContainsKey(material))
                 _allocations = _allocations with { SupplyWork = supply.Remove(material) };

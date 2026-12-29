@@ -176,6 +176,93 @@ internal static class DiscreteRewardStoppingTime
         }
     }
 
+    internal static (double[] Attempts, bool Approximate)? EstimatePhases(long target,
+        IReadOnlyList<(Payout[] Rewards, long Limit)> phases, int workLimit, CancellationToken token)
+    {
+        var attempts = new double[phases.Count];
+        var rewards = new Payout[phases.Count][];
+        for (var i = 0; i < phases.Count; i++)
+            if (!Read(phases[i].Rewards, out rewards[i])) return null;
+        if (phases.Count == 1)
+        {
+            var forecast = Estimate(target, rewards[0], workLimit: workLimit, token: token);
+            return forecast is { } result ? ([result.Ordinary.Midpoint], !result.Ordinary.IsExact) : null;
+        }
+        if (phases.Count == 2)
+        {
+            var forecast = Estimate(target, rewards[1], rewards[0], phases[0].Limit, workLimit, token);
+            return forecast is { } result ?
+                ([result.Boosted.Midpoint, result.Ordinary.Midpoint], !result.Boosted.IsExact || !result.Ordinary.IsExact) : null;
+        }
+
+        // Propagate the probability of each unfinished target through independent finite phases.
+        var work = phases.Take(phases.Count - 1).Select((p, i) =>
+            (double)p.Limit * (rewards[i].Length + 1)).Sum() + rewards[^1].Length;
+        if (target < int.MaxValue && target * work <= workLimit)
+        {
+            var remaining = new double[(int)target + 1];
+            var next = new double[remaining.Length];
+            remaining[^1] = 1;
+            for (var i = 0; i < phases.Count - 1; i++)
+            {
+                var zero = Math.Max(0, 1 - rewards[i].Sum(p => p.Probability));
+                for (long cast = 0; cast < phases[i].Limit; cast++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Array.Clear(next);
+                    for (var r = 1; r < remaining.Length; r++)
+                    {
+                        var probability = remaining[r];
+                        attempts[i] += probability;
+                        next[r] += probability * zero;
+                        foreach (var payout in rewards[i])
+                            if (payout.Units < r) next[r - (int)payout.Units] += probability * payout.Probability;
+                    }
+                    (remaining, next) = (next, remaining);
+                }
+            }
+            var chance = rewards[^1].Sum(p => p.Probability);
+            if (chance == 0 && remaining.Skip(1).Sum() > 1e-12) return null;
+            var tail = new double[remaining.Length];
+            for (var r = 1; r < remaining.Length && chance > 0; r++)
+            {
+                var count = 1d;
+                foreach (var payout in rewards[^1])
+                    if (payout.Units < r) count += payout.Probability * tail[r - (int)payout.Units];
+                tail[r] = count / chance;
+                attempts[^1] += remaining[r] * tail[r];
+            }
+            return (attempts, false);
+        }
+
+        // Large targets use the existing finite stopping-time solver per phase, with expected residual.
+        if (rewards[^1].Length == 0 && phases.Take(phases.Count - 1).Select((phase, i) =>
+            rewards[i].Sum(p => p.Probability) >= 1 && rewards[i].Length > 0
+                ? (double)phase.Limit * rewards[i][0].Units : 0).Sum() < target)
+            return null;
+        var need = (double)target;
+        var approximate = false;
+        for (var i = 0; i < phases.Count && need > 0; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var rate = Mean(rewards[i]);
+            if (rate == 0)
+            {
+                if (i == phases.Count - 1) return null;
+                attempts[i] = phases[i].Limit;
+                continue;
+            }
+            var stationary = Estimate((long)Math.Ceiling(need), rewards[i], workLimit: workLimit, token: token);
+            if (stationary is null) return null;
+            attempts[i] = Math.Min(phases[i].Limit, stationary.Value.Ordinary.Midpoint);
+            if (attempts[i] < phases[i].Limit) return (attempts, approximate || !stationary.Value.Ordinary.IsExact ||
+                i < phases.Count - 1 && (rewards[i].Length != 1 || rewards[i][0].Probability < 1));
+            approximate |= rewards[i].Length != 1 || rewards[i][0].Probability < 1;
+            need = Math.Max(0, need - attempts[i] * rate);
+        }
+        return (attempts, approximate);
+    }
+
     private static bool Read(IReadOnlyList<Payout> payouts, out Payout[] positive)
     {
         positive = [];

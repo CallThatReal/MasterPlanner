@@ -14,6 +14,7 @@ using GamesByMalcs.Melvor2.Components.Statistics;
 using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Data.Items;
+using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Entities.Bank;
 using GamesByMalcs.Melvor2.Entities.Mining;
 using MasterPlanner.Core;
@@ -32,7 +33,7 @@ internal sealed partial class MasteryPlan
         public GatheringObjective Objective { get; } = objective;
         public MiningEntity Skill { get; } = skill;
         public int Selected { get; } = selected;
-        public string? SelectedId => Selected == 0 ? null : Objective.Choices[Selected - 1].Id;
+        public string? SelectedId => Objective.Unit == "breaks" ? Objective.Choices[0].Id : Selected == 0 ? null : Objective.Choices[Selected - 1].Id;
         public (double? Current, double? Required) Progress { get; } = progress;
         public long Remaining { get; } = MasteryCompletion.RemainingQuantity(progress.Current, progress.Required) ?? 0;
         public double Xp { get; } = skill.Experience.Xp;
@@ -45,12 +46,16 @@ internal sealed partial class MasteryPlan
         public Dictionary<string, long> Balances { get; } = new(StringComparer.Ordinal);
         public List<object?> Inputs { get; } = [selected, progress, objective.MiningLevel.HasValue ? skill.Experience.Xp : null, skill.Experience.LevelCap];
         public IEnumerator<MiningChoice>? Capture { get; set; }
+        public IEnumerator<ProductionPlanRequest?>? SupplyCapture { get; set; }
+        public ProductionPlanRequest? Procurement { get; set; }
+        public bool SupplyCaptureStarted { get; set; }
     }
 
     private sealed record MiningChoice(GatheringChoice Choice, GatheringActivitySnapshot? Activity, bool Locked,
         IReadOnlyList<RecipeRequirement> Requirements, double? UnlockXp, double? BreakXp);
     private sealed record MiningResult(string? ChoiceId, ProductionChainNode? Reward,
-        ProductionChainCalculator.MiningLevelRoute? Level, bool Partial, IReadOnlyList<string>? Untimed = null, ProductionChainCalculator.MiningGoldRoute? Mixed = null);
+        ProductionChainCalculator.MiningLevelRoute? Level, bool Partial, IReadOnlyList<string>? Untimed = null,
+        ProductionChainCalculator.MiningGoldRoute? Mixed = null, GatheringActivitySnapshot? EffectiveActivity = null);
     private MiningRequest? _miningRequest;
     private OpeningRankingWork<MiningRequest, MiningResult>? _miningWork;
 
@@ -111,12 +116,12 @@ internal sealed partial class MasteryPlan
         var request = new MiningRequest(game, task, objective, skill, _selectedRecipe, ReadObjectiveProgress(task));
         request.Capture = CaptureMiningChoices(request).GetEnumerator();
         _miningRequest = request;
-        _window?.ShowContent();
+        _window?.ShowContent(resultReady: false);
         if (_lastInputs is null)
         {
-            _productionView?.SetRecipeOptions([("Recommended Route", null), .. objective.Choices.Select(choice =>
+            _productionView?.SetRecipeOptions(objective.Unit == "breaks" ? [] : [("Recommended Route", null), .. objective.Choices.Select(choice =>
                 (choice.Name, choice.Icon))], request.Selected);
-            _productionView?.SetFindingBestMethod(request.Selected == 0);
+            _productionView?.SetFindingBestMethod(request.SelectedId is null);
         }
         PlannerTree.ProcessFrame += PollMiningRoutes;
     }
@@ -143,7 +148,7 @@ internal sealed partial class MasteryPlan
             if (rock?.IsHidden == true && unlock == 0)
                 unlock = null;
             var activity = request.SelectedId is null || request.SelectedId == choice.Id
-                ? GatheringSourceReader.ReadMiningActivity(action, recipe, rock, retainProgress: true) : null;
+                ? GatheringSourceReader.ReadMiningActivity(action, recipe, rock, retainProgress: true, optimizationGame: request.Game) : null;
             if (activity?.Cycle is MiningCycle cycle)
             {
                 if (cycle.SightingsLogs is { } logs && bank is not null &&
@@ -187,12 +192,17 @@ internal sealed partial class MasteryPlan
 
     private static bool MiningStockIsCurrent(MiningRequest request)
     {
-        if (request.Balances.Count == 0)
+        if (request.Balances.Count == 0 && request.Procurement is null)
             return true;
         var items = request.Game.Data.GetDataRegistryOutput<Item>();
-        return request.Game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) && entity is BankEntity bank &&
-            request.Balances.All(entry => items?.TryGetObjectById(entry.Key, out var item) == true &&
-                bank.Inventory.GetQuantity(item) == entry.Value);
+        var currencies = request.Game.Data.GetDataRegistryOutput<Currency>();
+        if (!request.Game.Entities.TryGetObjectById("MelvorBase:Bank", out var entity) || entity is not BankEntity bank) return false;
+        if (request.Procurement is { } procurement)
+            return new SmithingRankingStock(procurement.Inventory, []).IsCurrent([], ItemBalance, CurrencyBalance);
+        return request.Balances.All(entry => ItemBalance(entry.Key) == entry.Value);
+
+        long? ItemBalance(string id) => items?.TryGetObjectById(id, out var item) == true ? bank.Inventory.GetQuantity(item) : null;
+        long? CurrencyBalance(string id) => currencies?.TryGetObjectById(id, out var currency) == true ? bank.Wallet.GetQuantity(currency) : null;
     }
 
     private void PollMiningRoutes()
@@ -237,13 +247,32 @@ internal sealed partial class MasteryPlan
             }
             if (request.Capture is not null)
                 return;
-            var inventory = new ProductionInventory(null, itemBalances: request.Balances);
+            if (!request.SupplyCaptureStarted)
+            {
+                request.SupplyCaptureStarted = true;
+                if (request.Choices.Select(choice => choice.Activity).OfType<GatheringActivitySnapshot>().FirstOrDefault() is { } first &&
+                    request.Choices.Any(choice => choice.Activity?.Cycle is MiningCycle { Optimization: not null }))
+                    request.SupplyCapture = ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1) { SourceSkillId = "MelvorBase:Mining" },
+                        model: CalculationModel.Expected, additionalAcquisitionItems: ProductionChainCalculator.MiningPotionIds.Concat(
+                            [ProductionChainCalculator.MiningNails, ProductionChainCalculator.MiningSplint]).Concat(ProductionChainCalculator.MiningLogIds)).GetEnumerator();
+            }
+            while (request.SupplyCapture is { } supplies && InRankingCaptureSlice(start))
+            {
+                if (supplies.MoveNext()) request.Procurement = supplies.Current ?? request.Procurement;
+                else { supplies.Dispose(); request.SupplyCapture = null; }
+            }
+            if (request.SupplyCapture is not null) return;
+            var inventory = request.Procurement?.Inventory ?? new ProductionInventory(null, itemBalances: request.Balances);
             foreach (var choice in request.Choices)
             {
                 request.Inputs.Add((choice.Choice.Id, choice.Locked, choice.UnlockXp, choice.BreakXp));
                 if (choice.Activity is { } activity)
                     request.Inputs.AddRange(ProductionChainCalculator.CaptureInputs(Target(request, activity), activity, inventory));
             }
+            if (request.Procurement is { } procurement)
+                request.Inputs.AddRange(ProductionChainCalculator.CaptureInputs(procurement,
+                    ProductionChainCalculator.MiningPotionIds.Concat([ProductionChainCalculator.MiningNails, ProductionChainCalculator.MiningSplint])
+                        .Select(id => new ProductionTarget(id, 1)).ToArray()));
             if (_lastInputs?.SequenceEqual(request.Inputs) == true)
             {
                 StopMiningRoutes();
@@ -280,7 +309,10 @@ internal sealed partial class MasteryPlan
             var xp = request.Xp;
             _miningWork = StartOpeningRanking(request, token =>
             {
-                var route = ProductionChainCalculator.ForecastMiningLevel(methods, inventory, xp, target, cap, chosen, token);
+                var route = request.Procurement is { } procurement ? ProductionChainCalculator.OptimizeMiningLevel(procurement,
+                    request.Choices.Where(choice => choice.BreakXp is > 0 && choice.Activity?.Cycle is MiningCycle)
+                        .Select(choice => new ProductionChainCalculator.MiningOptimizationMethod(choice.Activity!, choice.UnlockXp, choice.BreakXp!.Value)).ToArray(),
+                    xp, target, cap, chosen, token) : ProductionChainCalculator.ForecastMiningLevel(methods, inventory, xp, target, cap, chosen, token);
                 return new MiningResult(chosen ?? route?.Steps.FirstOrDefault().ActivityId, null, route, incomplete);
             });
             return;
@@ -291,6 +323,12 @@ internal sealed partial class MasteryPlan
         var skillId = request.Objective.SkillId;
         _miningWork = StartOpeningRanking(request, token =>
         {
+            if (request.Procurement is { } procurement)
+            {
+                var optimized = ProductionChainCalculator.OptimizeMiningReward(procurement, candidates, remaining, gold, chosen, token);
+                return new MiningResult(chosen ?? optimized.Activity?.ActivityId, optimized.Plan, null, optimized.Untimed.Count > 0,
+                    optimized.Untimed, optimized.Mixed, optimized.Activity);
+            }
             var ranking = chosen is null ? ProductionChainCalculator.RankMiningReward(candidates, remaining, inventory, gold, token) : default;
             var winner = chosen is not null ? candidates.FirstOrDefault(activity => activity.ActivityId == chosen) : ranking.Winner;
             var estimate = winner is null ? null : ProductionChainCalculator.Calculate(
@@ -309,6 +347,7 @@ internal sealed partial class MasteryPlan
         _miningRequest = null;
         PlannerTree.ProcessFrame -= PollMiningRoutes;
         request.Capture?.Dispose();
+        request.SupplyCapture?.Dispose();
         if (_miningWork is { } work)
         {
             _miningWork = null;
@@ -327,14 +366,14 @@ internal sealed partial class MasteryPlan
         if (_productionView is not { } view)
             return;
         var activity = request.Choices.FirstOrDefault(option => option.Choice.Id == result?.ChoiceId);
-        (string, Godot.Texture2D?)[] options = [("Recommended Route", null), .. request.Choices.Select(choice =>
+        (string, Godot.Texture2D?)[] options = request.Objective.Unit == "breaks" ? [] : [("Recommended Route", null), .. request.Choices.Select(choice =>
             (choice.Locked ? $"{choice.Choice.Name} (Locked)" : choice.Choice.Name, choice.Choice.Icon))];
         view.SetRecipeOptions(options, request.Selected);
         if (request.Objective.MiningLevel is { } level)
         {
             var steps = result?.Level?.Steps;
             var route = steps is not null ? ProductionPlanLabels.LevelRouteRows(
-                steps.Select(step => (step.ActivityId, request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
+                steps.Select(step => (step.ActivityId, step.Actions == 0 ? "Preparation" : request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name,
                     step.Actions, step.StartXp, step.EndXp)).ToArray(),
                 request.Choices.Select(choice => choice.UnlockXp).OfType<double>().ToArray(),
                 request.Skill.Experience.Table.GetLevelFromXp, request.Level, level, steps.Select(step => step.Materials).ToArray()) : null;
@@ -343,20 +382,22 @@ internal sealed partial class MasteryPlan
                 $"Current level {request.Level:N0} / {level:N0}", options, request.Selected, activity?.Choice.Name,
                 activity?.Choice.Icon, result?.Level?.Duration,
                 steps is null ? null : (long)Math.Ceiling(steps.Sum(step => step.Actions)),
-                activity?.Locked == true, activity?.Requirements ?? [], route, route is null ? logs : [], result?.Partial == true);
+                activity?.Locked == true && !(steps is { Count: > 0 } &&
+                    (steps[0].Actions == 0 || activity.UnlockXp is { } unlock && unlock <= steps[0].StartXp)),
+                activity?.Requirements ?? [], route, route is null ? logs : [], result?.Partial == true);
             _window?.SetDetails(result?.Level is null && activity?.Locked != true ? "No complete Mining level estimate is available." : "");
         }
         else if (activity is not null && result?.Reward is { } reward)
         {
             var gold = request.Objective.Unit == "GP";
-            var odds = !gold && activity.Activity is { } snapshot
+            var odds = !gold && (result.EffectiveActivity ?? activity.Activity) is { } snapshot
                 ? ProductionChainCalculator.MiningPerHitDropChance(snapshot) : null;
             var note = request.Selected == 0 && result.Untimed is { Count: > 0 } unavailable
                 ? "No complete estimate for " + string.Join(", ", request.Choices.Where(choice => unavailable.Contains(choice.Choice.Id))
                     .Select(choice => choice.Choice.Name)) + "." : null;
             view.Render(request.Game, new(reward.Id, request.Remaining), reward, false, note, activity.Choice.Icon,
                 false, (activity.Choice.Name, request.Objective.Unit),
-                miningReward: new(gold, odds, result.Mixed?.Steps.Select(step =>
+                miningReward: request.Objective.Unit == "breaks" ? null : new(gold, odds, result.Mixed?.Steps.Select(step =>
                     (request.Choices.First(choice => choice.Choice.Id == step.ActivityId).Choice.Name, step)).ToArray()));
             _window?.SetDetails("");
         }

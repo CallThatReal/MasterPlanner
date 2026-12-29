@@ -29,17 +29,18 @@ namespace MasterPlanner;
 internal static partial class GatheringSourceReader
 {
     public static IEnumerable<GatheringActivitySnapshot> Read(Game game, bool includeNativeHuntingBait = true,
-        bool includeHuntingSetups = false)
+        bool includeHuntingSetups = false, bool huntingPreparation = false, bool runitePilot = false, bool rabbitPilot = false,
+        IReadOnlySet<string>? recursiveProducts = null)
     {
         if (!game.IsSaveLoaded || GameAccess.IsComputingOffline)
             return [];
 
         var components = game.Entities.GetAllObjects().SelectMany(entity => entity.Components.Values).ToArray();
-        return ReadWoodcutting(game, components.OfType<WoodcuttingActionComponent>())
-            .Concat(ReadMining(game, components.OfType<MiningActionComponent>()))
-            .Concat(ReadFishing(game, components.OfType<FishingActionComponent>()))
+        return ReadWoodcutting(game, components.OfType<WoodcuttingActionComponent>(), recursiveProducts)
+            .Concat(ReadMining(game, components.OfType<MiningActionComponent>(), runitePilot))
+            .Concat(ReadFishing(game, components.OfType<FishingActionComponent>(), recursiveProducts: recursiveProducts))
             .Concat(ReadHunting(game, components.OfType<HuntingActionComponent>(), includeNativeHuntingBait,
-                includeHuntingSetups: includeHuntingSetups))
+                includeHuntingSetups: includeHuntingSetups, huntingPreparation: huntingPreparation, rabbitPilot: rabbitPilot))
             .Where(source => !source.IsQuestOnly);
     }
 
@@ -48,7 +49,7 @@ internal static partial class GatheringSourceReader
             .OfType<HuntingActionComponent>(), includeNativeBait: false, objectivesOnly: true);
 
     private static IEnumerable<GatheringActivitySnapshot> ReadWoodcutting(Game game,
-        IEnumerable<WoodcuttingActionComponent> components)
+        IEnumerable<WoodcuttingActionComponent> components, IReadOnlySet<string>? recursiveProducts)
     {
         var registry = game.Data.GetDataRegistryOutput<WoodcuttingRecipe>();
         var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
@@ -56,7 +57,8 @@ internal static partial class GatheringSourceReader
             component => component.Trees, recipe => recipe.Id);
         foreach (var (recipe, component, tree) in activities)
         {
-            var source = ReadWoodcuttingActivity(component, recipe, tree);
+            var source = ReadWoodcuttingActivity(component, recipe, tree, optimizationGame:
+                recursiveProducts?.Contains(recipe.Product.Item.Id) == true ? game : null);
             yield return source;
             if (source.IsQuestOnly)
                 continue;
@@ -76,7 +78,7 @@ internal static partial class GatheringSourceReader
     }
 
     internal static GatheringActivitySnapshot ReadWoodcuttingActivity(WoodcuttingActionComponent? component,
-        WoodcuttingRecipe recipe, WoodcuttingTree? tree, bool includeRewards = true, bool includeTiming = true)
+        WoodcuttingRecipe recipe, WoodcuttingTree? tree, bool includeRewards = true, bool includeTiming = true, Game? optimizationGame = null)
     {
         var groups = WoodcuttingRequirements(recipe, tree);
         var source = Source(component, "Woodcutting", recipe.Id, recipe.DisplayName.Text, recipe.Product.Item.Id,
@@ -107,12 +109,13 @@ internal static partial class GatheringSourceReader
             EffectiveYield = quantity,
             DoublableYield = Doublable(quantity, stats.FlatProductQuantity?.Total?.Value),
             RawDoubling = stats.DoublingChance?.Total?.Value,
-            Cycle = new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
+            Cycle = ReadWoodcuttingFinite(component, recipe, stats, new WoodcuttingCycle(stats.MaxHealth?.Value, stats.DoubleDamageChance?.Total?.Value,
                 stats.InstantCutChance?.Total?.Value, stats.WeakSpotChance?.Total?.Value)
             {
                 Rewards = rewards,
+                CutXp = stats.Experience?.XpToAdd?.Value,
                 OvergrowthGeneration = includeRewards && tree is not null ? ReadOvergrowthGeneration(tree) : null
-            }
+            }, optimizationGame)
         };
     }
 
@@ -185,7 +188,7 @@ internal static partial class GatheringSourceReader
         }
     }
 
-    private static IEnumerable<GatheringActivitySnapshot> ReadMining(Game game, IEnumerable<MiningActionComponent> components)
+    private static IEnumerable<GatheringActivitySnapshot> ReadMining(Game game, IEnumerable<MiningActionComponent> components, bool runitePilot)
     {
         var registry = game.Data.GetDataRegistryOutput<MiningRecipe>();
         var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
@@ -195,7 +198,8 @@ internal static partial class GatheringSourceReader
         {
             if (IsQuestMiningRecipe(recipe))
                 continue;
-            var source = ReadMiningActivity(component, recipe, rock);
+            var source = ReadMiningActivity(component, recipe, rock,
+                optimizationGame: runitePilot && recipe.Product.Item.Id == "MelvorBase:RuniteOre" ? game : null);
             yield return source;
             var incidental = source.Cycle is MiningCycle { Rewards.Entries: { } rewards }
                 ? rewards.Where(reward => reward.Chance > 0).Select(reward => reward.ItemId)
@@ -219,7 +223,7 @@ internal static partial class GatheringSourceReader
     }
 
     internal static GatheringActivitySnapshot ReadMiningActivity(MiningActionComponent? component, MiningRecipe recipe, MiningRock? rock,
-        bool retainProgress = false)
+        bool retainProgress = false, Game? optimizationGame = null)
     {
         var groups = MiningRequirements(recipe, rock);
         var logGate = component is null ? null : MiningLogGate(component, recipe, groups);
@@ -252,6 +256,10 @@ internal static partial class GatheringSourceReader
         var logItem = logGate?.Item;
         MiningSightingsLogs? logs = null;
         MiningConsumableLimit? consumable = null;
+        MiningFiniteProfile? finiteProfile = null;
+        MiningOptimizationProfile? optimization = null;
+        var finiteSupplies = new List<(Item Item, MiningFiniteSupply Supply)>();
+        var unsupportedFinite = false;
         var relevantConsumables = 0;
         if (component.Entity is MiningEntity skill)
         {
@@ -273,12 +281,22 @@ internal static partial class GatheringSourceReader
                     MineRockTrigger mine => ReferenceEquals(mine.Component, component) &&
                         (mine.Recipe is null || mine.Recipe == recipe) && (mine.Category is null || mine.Category == rock.Category) &&
                         (mine.Subcategory is null || mine.Subcategory == rock.Subcategory),
+                    GainExperienceTrigger gain => ReferenceEquals(gain.Component, skill.Experience),
                     GainItemTrigger gain => ReferenceEquals(gain.Component, component),
                     _ => true
                 })).ToArray();
                 if (applicable.Length == 0)
                     continue;
                 var preservation = (slot as ActiveToolbeltSlot)?.Stats?.PreservationChance?.Total?.Value;
+                var hitTrigger = applicable is [MineRockTrigger { Enabled: true, Chance: null or 1, WasEarly: null, WasBroken: null } hit] &&
+                    hit.Conditions?.Conditions.Count is null or 0;
+                var xpTrigger = applicable is [GainExperienceTrigger { Enabled: true, Chance: null or 1, MinQuantity: null, MaxQuantity: null } xp] &&
+                    xp.Conditions?.Conditions.Count is null or 0;
+                if (IsFiniteMiningSupply(equipment.Item.Id) && preservation is >= 0 and <= 1 &&
+                    (equipment.Item.Id == "MelvorBase:ThornbackSpikedNails" ? xpTrigger : hitTrigger) &&
+                    skill.Toolbelt.GetActiveSetBonusesForItem(equipment.Item).Count == 0)
+                    finiteSupplies.Add((equipment.Item, new(equipment.Item.Id, slot.Quantity, preservation.Value, xpTrigger)));
+                else unsupportedFinite = true;
                 if (preservation == 1)
                     continue;
                 // Every matching Mine Rock trigger can spend at most one dose per hit.
@@ -309,6 +327,10 @@ internal static partial class GatheringSourceReader
                 // Preservation uses the equipped item context. Give bank-only logs no preservation credit.
                 logs = new(logItem.Id, 0);
             }
+            if (!unsupportedFinite && finiteSupplies.Count > 0)
+                finiteProfile = ReadMiningFiniteProfile(recipe, stats, finiteSupplies, rows, limitation);
+            if (optimizationGame is not null && !unsupportedFinite && (finiteSupplies.Count == 0 || finiteProfile is not null))
+                optimization = ReadMiningOptimization(optimizationGame, skill, component, recipe, stats, finiteSupplies, finiteProfile, rows, limitation);
         }
 
         return source with
@@ -321,9 +343,11 @@ internal static partial class GatheringSourceReader
                 stats.ShatterChance?.Total?.Value, stats.AdditionalProductQuantityChance?.Total?.Value)
             {
                 Rewards = new(GoldValue(recipe.Product.Item), rows.AsReadOnly(), limitation),
+                BreakXp = stats.Experience?.XpToAdd?.Value,
                 SightingsLogs = logs,
                 InitialProspecting = retainProgress ? rock.Progress : null,
-                Consumable = relevantConsumables > 1 && consumable is not null ? consumable with { Depleted = null } : consumable
+                Consumable = finiteProfile is not null ? null : relevantConsumables > 1 && consumable is not null ? consumable with { Depleted = null } : consumable,
+                FiniteSupplies = finiteProfile, Optimization = optimization
             }
         };
 
@@ -343,11 +367,11 @@ internal static partial class GatheringSourceReader
     private static decimal GoldValue(Item item) =>
         item.SellsFor is { Quantity: > 0, Currency.Id: "MelvorBase:GoldPieces" } sell ? sell.Quantity : 0;
 
-    internal static IEnumerable<GatheringActivitySnapshot> ReadFishingObjectives(Game game, FishingActionComponent action) =>
-        ReadFishing(game, [action], objectivesOnly: true);
+    internal static IEnumerable<GatheringActivitySnapshot> ReadFishingObjectives(Game game, FishingActionComponent action, string? activityId = null) =>
+        ReadFishing(game, [action], objectivesOnly: true, activityId: activityId);
 
     private static IEnumerable<GatheringActivitySnapshot> ReadFishing(Game game, IEnumerable<FishingActionComponent> components,
-        bool objectivesOnly = false)
+        bool objectivesOnly = false, string? activityId = null, IReadOnlySet<string>? recursiveProducts = null)
     {
         var registry = game.Data.GetDataRegistryOutput<FishingRecipe>();
         var definitions = NativeResourceCatalog.For(game).Definitions(registry, registry?.Count ?? 0, () => registry!.GetAllObjects());
@@ -355,7 +379,7 @@ internal static partial class GatheringSourceReader
             component => component.Recipes, recipe => recipe.Id);
         foreach (var (recipe, component, wrapper) in activities)
         {
-            if (IsQuestFishingRecipe(recipe))
+            if (activityId is not null && recipe.Id != activityId || IsQuestFishingRecipe(recipe))
                 continue;
             var location = wrapper?.Location ?? recipe.Location;
             if (objectivesOnly && ArtisanRecipeReader.HasQuestRequirements(location?.Requirements, location?.DisplayRequirements))
@@ -392,8 +416,14 @@ internal static partial class GatheringSourceReader
             {
                 PriorityItemId = wrapper?.PriorityProduct?.Id,
                 Bait = baitSupply,
+                XpPerCast = stats?.Experience?.XpToAdd?.Value,
                 JunkSellValueGp = recipe.JunkItem is { } junkItem ? GoldValue(junkItem) : null
             };
+            if (component is not null && stats is not null)
+                cycle = FishingPotionReader.Read(component, recipe, stats, cycle, baitComponent,
+                    baitSupply is null ? null : baitComponent?.SelectedBait);
+            if ((objectivesOnly || recursiveProducts?.Overlaps(fishIds) == true) && component is not null && stats is not null)
+                cycle = FishingPotionReader.CaptureOptimization(game, component, recipe, stats, cycle, baitComponent);
             var training = !objectivesOnly && baitSupply is null && component?.Entity is FishingEntity skill &&
                 stats?.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var xp &&
                 FishingBaitRates.CastInterval(interval?.Item1, interval?.Item2) is > 0 and var milliseconds
@@ -427,7 +457,9 @@ internal static partial class GatheringSourceReader
                         return null;
                     unlock = Math.Max(unlock, threshold.Value);
                 }
-                return new(recipe.Id, experience.Xp, table.GetXpForLevel(experience.LevelCap), unlock, xp, milliseconds);
+                var potion = FishingPotionReader.ReadTiming(component!, recipe, stats!, out var unavailable);
+                return unavailable ? null : new(recipe.Id, experience.Xp, table.GetXpForLevel(experience.LevelCap), unlock, xp, milliseconds)
+                    { Potion = potion };
             }
         }
     }
@@ -438,7 +470,8 @@ internal static partial class GatheringSourceReader
                 condition is QuestActiveStepCondition or QuestActiveTaskGoalCondition));
 
     private static IEnumerable<GatheringActivitySnapshot> ReadHunting(Game game, IEnumerable<HuntingActionComponent> components,
-        bool includeNativeBait, bool objectivesOnly = false, bool includeHuntingSetups = false)
+        bool includeNativeBait, bool objectivesOnly = false, bool includeHuntingSetups = false, bool huntingPreparation = false,
+        bool rabbitPilot = false)
     {
         game.Entities.TryGetObjectById("MelvorBase:Bank", out var bankEntity);
         var bank = bankEntity as BankEntity;
@@ -455,10 +488,13 @@ internal static partial class GatheringSourceReader
             var source = Source(component, "Hunting", animal.Id, animal.DisplayName.Text, "",
                 ArtisanRecipeReader.ReadRequirements(animal.Requirements, animal.DisplayRequirements, location?.Requirements, location?.DisplayRequirements),
                 hasWrapper: wrapper is not null);
+            var compareFur = rabbitPilot && animal.Products.Any(product => product.Item.Id == "MelvorBase:RabbitFur" && product.Chance > 0);
             var rawCycle = ReadCycle();
             var cycle = rawCycle;
+            if (!objectivesOnly && wrapper is not null && cycle is not null && (compareFur || huntingPreparation || HuntingRewardReader.HasFiniteEquipment(wrapper)))
+                cycle = HuntingRewardReader.Read(wrapper, cycle, wrapper.TraplessEnabled ? null : wrapper.SelectedTrap, wrapper.TraplessEnabled, out _, compareFur ? game : null);
             if (includeNativeBait && wrapper is not null && cycle is not null)
-                cycle = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, cycle, wrapper.UseBait, baitStock));
+                cycle = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, cycle, wrapper.UseBait, baitStock), includeLevelAwards: huntingPreparation);
             yield return source with { IsObjectiveOnly = true, Cycle = cycle };
             if (objectivesOnly)
                 continue;
@@ -478,8 +514,10 @@ internal static partial class GatheringSourceReader
                     var variant = HuntingSetupReader.Resolve(wrapper, baseline, setup.Trap, setup.Trapless, out _);
                     if (variant.Limitation is not null)
                         continue;
+                    if (compareFur || huntingPreparation || HuntingRewardReader.HasFiniteEquipment(wrapper))
+                        variant = HuntingRewardReader.Read(wrapper, variant, setup.Trap, setup.Trapless, out _, compareFur ? game : null);
                     if (includeNativeBait)
-                        variant = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, variant, wrapper.UseBait, baitStock));
+                        variant = HuntingJournalReader.Read(wrapper, HuntingBaitReader.Resolve(wrapper, variant, wrapper.UseBait, baitStock), includeLevelAwards: huntingPreparation);
                     if (variant is { Limitation: null, JournalLimitation: null })
                         (alternateSetups ??= []).Add(variant);
                 }
@@ -521,7 +559,9 @@ internal static partial class GatheringSourceReader
                         (trappingChance, limitation) = HuntingFailureBonusResolver.FreshChance(
                             trappingChance, animal.BaseTrapSuccessChance,
                             HuntingFailureBonusResolver.ReadTotal(flat?.Total?.Value, flat?.Sources?.Value?.Count),
-                            wrapper.TrapFailCount, increment);
+                            wrapper.TrapFailCount, increment,
+                            HuntingFailureBonusResolver.ReadTotal(stats.IncreasedTrappingSuccessChance?.Total?.Value,
+                                stats.IncreasedTrappingSuccessChance?.Sources?.Value?.Count));
                     }
                     else
                     {
@@ -539,6 +579,11 @@ internal static partial class GatheringSourceReader
                     wrapper.TraplessEnabled ? null : wrapper.SelectedTrap?.Id,
                     limitation)
                 {
+                    RawFreshTrappingChance = animal.BaseTrapSuccessChance +
+                        HuntingFailureBonusResolver.ReadTotal(stats.FlatTrappingSuccessChance?.Total?.Value, stats.FlatTrappingSuccessChance?.Sources?.Value?.Count) +
+                        animal.BaseTrapSuccessChance * HuntingFailureBonusResolver.ReadTotal(stats.IncreasedTrappingSuccessChance?.Total?.Value, stats.IncreasedTrappingSuccessChance?.Sources?.Value?.Count) -
+                        wrapper.TrapFailCount * failureBonus,
+                    PreparationAward = huntingPreparation ? stats.Experience?.XpToAdd?.Value : null,
                     IsDiscovered = wrapper.JournalEntry?.IsDiscovered,
                     JournalLevel = wrapper.JournalEntry?.Experience?.Level,
                     RawSkipTrackingStepChance = HuntingFailureBonusResolver.ReadTotal(

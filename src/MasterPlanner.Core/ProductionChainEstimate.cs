@@ -40,6 +40,10 @@ public sealed record ProductionChainNode(
     public bool EquippedConsumable { get; init; }
     public long? AgilityStartingCost { get; init; }
     public bool ManualCookingSupply { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ManualFishingBait { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ManualThievingFood { get; init; }
     public long CookingEquipped { get; init; }
     public string? CookingMaterialConfidenceNote { get; init; }
     public BrewingEstimate? Brewing { get; init; }
@@ -57,6 +61,12 @@ public sealed record ProductionChainNode(
     public TimeSpan? UnlockDuration { get; init; }
     public string? UnlockTimingExclusion { get; init; }
     public string? SmithingPotionTiming { get; init; }
+    internal double? SmithingPreparationXp { get; init; }
+    internal double? MiningPreparationXp { get; init; }
+    internal double? WoodcuttingPreparationXp { get; init; }
+    internal double? FishingPreparationXp { get; init; }
+    internal double? ThievingPreparationXp { get; init; }
+    internal double? CookingExpectedSuccesses { get; init; }
     public bool IsAcquisitionBlocked { get; init; }
     public bool UsesBaseStats { get; init; }
     public bool HasConfidenceFallback { get; init; }

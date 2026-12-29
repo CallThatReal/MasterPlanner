@@ -23,6 +23,7 @@ public static partial class ProductionChainCalculator
         private const double ReservedMilliseconds = 500;
         private const long HardBytes = 48 * MiB;
         private bool _adaptive;
+        private bool _boundedByWork;
         private CancellationToken _token;
         private long _started;
         private long _allocated;
@@ -44,6 +45,9 @@ public static partial class ProductionChainCalculator
 
         internal static OptionalSearchLimit Adaptive(CancellationToken token) =>
             new(768) { _adaptive = true, _token = token };
+
+        internal static OptionalSearchLimit BoundedByWork(CancellationToken token) =>
+            new(768) { _boundedByWork = true, _token = token };
 
         internal int Units { get; private set; }
         internal int Candidates { get; set; }
@@ -173,9 +177,9 @@ public static partial class ProductionChainCalculator
         {
             _token.ThrowIfCancellationRequested();
             _nextSafetyCheck = Units + 8;
+            if ((_adaptive || _boundedByWork) && Units >= HardUnits) Stop("weighted-work-limit");
             if (!_adaptive)
                 return;
-            if (Units >= HardUnits) Stop("weighted-work-limit");
             if (Bytes >= HardBytes) Stop("allocation-limit");
             // Allow the first reserved extension to survive cold numerical/JIT setup.
             // Speculative follow-up never inherits that grace period.

@@ -69,6 +69,7 @@ internal static class HuntingSetupResolver
 
         return result with
         {
+            RawFreshTrappingChance = stats.BaseChance + baselineFlat + desired.FlatChance + stats.BaseChance * increased,
             RawTrappingSuccessChance = Chance(baselineFlat + desired.FlatChance),
             RawTrapPreservation = desired.Trapless ? 0 : Math.Clamp(baselinePreservation + desired.Preservation, 0, 1),
             RawConsecutiveFailureBonus = desired.FailureBonus,

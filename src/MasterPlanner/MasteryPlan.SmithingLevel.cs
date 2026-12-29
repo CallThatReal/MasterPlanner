@@ -8,6 +8,7 @@ using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Data.Items;
 using GamesByMalcs.Melvor2.Entities.Bank;
@@ -29,6 +30,12 @@ internal sealed partial class MasteryPlan
 
     private static SmithingEntity? FindSmithing(Game game) =>
         game.Entities.TryGetObjectById("MelvorBase:Smithing", out var entity) ? entity as SmithingEntity : null;
+
+    private static (string Slot, string? Item, bool Unlocked, double? Preservation)[] SmithingSlotProfile(SmithingEntity skill) =>
+        skill.Toolbelt.Config.ToolbeltSlots.Where(slot => slot.FitsType.Id is "MelvorBase:SmithingPotion" or "MelvorBase:SmithingUtility")
+            .Select(definition => skill.Toolbelt.TryGetActiveSlot(definition, out var active) && active is ActiveToolbeltSlot slot
+                ? (definition.Id, slot.Equipped?.Item.Id, definition.UnlockRequirements?.AreMet != false, slot.Stats?.PreservationChance?.Total?.Value)
+                : (definition.Id, null, false, null)).ToArray();
 
     private static bool ArtisanStockIsCurrent(Game game, SmithingRankingStock stock, bool useBankedItems, string? skillId)
     {
@@ -65,22 +72,14 @@ internal sealed partial class MasteryPlan
             ? 1 + (double)anvil.BonusXpWeight / anvil.TotalWeight * (anvil.BonusXpMultiplier - 1) : 1;
         request.SmithingAnvilAvailable = anvil is not null && expectedMultiplier > 1;
         var equipped = EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill);
+        var slotProfile = SmithingSlotProfile(skill);
         var supplies = new LevelSupplySnapshot(equipped);
         request.Supplies = supplies;
         request.CaptureProfileIsCurrent = () => supplies.MatchesProfile(EffectiveArtisanRecipeReader.ReadSmithingConsumables(skill)) &&
-            ReferenceEquals(anvil, GetSmithingAnvil(skill));
+            slotProfile.SequenceEqual(SmithingSlotProfile(skill)) && ReferenceEquals(anvil, GetSmithingAnvil(skill));
         var recipes = request.Objective.Recipes!.OfType<ArtisanRecipe>().ToArray();
         var downstream = recipes.SelectMany(recipe => recipe.Ingredients.Items).Select(item => item.Item.Id)
             .ToHashSet(StringComparer.Ordinal);
-        var potion = equipped.Length == 1 ? equipped[0] : default;
-        var bonus = potion.Preservation is >= 0 and <= 1 ? potion.Id switch
-        {
-            "MelvorBase:SmithingPotionP1A" => .05,
-            "MelvorBase:SmithingPotionP2A" => .10,
-            _ => 0
-        } : 0;
-        var unknownConsumable = equipped.Length > 0 && bonus == 0;
-
         foreach (var recipe in recipes)
         {
             var groups = ArtisanRecipeReader.RequirementGroups(recipe, false)
@@ -95,18 +94,22 @@ internal sealed partial class MasteryPlan
             }
             var wrapper = skill.Action.ActiveRecipes.GetValueOrDefault(recipe);
             var effective = EffectiveArtisanRecipeReader.ReadStats(wrapper?.Stats, smithing: true);
-            if (!unknownConsumable && wrapper?.Stats?.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var award &&
+            if (wrapper?.Stats?.Experience?.XpToAdd?.Value is > 0 and < double.PositiveInfinity and var award &&
                 effective is { ItemCosts: not null, CurrencyCosts: not null, Products: not null } stats &&
                 recipe.Products.FirstOrDefault()?.Item.Id is { } item)
             {
+                stats = EffectiveArtisanRecipeReader.ReadSmithingOptimization(request.Game, skill, wrapper,
+                    EffectiveArtisanRecipeReader.ReadSmithingSupplies(skill, wrapper, stats));
+                if (stats.ConsumableTimingLimitation is not null)
+                {
+                    yield return null;
+                    continue;
+                }
                 var requirements = ArtisanRecipeReader.ReadRequirements(groups)?.UnmetConditions ?? [];
                 var method = new ProductionChainCalculator.LevelRecipe(recipe.Id, item, award, unlock, stats, requirements)
-                    { Smithing = true, OrdinaryXp = award };
-                if (potion.Id is { } id && potion.Preservation is { } preservation &&
-                    recipe.Steps >= 2 && stats.Steps >= 2 && stats.RawStepSkipping >= bonus)
-                    method = method with { SmithingSupply = new(id, potion.Quantity, preservation, bonus) };
+                    { Smithing = true, OrdinaryXp = stats.SmithingScarstone?.OrdinaryXp ?? award, SmithingSupply = stats.SmithingSupply };
                 request.Methods.Add(method);
-                var preservesInput = stats.Products.Any(product => downstream.Contains(product.ItemId));
+                var preservesInput = stats.Products!.Any(product => downstream.Contains(product.ItemId));
                 request.SmithingAnvilMethods.Add(anvil is not null && AnvilAllows(anvil, recipe) && !preservesInput
                     ? method with { Xp = award * expectedMultiplier, Sacrificed = true } : method);
             }
@@ -117,7 +120,9 @@ internal sealed partial class MasteryPlan
             method.Sacrificed && (request.FixedRecipe is null || request.FixedRecipe == method.Id));
         if (request.Methods.FirstOrDefault() is { } first)
             foreach (var step in ProductionPlanRequestReader.Capture(request.Game, new(first.ItemId, 1), model: request.Model,
-                additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId),
+                additionalAcquisitionItems: request.Methods.SelectMany(method => method.Stats.ItemCosts!).Select(cost => cost.ItemId)
+                    .Concat(request.Methods.SelectMany(method => method.Stats.SmithingOptimization?.Potions ?? []).Select(option => option.Id))
+                    .Append(SmithingScarstoneSupply.ItemId),
                 additionalCurrencies: request.Methods.SelectMany(method => method.Stats.CurrencyCosts!).Select(cost => cost.CurrencyId),
                 levelSupplies: (skill.Id, supplies)))
                 yield return step;

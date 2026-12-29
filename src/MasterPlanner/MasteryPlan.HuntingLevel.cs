@@ -66,7 +66,7 @@ internal sealed partial class MasteryPlan
         _huntingLevel = request;
         if (_lastInputs is null)
             view.SetFindingBestMethod(true);
-        _window?.ShowContent();
+        _window?.ShowContent(resultReady: false);
         PlannerTree.ProcessFrame += PollHuntingLevel;
     }
 
@@ -88,7 +88,7 @@ internal sealed partial class MasteryPlan
                 var requirements = trap.Trapless ? access.Append(animal.TraplessRequirements).ToArray() : access;
                 if (ArtisanRecipeReader.HasQuestRequirements(requirements) || Unlock(requirements) is not { } unlock)
                     continue;
-                var cycle = ReadHuntingCycle(wrapper, activity, trap with { Requirements = null }, goldValue: false);
+                var cycle = ReadHuntingCycle(request.Game, wrapper, activity, trap with { Requirements = null }, goldValue: false);
                 if (cycle is null)
                     continue;
                 foreach (var useBait in animal.PreferredBait is null ? new[] { false } : new[] { false, true })
@@ -170,6 +170,7 @@ internal sealed partial class MasteryPlan
                 view.Render(request.Game, new ProductionTarget(request.Skill.Id, 1), result.Plan, false, null,
                     request.Skill.Icon, false, levelProgress: new("Hunting", request.Level, request.Target,
                         bankedLevel, Math.Clamp(fraction, 0, 1), rows));
+                _window?.ShowContent();
                 _lastInputs = [request.Xp, request.Target, request.Banked];
                 return;
             }
@@ -192,11 +193,11 @@ internal sealed partial class MasteryPlan
             {
                 request.StartedSupplyCapture = true;
                 var supplies = request.Methods.Select(method => method.Activity.Cycle).OfType<HuntingCycle>()
-                    .SelectMany(cycle => new[] { cycle.TrapItemId, cycle.Bait?.ItemId }).OfType<string>().Distinct().ToArray();
+                    .SelectMany(cycle => new[] { cycle.TrapItemId, cycle.Bait?.ItemId }.Concat(cycle.Optimization?.Options.Select(option => option.ItemId) ?? [])).OfType<string>().Distinct().ToArray();
                 if (supplies is [var first, ..])
                     request.SupplyCapture = ProductionPlanRequestReader.Capture(request.Game, new(first, 1),
                         model: request.Model, requireCurrentPassiveAccess: true,
-                        additionalAcquisitionItems: supplies.Skip(1)).GetEnumerator();
+                        additionalAcquisitionItems: supplies.Skip(1), huntingPreparation: true).GetEnumerator();
             }
             while (request.SupplyCapture is { } capture && InRankingCaptureSlice(start))
             {

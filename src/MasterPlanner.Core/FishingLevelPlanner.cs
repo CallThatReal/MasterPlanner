@@ -10,10 +10,24 @@ namespace MasterPlanner.Core;
 
 public static partial class ProductionChainCalculator
 {
+    public sealed record FishingLevelPotion(string ItemId, long Equipped, double Preservation, double DepletedMilliseconds);
     public sealed record FishingLevelStats(double? UnbaitedMilliseconds, string? BaitId = null,
-        double? BaitedMilliseconds = null, int UnitsPerBaitedCast = 1);
+        double? BaitedMilliseconds = null, int UnitsPerBaitedCast = 1)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public FishingLevelPotion? Potion { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? BaitPreservation { get; init; }
+    }
     public sealed record FishingLevelRoute(TimeSpan Duration, IReadOnlyList<TrainingStep<long>> Steps,
-        IReadOnlyDictionary<string, long> BaitUsed);
+        IReadOnlyDictionary<string, long> BaitUsed)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<ProductionChainNode>? Supplies { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public FishingLoadout? Loadout { get; init; }
+        internal IReadOnlyDictionary<string, long>? FiniteSpent { get; init; }
+    }
 
     private sealed record FishingLevelPath(TrainingStep<long> Step, FishingLevelPath? Prior);
     private readonly record struct FishingLevelState(ProgressionCheckpoint<Allocations> Checkpoint, double Milliseconds,
@@ -136,22 +150,41 @@ public static partial class ProductionChainCalculator
             if (stats.BaitId is not null && (stock.Inventory is not (>= 0 and <= long.MaxValue) || stats.UnitsPerBaitedCast <= 0))
                 return null;
             var coverage = stats.BaitId is null ? 0 : (long)stock.Inventory!.Value / stats.UnitsPerBaitedCast;
+            var baitGuaranteed = coverage;
+            var baitPreservation = stats.BaitPreservation.GetValueOrDefault();
+            if (coverage > 0 && baitPreservation > 0)
+                coverage = baitPreservation == 1 || coverage / (1 - baitPreservation) >= long.MaxValue
+                    ? long.MaxValue : (long)Math.Floor(coverage / (1 - baitPreservation));
+            var potion = stats.Potion;
+            var doses = potion is null ? 0 : Math.Max(0, potion.Equipped - ledger.EquippedSupplies.GetValueOrDefault(potion.ItemId));
+            var potionCoverage = doses == 0 ? 0 : (long)Math.Min(int.MaxValue - 1d, doses / (1 - potion!.Preservation));
             // A reward-only bait phase changes stock without creating a new XP or timing boundary.
             var changesTiming = stats.BaitedMilliseconds != stats.UnbaitedMilliseconds;
+            var timingBoundary = coverage > 0 && changesTiming ? Math.Min(coverage, int.MaxValue - 1L) : long.MaxValue;
+            if (potionCoverage > 0 && potion!.DepletedMilliseconds != stats.UnbaitedMilliseconds)
+                timingBoundary = Math.Min(timingBoundary, potionCoverage);
             if (method.NextBlock(state.Xp, target, cap, int.MaxValue, boundary,
-                coverage > 0 && changesTiming ? Math.Min(coverage, int.MaxValue - 1L) : null, assumeUnlocked) is not { } block)
+                timingBoundary == long.MaxValue ? null : timingBoundary, assumeUnlocked) is not { } block)
                 return null;
             var (boosted, _) = DiscreteRewardStoppingTime.SplitFixedActions(block.Step.Actions, coverage);
             var interval = boosted > 0 ? block.Effective.BaitedMilliseconds : block.Effective.UnbaitedMilliseconds;
+            if (potion is not null && doses == 0)
+                interval = potion.DepletedMilliseconds;
             if (interval is not (> 0 and < double.PositiveInfinity))
                 return null;
             var elapsed = state.Milliseconds + block.Step.Actions * interval.Value;
             if (elapsed >= TimeSpan.MaxValue.TotalMilliseconds)
                 return null;
             var step = block.Step;
+            if (potion is not null && doses > 0)
+            {
+                var used = Math.Min(doses, (long)Math.Ceiling(Math.Min(block.Step.Actions, potionCoverage) * (1 - potion.Preservation)));
+                ledger = ledger with { EquippedSupplies = ledger.EquippedSupplies.SetItem(potion.ItemId,
+                    ledger.EquippedSupplies.GetValueOrDefault(potion.ItemId) + used) };
+            }
             if (boosted > 0)
             {
-                var used = boosted * stats.UnitsPerBaitedCast;
+                var used = Math.Min(baitGuaranteed, (long)Math.Ceiling(boosted * (1 - baitPreservation))) * stats.UnitsPerBaitedCast;
                 ledger = ledger with { Stock = ledger.Stock.SetItem(material, stock.Spend(used)) };
                 step = step with { Materials = [new(ProductionMaterialKind.Item, material.Id, used, used, 0, 0, 0,
                     null, null, null, null, null, null, [], [])
@@ -183,7 +216,8 @@ public static partial class ProductionChainCalculator
             var spent = route.Ledger.Stock.ToDictionary(entry => entry.Key.Id,
                 entry => inventory.GetItemQuantity(entry.Key.Id)!.Value - (long)entry.Value.Inventory!.Value, StringComparer.Ordinal);
             return new(TimeSpan.FromMilliseconds(route.Milliseconds), steps.AsReadOnly(),
-                new System.Collections.ObjectModel.ReadOnlyDictionary<string, long>(spent));
+                new System.Collections.ObjectModel.ReadOnlyDictionary<string, long>(spent))
+            { FiniteSpent = route.Ledger.EquippedSupplies };
         }
     }
 }

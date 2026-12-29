@@ -77,11 +77,13 @@ internal static class HuntingJournalReader
                 !TryIntervals(trackMaxDelta, trapPercentDelta, out var track, out var trap, out var baited))
                 return Unavailable("Future Hunting timing could not be reconciled with the native journal thresholds or intervals.");
             levels.Add(new(threshold, (Math.Max(0, steps.Minimum + stepDelta), Math.Max(0, steps.Maximum + stepDelta)),
-                track, trap, baited, Math.Clamp(chance + chanceDelta, 0, 1))
+                track, trap, baited, Math.Clamp((cycle.RawFreshTrappingChance ?? chance) + chanceDelta, 0, 1))
             {
+                RawFreshTrappingChance = (cycle.RawFreshTrappingChance ?? chance) + chanceDelta,
                 Level = level,
                 Rewards = cycle.Rewards is { } rewards ? new HuntingRewardRates(level, rewards.Current.RawDoubling + doublingDelta,
-                    rewards.HasRareSpecies ? Math.Clamp((rewards.RawRareChance ?? rewards.Current.RareChance) + rareDelta, 0, 1) : 0) : null
+                    rewards.HasRareSpecies ? Math.Clamp((rewards.RawRareChance ?? rewards.Current.RareChance) + rareDelta, 0, 1) : 0)
+                    { RawRareChance = (rewards.RawRareChance ?? rewards.Current.RareChance) + rareDelta } : null
             });
         }
         if (!includeFixedLevel && levels.Count == 0 && cycle.IsDiscovered == true && cycle.Rewards is null)

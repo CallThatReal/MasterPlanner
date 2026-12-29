@@ -14,6 +14,14 @@ public static partial class ProductionChainCalculator
         new(ProductionMaterialKind.Item, supply.Id, used, used, 0, 0, 0, null, null, null, null, null, null, [], [])
         { AvailableStock = supply.Equipped, StartingStock = supply.Equipped, EquippedConsumable = true };
 
+    internal static ProductionChainNode ThievingFoodSupply(string id, decimal required, decimal? available)
+    {
+        var used = available is { } stock ? Math.Min(required, stock) : (decimal?)null;
+        var shortage = required - used;
+        return new(ProductionMaterialKind.Item, id, required, used, 0, shortage, shortage,
+            null, null, null, null, null, null, [], []) { AvailableStock = available, StartingStock = available };
+    }
+
     public static (IReadOnlyList<ProductionChainNode> Materials, TimeSpan KnownTime, bool Partial) PrepareThievingSession(
         ProductionPlanRequest request, IReadOnlyList<ProductionChainNode> supplies, CancellationToken token)
     {

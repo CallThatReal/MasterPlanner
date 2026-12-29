@@ -28,15 +28,16 @@ internal static class FishingBaitReader
             return Unavailable("Fishing stats without the native bait could not be verified.");
 
         if (chosen is null)
-            return cycle with { Rates = unbaited, Bait = null };
+            return FishingPotionReader.Read(action, wrapper.Recipe, wrapper.Stats, cycle with { Rates = unbaited, Bait = null }, bait, null);
         var stock = bait.Inventory.GetQuantity(chosen);
         if (stock <= 0)
-            return cycle with { Rates = unbaited, Bait = null };
+            return FishingPotionReader.Read(action, wrapper.Recipe, wrapper.Stats, cycle with { Rates = unbaited, Bait = null }, bait, null);
 
         var native = cycle.Bait is { Stock: > 0 } ? bait.SelectedBait : null;
         var rates = ChangeBait(action, wrapper.Recipe, wrapper.Stats, bait, cycle.Rates, native, chosen);
         return rates is not null
-            ? cycle with { Rates = rates, Bait = new(chosen.Id, stock, 1, unbaited) }
+            ? FishingPotionReader.Read(action, wrapper.Recipe, wrapper.Stats,
+                cycle with { Rates = rates, Bait = new(chosen.Id, stock, 1, unbaited, Total(bait.Stats?.PreservationChance)) }, bait, chosen)
             : Unavailable("Fishing stats for the selected bait could not be verified.");
 
         FishingCycle Unavailable(string reason) => cycle with { Limitation = reason };
@@ -101,7 +102,7 @@ internal static class FishingBaitReader
                 case nameof(FishingActionStats.FlatFishChance):
                     if (live.RawFishChance is not { } fish || live.RawJunkChance is not { } junk ||
                         !Near(fish + junk, 1) || Total(stats.IncreasedFishChance) is not { } increased ||
-                        FishingBaitRates.ChangeChance(recipe.FishChance, total, increased, fish, change, 0) is not { } probability)
+                        FishingBaitRates.ChangeFishChance(recipe.FishChance, total, increased, fish, change) is not { } probability)
                         return null;
                     result = result with { RawFishChance = probability, RawJunkChance = 1 - probability };
                     break;
@@ -115,7 +116,7 @@ internal static class FishingBaitReader
                         var row = rows[index];
                         var definitions = recipe.SpecialProducts.Where(product => product.Item.Id == row.ItemId).ToArray();
                         if (definitions.Length != 1 || effective.Count(product => product.ItemId == row.ItemId) != 1 ||
-                            FishingBaitRates.ChangeChance(definitions[0].Chance, flat, total, row.Chance, 0, change) is not { } chance)
+                            FishingBaitRates.ChangeSpecialChance(definitions[0].Chance, flat, total, row.Chance, change) is not { } chance)
                             return null;
                         rows[index] = row with { Chance = chance };
                     }
@@ -127,7 +128,7 @@ internal static class FishingBaitReader
         return result;
     }
 
-    private static ComponentModifierValue? ReadModifier(FishingActionComponent action, Item item)
+    internal static ComponentModifierValue? ReadModifier(FishingActionComponent action, Item item)
     {
         if (!item.Capabilities.TryGet<FishingBaitCapability>(out var capability) ||
             capability.Bonuses is not { Global.Count: 0, CombatEffect.Count: 0, Component.Count: 1 } bonuses)

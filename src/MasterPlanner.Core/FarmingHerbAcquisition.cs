@@ -25,12 +25,21 @@ public static partial class ProductionChainCalculator
 
         private ProductionChainNode SchedulePreparation(ProductionChainNode node)
         {
-            if (request.FarmingHerbs is null || node.Ingredients is not { Count: > 0 })
+            if (request.FarmingHerbs is null || node.Ingredients is not { Count: > 0 } ingredients)
                 return node;
-            var children = node.Ingredients.Select(WorkFor).Distinct().ToArray();
+            Work[] children;
+            if (ingredients.Count <= 2)
+            {
+                var first = WorkFor(ingredients[0]);
+                var second = ingredients.Count == 2 ? WorkFor(ingredients[1]) : first;
+                children = ReferenceEquals(first, second) ? [first] : [first, second];
+            }
+            else
+                children = ingredients.Select(WorkFor).Distinct().ToArray();
+            if (!Array.Exists(children, static work => work.IncludesFarming))
+                return node.PreparationWork is not null ? node
+                    : node with { PreparationWork = new(node.ProductionDuration ?? TimeSpan.Zero, false, children) };
             var preparation = new Work(TimeSpan.Zero, false, children);
-            if (!preparation.IncludesFarming)
-                return node with { PreparationWork = node.PreparationWork ?? new(node.ProductionDuration ?? TimeSpan.Zero, false, children) };
             var elapsed = FarmingHerbSchedule.Finish(preparation, cancellationToken);
             var total = elapsed is { } known && node.ProductionDuration is { } production
                 ? FarmingHerbSchedule.Add(known, production) : elapsed;
@@ -45,6 +54,7 @@ public static partial class ProductionChainCalculator
 
         private void RecordSupply(Material material, Work work)
         {
+            _trapFundingDependencies?.Add(material);
             var supply = _allocations.SupplyWork ?? ImmutableDictionary<Material, Work>.Empty;
             if (supply.TryGetValue(material, out var previous))
                 work = new(TimeSpan.Zero, false, [previous, work]);

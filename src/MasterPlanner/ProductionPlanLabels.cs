@@ -16,6 +16,17 @@ internal static class ProductionPlanLabels
     internal static string MaterialQuantityHeading(bool estimated) => estimated ? "Available / Est. required" : "Available / Required";
     internal const string OwnedMaterialHeading = "Owned / Est. required";
 
+    internal static string? NestedEquippedStatus(ProductionChainNode node, decimal? displayedAvailable)
+    {
+        if (displayedAvailable is not > 0)
+            return null;
+        if ((node.MiningLogs ?? node.Lockpicks) is { } charges)
+            return charges.Bank == 0 && node.ShortageQuantity == 0 && charges.Equipped == displayedAvailable ? "Equipped" : null;
+        if (node.ManualCookingSupply)
+            return node.InventoryUsed == 0 && node.ShortageQuantity == 0 && node.CookingEquipped == displayedAvailable ? "Equipped" : null;
+        return node.EquippedConsumable && node.AvailableStock == displayedAvailable ? "Equipped" : null;
+    }
+
     internal static (float Top, float Height) MaterialDividerStroke(float center, float viewportOrigin,
         float viewportScale, int nativeThickness)
     {
@@ -24,7 +35,7 @@ internal static class ProductionPlanLabels
         return ((top - viewportOrigin) / viewportScale, pixels / viewportScale);
     }
     internal const string BankedMaterialsExcluded = "Banked materials excluded from this plan.";
-    internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks. Production time includes failed attempts.";
+    internal const string CookingLevelTimingTooltip = "Cooks shown in the route are successful cooks.";
     internal static decimal? OwnedMaterialShortage(decimal? owned, decimal? required) =>
         owned is { } stock && required is { } amount ? Math.Max(0, amount - stock) : null;
     internal static (decimal? Available, decimal? Shortage) ChecklistAvailability(decimal? available, decimal? required)
@@ -36,13 +47,10 @@ internal static class ProductionPlanLabels
     internal static string LevelRouteHeading(int count) => $"Recommended Route · {count:N0} {(count == 1 ? "step" : "steps")}";
 
     internal const string LockedPlanAssumption = "This plan assumes you meet the listed requirements.";
-    internal const string WoodcuttingGoldTooltip = "Approximate time using current bonuses and Overgrowth.\n\n" +
-        "Rewards vary, and the objective can finish before the last cut.";
-    internal const string WoodcuttingLevelTooltip =
-        "Recommended routes account for trees and bushes unlocked as you level up, where possible.";
+    internal const string WoodcuttingGoldTooltip = "The objective can finish before the last cut.";
+    internal const string? WoodcuttingLevelTooltip = null;
 
-    private const string CalculationModelTooltip = "Estimates account for your current bonuses.\n\n" +
-        "Expected: Targets 95% completion confidence.\n" +
+    private const string CalculationModelTooltip = "Expected: Targets 95% completion confidence.\n" +
         "Conservative: Targets 99% completion confidence.\n" +
         "No Preservation: Assumes no ingredients are preserved.\n" +
         "No Preservation or Doubling: Targets 99% material confidence without either bonus.";
@@ -64,7 +72,7 @@ internal static class ProductionPlanLabels
     internal static string LevelRouteRange(int start, int end) => $"{start} → {end}";
 
     internal static IReadOnlyList<LevelRouteRow> AgilityLevelRouteRows(IReadOnlyList<AgilityProgressionBatch> batches,
-        string track, int target, Func<string?, string> name)
+        string track, int target, Func<string?, string> name, Func<string, string>? techniqueName = null)
     {
         var rows = new List<LevelRouteRow>();
         for (var first = 0; first < batches.Count;)
@@ -92,7 +100,11 @@ internal static class ProductionPlanLabels
             {
                 Duration = duration,
                 ExpansionId = opening.PathId,
-                AgilityOpeningLevels = opening.StartLevels
+                AgilityOpeningLevels = opening.StartLevels,
+                Detail = last + 1 < batches.Count && batches[last + 1].PathId != opening.PathId &&
+                    batches[last].TechniqueMilestone is { Count: > 0 } milestone && techniqueName is not null
+                    ? $"Train until {string.Join(" and ", milestone.Select(goal => $"{techniqueName(goal.Key)} Level {goal.Value}"))}"
+                    : null
             });
             first = last + 1;
         }
@@ -147,9 +159,7 @@ internal static class ProductionPlanLabels
     }
 
     internal static string? RequiredMaterialsTooltip(bool showCalculationModel, bool usesAverageGatheringYields, bool farmsHerbs = false) =>
-        TooltipParagraphs(showCalculationModel ? CalculationModelTooltip : null,
-            showCalculationModel && usesAverageGatheringYields ? "Gathering estimates use average yields." : null,
-            farmsHerbs ? "Farming budgets full seed costs and undoubled harvests." : null);
+        showCalculationModel ? CalculationModelTooltip : null;
 
     internal static ProductionChainNode[] ConsolidateLevelMaterials(IEnumerable<ProductionChainNode> materials) =>
         materials.GroupBy(node => (node.Kind, node.Id)).Select(group =>
@@ -285,11 +295,26 @@ internal static class ProductionPlanLabels
     internal static bool IncludesHerbFarming(ProductionChainNode node) =>
         node.FarmingHerbs is not null || node.Ingredients?.Any(IncludesHerbFarming) == true;
 
+    internal const string ThievingLethalWarning = "Warning: Failed attempts can deal lethal damage.";
+    internal static bool HasThievingLethalRisk(ProductionChainNode node) =>
+        node.Gathering?.ThievingLethalRisk == true || node.Ingredients?.Any(HasThievingLethalRisk) == true;
+
+    internal static bool ShowThievingPreparation(ProductionChainNode node) =>
+        node.Gathering?.Identity?.SkillId == "MelvorBase:Thieving" && node.PreparationDuration is { Ticks: > 0 };
+
     internal const string SurvivalDisclaimer = "Food and survival are not estimated.";
     internal const string ThievingDamageGap = "Failed attempts can deal damage. " + SurvivalDisclaimer;
 
+    internal static IEnumerable<ProductionDataGap> VisibleDataGaps(IEnumerable<ProductionDataGap> gaps) =>
+        WithoutThievingDamage(gaps).Where(gap => gap.Reason is not (
+            "Fishing time is approximate." or
+            "Fishing time is approximate for this target and bait supply." or
+            "Some Fishing routes could not be separated reliably within the calculation limit." or
+            "The consumable comparison was limited by the calculation budget." or
+            "The material budget uses a conservative bound for finite consumable coverage."));
+
     internal static IEnumerable<ProductionDataGap> WithoutThievingDamage(IEnumerable<ProductionDataGap> gaps) =>
-        gaps.Where(gap => gap.Reason != ThievingDamageGap);
+        gaps.Where(gap => gap.Reason != ThievingDamageGap && gap.Reason != "Failed attempts can deal damage. Survival is not estimated.");
 
     internal static string? UpgradePreparationTooltip(bool locked, string? exclusion, string? modifierNote) =>
         TooltipParagraphs(locked ? LockedPlanAssumption : null, exclusion, modifierNote);
@@ -352,8 +377,6 @@ internal static class ProductionPlanLabels
         var excludesCompostAcquisition = false;
         var excludesOtherAcquisition = false;
         var excludesUnlocks = root.UnlockTimingExclusion is not null;
-        var smithingNotes = new List<string>();
-        AddSmithingNote(root);
         decimal? ticks = null;
         foreach (var ingredient in root.Ingredients ?? [])
             Visit(ingredient);
@@ -389,7 +412,6 @@ internal static class ProductionPlanLabels
         if (root.ScheduledPreparation is not null && IncludesHerbFarming(root))
             exclusions.Add(requiresPlanting ? "manual planting and harvesting" : "manual harvesting");
         var excluded = string.Join(" and ", exclusions);
-        var smithing = smithingNotes.Count == 0 ? null : string.Join("\n\n", smithingNotes);
         if (root.Gathering is { HasHuntingPreparation: true } hunting)
             return new(root.PreparationDuration, root.TotalDuration, hunting.HuntingPreparationPartial,
                 hunting.HuntingPreparationPartial ? $"Known times exclude {excluded}." : null);
@@ -397,20 +419,20 @@ internal static class ProductionPlanLabels
         if (root.PreparationDuration is { } preparation && (root.ShopPurchase is null || hasGoldFundingShortage) &&
             (!hasGoldFundingShortage || root.TotalDuration is not null))
             return new TimingSummary(preparation, root.TotalDuration, Partial: hasGoldFundingShortage,
-                TooltipParagraphs(exclusions.Count > 0 ? $"{(hasGoldFundingShortage ? "Known times" : "Times")} exclude {excluded}." : null, smithing));
+                exclusions.Count > 0 ? $"{(hasGoldFundingShortage ? "Known times" : "Times")} exclude {excluded}." : null);
 
         if (ticks is null && hasUntimedSource && root.ProductionDuration is { } knownProduction)
             return new TimingSummary(null, knownProduction, Partial: true,
-                TooltipParagraphs($"Known times exclude {excluded}.", smithing));
+                $"Known times exclude {excluded}.");
         if ((root.ScheduledPreparation?.Ticks ?? ticks) is not { } knownTicks || knownTicks > long.MaxValue)
             return new TimingSummary(null, null, Partial: false,
-                TooltipParagraphs($"Preparation time is unavailable. Production excludes {excluded}.", smithing));
+                $"Preparation time is unavailable. Production excludes {excluded}.");
 
         var knownPreparation = root.ScheduledPreparation ?? TimeSpan.FromTicks((long)knownTicks);
         var knownTotal = knownPreparation.Ticks + (decimal?)root.ProductionDuration?.Ticks;
         return new TimingSummary(knownPreparation,
             knownTotal is { } total && total <= long.MaxValue ? TimeSpan.FromTicks((long)total) : null,
-            Partial: true, TooltipParagraphs($"Known times exclude {excluded}.", smithing));
+            Partial: true, $"Known times exclude {excluded}.");
 
         void Visit(ProductionChainNode node, bool withinFarm = false)
         {
@@ -421,7 +443,6 @@ internal static class ProductionPlanLabels
             hasUntimedSource |= node.UntimedAcquisitionSource is not null;
             hasGoldFundingShortage |= node.IsGoldFundingShortage;
             excludesUnlocks |= node.UnlockTimingExclusion is not null;
-            AddSmithingNote(node);
             // Stock-only rows have zero duration but do not establish a known preparation step.
             if ((node.RecipeId is not null || node.Gathering is not null) && node.ProductionDuration is { } duration)
                 ticks = ticks.GetValueOrDefault() + duration.Ticks;
@@ -444,11 +465,7 @@ internal static class ProductionPlanLabels
                 Visit(child, withinFarm || node.FarmingHerbs is not null);
         }
 
-        void AddSmithingNote(ProductionChainNode node)
-        {
-            if (node.SmithingPotionTiming is { } note && !smithingNotes.Contains(note))
-                smithingNotes.Add(note);
-        }
+
     }
 
     internal static IReadOnlyList<RecipeRequirement> ChestAccessRequirements(
@@ -496,8 +513,7 @@ internal static class ProductionPlanLabels
             yield return $"Per attempt · {format(attempt)}";
     }
 
-    internal const string AgilityTechniqueCompletionTooltip = "Recommendations update as your Agility and technique levels increase." +
-        "\n\nThe recommended route is an estimate and may not be the fastest possible route.";
+    internal const string? AgilityTechniqueCompletionTooltip = null;
 
     internal static string AgilityTrapSuccessCap(double cap) => $"Trap success chance is capped at {cap:0.##%}.";
 
@@ -571,9 +587,8 @@ internal static class ProductionPlanLabels
         (potency is > 0 ? $" (P{potency})" : "");
 
     internal static string AgilityTicketTooltip(AgilityTicketBudget? budget) =>
-        "95% supply confidence for the full plan.\nEach new entry requires its full cost,\neven with preservation." +
-        (budget is not { Required: not null } ? "\n\nA 95% supply estimate is unavailable\nfor this route." :
-            budget.Value.UsesBound ? "\n\nUses a conservative upper bound\nfor this route." : "");
+        "Each new entry requires its full cost,\neven with preservation." +
+        (budget is not { Required: not null } ? "\n\nA 95% supply estimate is unavailable\nfor this route." : "");
 
     internal static string? AgilityCompletionTooltip(bool excludesEntrySupplies, bool locked)
     {
@@ -589,7 +604,7 @@ internal static class ProductionPlanLabels
         string.IsNullOrWhiteSpace(location) ? animal : $"{animal} - {location}";
 
     internal static string? HuntingCompletionTooltip(bool hasEstimate) =>
-        hasEstimate ? "Includes journal bonuses gained while hunting." : null;
+        null;
 
     internal static string RemainingBurns(long quantity) => $"Remaining {quantity:N0} {(quantity == 1 ? "burn" : "burns")}";
 
@@ -630,7 +645,14 @@ internal static class ProductionPlanLabels
         return $"Shop  ·  {count}  ·  {purchase.Name}" + (hasSection ? $" ({purchase.Section})" : "");
     }
 
-    internal static string Gathering(GatheringSourceIdentity source, string materialName) =>
-        string.Equals(materialName, source.ActivityName, StringComparison.OrdinalIgnoreCase)
+    internal static string Gathering(GatheringSourceIdentity source, string materialName,
+        HuntingAcquisitionSetup? hunting = null, Func<string, string?>? itemName = null)
+    {
+        var label = string.Equals(materialName, source.ActivityName, StringComparison.OrdinalIgnoreCase)
             ? source.SkillName : $"{source.SkillName}  ·  {source.ActivityName}";
+        if (hunting is null) return label;
+        var trap = hunting.Trapless ? "Trapless" : hunting.TrapId is { } id ? itemName?.Invoke(id) : null;
+        var bait = hunting.BaitId is { } baitId ? itemName?.Invoke(baitId) : null;
+        return string.Join("  ·  ", new[] { label, trap, bait }.OfType<string>());
+    }
 }

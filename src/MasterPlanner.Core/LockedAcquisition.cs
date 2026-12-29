@@ -94,7 +94,7 @@ public static partial class ProductionChainCalculator
             {
                 var methods = training.Where(method => method.CurrentXp == first.CurrentXp && method.CapXp == first.CapXp)
                     .Select(method => new ProgressionMethod<FishingLevelStats>(method.ActivityId, method.UnlockXp,
-                        new(method.XpPerCast, new(method.MillisecondsPerCast)))).ToArray();
+                        new(method.XpPerCast, new FishingLevelStats(method.MillisecondsPerCast) { Potion = method.Potion }))).ToArray();
                 _fishingUnlockTimes[target] = duration = ForecastFishingLevel(methods, request.Inventory,
                     first.CurrentXp, target, first.CapXp, token: cancellationToken)?.Duration;
             }

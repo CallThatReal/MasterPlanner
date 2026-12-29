@@ -10,15 +10,27 @@ namespace MasterPlanner.Core;
 
 public static class ThievingTraining
 {
-    public sealed record Supply(string Id, long Equipped, double Preservation, bool Required);
+    public sealed record Supply(string Id, long Equipped, double Preservation, bool Required)
+    {
+        public bool OnXp { get; init; }
+    }
     public sealed record Rates(double Success, double Interval, double Stun, double StunAvoidance,
         double DamageAvoidance, double Xp, decimal? Gp, decimal? ItemYield = null, decimal? Receipt = null)
     {
+        public decimal CompletionGp { get; init; }
+        public decimal CompletionYield { get; init; }
+        public decimal CompletionReceipt { get; init; }
+        public double CompletionRate { get; init; } = 1;
+        public double XpTriggerRate => Xp > 0 ? Success * CompletionRate : 0;
         public double Milliseconds => Interval + (1 - Success) * (1 - StunAvoidance) * Stun;
     }
 
     public sealed record Method(string Id, int UnlockLevel, int Damage, Supply[] Supplies, Rates[] Phases)
     {
+        public Food? SelectedFood { get; init; }
+        public Food? HealingFallback { get; init; }
+        public ProductionChainCalculator.ThievingProfile? Optimization { get; init; }
+        public double? FirstCompletionActions { get; init; }
         public Rates At(int level, int mask, bool sushi) =>
             Phases[(level - UnlockLevel) * (2 << Supplies.Length) + (sushi ? 1 << Supplies.Length : 0) + mask];
 
@@ -32,10 +44,18 @@ public static class ThievingTraining
         public int Heal(int hp, int servings) => (int)Math.Min(MaximumHealth, hp + (long)Healing * servings);
     }
 
+    public sealed record HealingRequirement(string? FoodId, decimal? AdditionalServings, decimal? Available)
+    {
+        public decimal? Shortage => AdditionalServings - Available;
+        public bool IsFallback { get; init; }
+    }
+
     public sealed record Result(double Milliseconds, double Attempts, double Successes, double Xp, double Gp,
         double Food, long Budget95, long Budget99, bool Lethal, double[] Used)
     {
+        public HealingRequirement? Healing { get; init; }
         public double? ActiveMilliseconds { get; init; }
+        public double Output { get; init; }
         public bool StopsOnDeath { get; init; }
         public bool StopsOnAccessDepletion { get; init; }
     }
@@ -44,6 +64,7 @@ public static class ThievingTraining
         public IReadOnlyList<ProductionChainNode> Materials { get; init; } = [];
         public IReadOnlyList<string> Depleted { get; init; } = [];
         public double FoodUsed { get; init; }
+        public HealingRequirement? Healing { get; init; }
         public bool Lethal { get; init; }
     }
 
@@ -51,71 +72,179 @@ public static class ThievingTraining
         milliseconds is >= 0 and < double.PositiveInfinity && tickMilliseconds is > 0 and < double.PositiveInfinity
             ? Math.Round(milliseconds.Value / tickMilliseconds) * tickMilliseconds : null;
 
-    public static Result? Complete(Method method, decimal target, bool gp, bool item = false, bool firstDrop = false)
+    public static Result? Complete(Method method, decimal target, bool gp, bool item = false, bool firstDrop = false, CancellationToken token = default)
     {
+        if (!firstDrop && method.FirstCompletionActions.HasValue)
+            return CompleteHeist(method, target, gp, item, token);
         if (!firstDrop)
-            return CompleteExpected(method, target, gp, item);
+            return CompleteExpected(method, target, gp, item, token);
         var stock = method.Opening;
-        double elapsed = 0, attempts = 0, survival = 1;
+        var food = method.SelectedFood;
+        var hp = (double)(food?.Health ?? 0);
+        var foodStock = (double)(food?.Stock ?? 0);
+        double elapsed = 0, attempts = 0, survival = 1, xp = 0;
+        var used = new double[stock.Length];
+        double foodUsed = 0;
+        var lethal = false;
         while (survival > 0)
         {
-            var rates = method.At(method.UnlockLevel, Mask(stock), true);
+            token.ThrowIfCancellationRequested();
+            var rates = method.At(method.UnlockLevel, Mask(stock), food is null || food.AddsStealth && foodStock > 1e-8);
             if (rates.Receipt is not (>= 0 and <= 1 and var receipt))
                 return null;
-            var probability = (double)receipt * rates.Success;
-            var phase = Boundary(method, stock);
+            var probability = rates.Success * (double)(receipt + (1 - receipt) * rates.CompletionReceipt * (decimal)rates.CompletionRate);
+            var phase = Math.Min(Boundary(method, stock, rates), FoodBoundary(method, rates, food, hp, foodStock));
             if (double.IsPositiveInfinity(phase) && probability == 0)
                 return null;
             var logMiss = probability == 0 ? 0 : double.LogP1(-probability) * phase;
             var miss = Math.Exp(logMiss);
             var actions = probability == 0 ? phase : -double.ExpM1(logMiss) / probability;
+            lethal |= LethalHitRisk(method.Damage, rates, food, hp, foodStock, actions);
+            for (var index = 0; index < stock.Length; index++)
+                if (!method.Supplies[index].Required)
+                    used[index] += survival * Math.Min(stock[index], actions * Debit(method.Supplies[index], rates));
+            if (food is { AddsStealth: true } && ExpectedDamage(method, rates) > 0)
+            {
+                var remainingFood = foodStock;
+                var remainingHp = hp;
+                AdvanceFood(method, rates, food, actions, ref remainingHp, ref remainingFood);
+                foodUsed += survival * (foodStock - remainingFood);
+            }
+            xp += survival * actions * rates.Success * rates.Xp;
             attempts += survival * actions;
             elapsed += survival * actions * rates.Milliseconds;
             if (double.IsPositiveInfinity(phase))
                 break;
-            Spend(method, stock, phase);
+            Spend(method, stock, phase, rates);
+            AdvanceFood(method, rates, food, phase, ref hp, ref foodStock);
             survival *= miss;
         }
-        var used = method.Supplies.Select((supply, index) => supply.Required ? 0 :
-            Math.Min(supply.Equipped, attempts * (1 - supply.Preservation))).ToArray();
+
         return elapsed <= TimeSpan.MaxValue.TotalMilliseconds && attempts < long.MaxValue
-            ? new(elapsed, attempts, 0, 0, 0, 0, 0, 0, false, used) : null;
+            ? new(elapsed, attempts, 0, xp, 0, foodUsed, 0, 0, lethal, used) : null;
     }
 
-    private static Result? CompleteExpected(Method method, decimal target, bool gp, bool item)
+    private static Result? CompleteExpected(Method method, decimal target, bool gp, bool item, CancellationToken token)
     {
         var stock = method.Opening;
-        double remaining = (double)target, elapsed = 0, attempts = 0;
+        var food = method.SelectedFood;
+        var hp = (double)(food?.Health ?? 0);
+        var foodStock = (double)(food?.Stock ?? 0);
+        double remaining = (double)target, elapsed = 0, attempts = 0, xp = 0;
+        var lethal = false;
+        var healing = new HealingTail();
         while (remaining > 1e-8)
         {
-            var rates = method.At(method.UnlockLevel, Mask(stock), true);
-            var reward = gp ? rates.Gp : item ? rates.ItemYield : 1m;
+            token.ThrowIfCancellationRequested();
+            var rates = method.At(method.UnlockLevel, Mask(stock), food is null || food.AddsStealth && foodStock > 1e-8);
+            var reward = gp ? rates.Gp + rates.CompletionGp * (decimal)rates.CompletionRate : item ? rates.ItemYield + rates.CompletionYield * (decimal)rates.CompletionRate : (decimal)rates.CompletionRate;
             if (reward is null)
                 return null;
             var credit = rates.Success * (double)reward.Value;
-            var take = Math.Min(credit > 0 ? remaining / credit : double.PositiveInfinity, Boundary(method, stock));
+            var take = Math.Min(credit > 0 ? remaining / credit : double.PositiveInfinity, Math.Min(Boundary(method, stock, rates), FoodBoundary(method, rates, food, hp, foodStock)));
             if (!(take > 0) || !double.IsFinite(take))
                 return null;
-            Spend(method, stock, take);
+            lethal |= LethalHitRisk(method.Damage, rates, food, hp, foodStock, take);
+            Spend(method, stock, take, rates);
+            healing.Advance(food, ExpectedDamage(method, rates) * take, ref hp, ref foodStock);
+            xp += take * rates.Success * rates.Xp;
             remaining -= take * credit;
             elapsed += take * rates.Milliseconds;
             attempts += take;
         }
         return elapsed <= TimeSpan.MaxValue.TotalMilliseconds && attempts < long.MaxValue
-            ? new(elapsed, attempts, 0, 0, 0, 0, 0, 0, false,
-                method.Opening.Select((opening, index) => opening - stock[index]).ToArray()) : null;
+            ? new(elapsed, attempts, 0, xp, 0, (food?.Stock ?? 0) - foodStock, 0, 0, lethal,
+                method.Opening.Select((opening, index) => opening - stock[index]).ToArray()) { Output = (double)target - remaining, Healing = healing.Requirement(food, method.HealingFallback) } : null;
+    }
+
+    private static Result? CompleteHeist(Method method, decimal target, bool gp, bool item, CancellationToken token)
+    {
+        var stock = method.Opening;
+        var food = method.SelectedFood;
+        var hp = (double)(food?.Health ?? 0);
+        var foodStock = (double)(food?.Stock ?? 0);
+        var progress = method.FirstCompletionActions!.Value;
+        double output = 0, attempts = 0, elapsed = 0, xp = 0;
+        var lethal = false;
+        var healing = new HealingTail();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var rates = method.At(method.UnlockLevel, Mask(stock), food is null || food.AddsStealth && foodStock > 1e-8);
+            if (rates.Success <= 0 || rates.CompletionRate <= 0)
+                return null;
+            var full = 1 / rates.CompletionRate;
+            var stageReward = gp ? rates.Gp : item ? rates.ItemYield : 0;
+            var completionReward = gp ? rates.CompletionGp : item ? rates.CompletionYield : 1m;
+            if (stageReward is null)
+                return null;
+            var toCompletion = progress / rates.Success;
+            // Attempt-triggered supplies and food may expire mid-heist. XP-triggered
+            // charges are spent only at the completion, after its payout.
+            var attemptBoundary = stock.Select((amount, index) =>
+                !method.Supplies[index].OnXp && !method.Supplies[index].Required && amount > 1e-8
+                    ? amount / Debit(method.Supplies[index], rates) : double.PositiveInfinity)
+                .DefaultIfEmpty(double.PositiveInfinity).Min();
+            attemptBoundary = Math.Min(attemptBoundary, FoodBoundary(method, rates, food, hp, foodStock));
+            var completed = attemptBoundary + 1e-8 >= toCompletion;
+            var take = Math.Min(toCompletion, attemptBoundary);
+            if (!(take > 0) || !double.IsFinite(take))
+                return null;
+            double runs = completed ? 1 : 0;
+            if (completed)
+            {
+                var fullReward = full * (double)stageReward.Value + (double)completionReward;
+                if (fullReward <= 0 && output + progress * (double)stageReward.Value + (double)completionReward < (double)target &&
+                    double.IsPositiveInfinity(attemptBoundary) && double.IsPositiveInfinity(Boundary(method, stock, rates)))
+                    return null;
+                var needed = fullReward > 0 ? Math.Max(0, Math.Ceiling(((double)target - output -
+                    progress * (double)stageReward.Value - (double)completionReward) / fullReward)) : double.PositiveInfinity;
+                var available = Math.Max(0, Math.Floor((attemptBoundary - toCompletion) * rates.Success / full));
+                foreach (var (supply, index) in method.Supplies.Select((supply, index) => (supply, index)))
+                    if (supply.OnXp && stock[index] > 1e-8 && supply.Preservation < 1 && rates.Xp > 0)
+                        available = Math.Min(available, Math.Max(0, Math.Ceiling(stock[index] / (1 - supply.Preservation)) - 1));
+                runs += Math.Min(needed, available);
+                take += (runs - 1) * full / rates.Success;
+            }
+            lethal |= LethalHitRisk(method.Damage, rates, food, hp, foodStock, take);
+            for (var index = 0; index < stock.Length; index++)
+            {
+                var supply = method.Supplies[index];
+                if (!supply.Required)
+                    stock[index] = Math.Max(0, stock[index] - (supply.OnXp
+                        ? (rates.Xp > 0 ? runs * (1 - supply.Preservation) : 0) : take * (1 - supply.Preservation)));
+            }
+            healing.Advance(food, ExpectedDamage(method, rates) * take, ref hp, ref foodStock);
+            xp += runs * rates.Xp / rates.CompletionRate;
+            output += take * rates.Success * (double)stageReward.Value + runs * (double)completionReward;
+            attempts += take;
+            elapsed += take * rates.Milliseconds;
+            if (completed)
+            {
+                if (output + 1e-8 >= (double)target)
+                    break;
+                progress = full;
+            }
+            else
+                progress -= take * rates.Success;
+            if (!double.IsFinite(elapsed) || elapsed > TimeSpan.MaxValue.TotalMilliseconds || attempts >= long.MaxValue)
+                return null;
+        }
+        return elapsed <= TimeSpan.MaxValue.TotalMilliseconds && attempts < long.MaxValue
+            ? new(elapsed, attempts, 0, xp, 0, (food?.Stock ?? 0) - foodStock, 0, 0, lethal,
+                method.Opening.Select((opening, index) => opening - stock[index]).ToArray()) { Output = output, Healing = healing.Requirement(food, method.HealingFallback) } : null;
     }
 
     public static IReadOnlyList<Stage> Level(IReadOnlyList<Method> methods, int startingLevel, int target,
-        double xp, IReadOnlyList<double> thresholds, Food? food = null)
+        double xp, IReadOnlyList<double> thresholds, Food? food = null, CancellationToken token = default)
     {
-        var baseline = LevelPass(methods, startingLevel, target, xp, thresholds, food, refineFood: false);
+        var baseline = LevelPass(methods, startingLevel, target, xp, thresholds, food, refineFood: false, token);
         return baseline.Count == 0 || food is null ? baseline
-            : LevelPass(methods, startingLevel, target, xp, thresholds, food, refineFood: true);
+            : LevelPass(methods, startingLevel, target, xp, thresholds, food, refineFood: true, token);
     }
 
     private static IReadOnlyList<Stage> LevelPass(IReadOnlyList<Method> methods, int startingLevel, int target,
-        double xp, IReadOnlyList<double> thresholds, Food? food, bool refineFood)
+        double xp, IReadOnlyList<double> thresholds, Food? food, bool refineFood, CancellationToken token)
     {
         var stock = methods.SelectMany(method => method.Supplies).DistinctBy(supply => supply.Id)
             .ToDictionary(supply => supply.Id, supply => (double)supply.Equipped);
@@ -124,11 +253,13 @@ public static class ThievingTraining
         var foodPerHit = food?.Batch(1) ?? 0;
         var foodStock = (double)(food?.Stock ?? 0);
         var hp = (double)(food?.Health ?? 0);
+        var healing = new HealingTail();
         for (var level = startingLevel; level < target; level++)
         {
             var goal = thresholds[level + 1];
             while (xp + 1e-7 < goal)
             {
+                token.ThrowIfCancellationRequested();
                 var best = methods.Where(method => method.UnlockLevel <= level)
                     .Select(method => (Method: method, Stock: method.Supplies.Select(supply => stock[supply.Id]).ToArray()))
                     .Select(row => (row.Method, row.Stock, Rates: row.Method.At(level, Mask(row.Stock), sushiStock > 1e-8)))
@@ -137,7 +268,7 @@ public static class ThievingTraining
                 if (best.Method is null)
                     return [];
                 var earned = best.Rates.Success * best.Rates.Xp;
-                var take = Math.Min((goal - xp) / earned, Boundary(best.Method, best.Stock, spendRequired: true));
+                var take = Math.Min((goal - xp) / earned, Boundary(best.Method, best.Stock, best.Rates, spendRequired: true));
                 // The level search budgets a conservative stock allowance. Only
                 // sessions forecast actual healing, survival and preservation paths.
                 var sushiPerAttempt = sushiStock > 1e-8 && best.Method.Damage > 0 &&
@@ -147,17 +278,17 @@ public static class ThievingTraining
                 var hadSushi = sushiStock > 1e-8;
                 var maxHit = best.Method.Damage;
                 var damaging = maxHit > 0 && best.Rates.Success < 1 && best.Rates.DamageAvoidance < 1;
-                var lethal = refineFood && food is not null && damaging &&
-                    (hp <= maxHit || foodStock <= 1e-8 && take * maxHit >= hp ||
-                        foodStock > 1e-8 && !CanAutoEatAboveHit(food, maxHit));
-                if (refineFood && food is not null && damaging)
+                var lethal = false;
+                if (refineFood && damaging)
                 {
                     var damagePerAttempt = (1 - best.Rates.Success) * (1 - best.Rates.DamageAvoidance) * (maxHit + 1d) / 2;
-                    if (hadSushi)
+                    if (hadSushi && food is not null)
                         take = Math.Min(take, AttemptsUntilFoodDepletion(food, hp, foodStock, damagePerAttempt));
-                    AdvanceExpectedFood(food, take * damagePerAttempt, ref hp, ref foodStock);
-                    sushiStock = food.AddsStealth ? foodStock : 0;
-                    lethal |= foodStock <= 1e-8 && hp <= maxHit;
+                    lethal = LethalHitRisk(maxHit, best.Rates, food, hp, foodStock, take);
+                    healing.Advance(food, take * damagePerAttempt, ref hp, ref foodStock);
+                    sushiStock = food?.AddsStealth == true ? foodStock : 0;
+                    if (!hadSushi && beforeFood > 1e-8 && foodStock <= 1e-8)
+                        lethal |= hp < maxHit;
                 }
                 else if (!refineFood && sushiPerAttempt > 0)
                 {
@@ -167,7 +298,7 @@ public static class ThievingTraining
                 if (!(take > 0))
                     return [];
                 var opening = (double[])best.Stock.Clone();
-                Spend(best.Method, best.Stock, take, spendRequired: true);
+                Spend(best.Method, best.Stock, take, best.Rates, spendRequired: true);
                 for (var index = 0; index < best.Stock.Length; index++)
                     stock[best.Method.Supplies[index].Id] = best.Stock[index];
                 xp += take * earned;
@@ -175,6 +306,7 @@ public static class ThievingTraining
                 stages.Add(new(best.Method, level, end, best.Rates, take, take * best.Rates.Milliseconds)
                 {
                     FoodUsed = beforeFood - foodStock,
+                    Healing = healing.Requirement(food, best.Method.HealingFallback),
                     Lethal = lethal,
                     Depleted = [.. best.Method.Supplies.Where((supply, index) => opening[index] > 1e-8 && best.Stock[index] <= 1e-8)
                         .Select(supply => supply.Id), .. beforeFood > 1e-8 && foodStock <= 1e-8 && food is not null ? new[] { food.Id } : []],
@@ -193,20 +325,22 @@ public static class ThievingTraining
     {
         if (food.Threshold <= 0 || food.Preservation == 1)
             return double.PositiveInfinity;
-        var firstDebit = Math.Min(stock, food.Batch(Math.Max(1, (int)Math.Min(hp, food.Threshold))) * (1 - food.Preservation));
-        var fullBatch = food.Batch(food.Threshold);
+        var firstDebit = Math.Min(stock, Math.Min(Math.Ceiling(stock),
+            food.Batch(Math.Max(1, (int)Math.Min(hp, food.Threshold)))) * (1 - food.Preservation));
+        var fullBatch = (int)Math.Min(Math.Ceiling(stock), food.Batch(food.Threshold));
         var cycle = food.Heal(food.Threshold, fullBatch) - food.Threshold;
         var additional = cycle <= 0 ? 0 : Math.Ceiling(Math.Max(0, stock - firstDebit) /
             (fullBatch * (1 - food.Preservation)));
         return Math.Max(1, (Math.Max(0, hp - food.Threshold) + additional * cycle) / damagePerAttempt);
     }
 
-    private static void AdvanceExpectedFood(Food food, double damage, ref double hp, ref double stock)
+    internal static (double Damage, double Health) AdvanceExpectedFood(Food food, double damage, ref double hp, ref double stock)
     {
         if (stock <= 1e-8 || food.Threshold <= 0 || hp - damage > food.Threshold)
         {
+            var opening = hp;
             hp = Math.Max(0, hp - damage);
-            return;
+            return stock <= 1e-8 || food.Threshold <= 0 ? (damage, opening) : default;
         }
 
         damage -= Math.Max(0, hp - food.Threshold);
@@ -229,19 +363,76 @@ public static class ThievingTraining
                 EatExpected(food, ref hp, ref stock);
             }
         }
+        var remaining = stock <= 1e-8 ? (damage, hp) : default;
         hp = Math.Max(0, hp - damage);
+        return remaining;
+    }
+
+    public struct HealingTail
+    {
+        private double _damage;
+        private double _openingHealth;
+
+        public void Advance(Food? food, double damage, ref double hp, ref double stock)
+        {
+            if (!(damage > 0)) return;
+            var tail = food is { Healing: > 0 }
+                ? AdvanceExpectedFood(food, damage, ref hp, ref stock)
+                : (Damage: damage, Health: hp);
+            if (!(tail.Damage > 0)) return;
+            if (_damage == 0) _openingHealth = tail.Health;
+            _damage += tail.Damage;
+        }
+
+        public HealingRequirement? Requirement(Food? selected, Food? fallback)
+        {
+            if (!(_damage > Math.Max(0, _openingHealth - (selected?.Threshold ?? 0)))) return null;
+            var reference = fallback ?? selected;
+            if (reference is not { Id.Length: > 0, Healing: > 0, Threshold: > 0 })
+                return new(null, null, null);
+
+            // Count the opening auto-eat batch and repeated batches at the threshold.
+            // The demand is independent of stock and never changes the timed phases.
+            var opening = Math.Max(1, (int)Math.Min(_openingHealth, reference.Threshold));
+            var first = reference.Batch(opening);
+            var healed = reference.Heal(opening, first);
+            var batch = reference.Batch(reference.Threshold);
+            var gain = reference.Heal(reference.Threshold, batch) - reference.Threshold;
+            if (gain <= 0) return new(null, null, null);
+            var remaining = Math.Max(0, _damage - Math.Max(0, _openingHealth - reference.Threshold));
+            var batches = remaining < healed - reference.Threshold ? 0 :
+                1 + Math.Floor((remaining - (healed - reference.Threshold)) / gain);
+            var servings = Math.Ceiling((first + batches * batch) * (1 - reference.Preservation));
+            return servings is > 0 and <= long.MaxValue
+                ? new(reference.Id, (long)servings, fallback is null ? 0 : fallback.Stock) { IsFallback = fallback is not null } : null;
+        }
     }
 
     private static void EatExpected(Food food, ref double hp, ref double stock)
     {
         var batch = food.Batch((int)hp);
-        var servings = Math.Min(stock, batch);
-        stock = Math.Max(0, stock - batch * (1 - food.Preservation));
+        // A fractional expected balance still represents at least one possible
+        // integer serving. Using the fraction as a batch size forever prevents depletion.
+        var servings = Math.Min(Math.Ceiling(stock), batch);
+        stock = Math.Max(0, stock - servings * (1 - food.Preservation));
         hp = Math.Min(food.MaximumHealth, hp + servings * food.Healing);
     }
 
+    // The native hit resolves before auto-eat. Evaluate this only in reachable
+    // damaging phases, including phases after the selected food or gear expires.
+    private static bool LethalHitRisk(int maximum, Rates rates, Food? food, double hp, double stock, double attempts)
+    {
+        if (food is null || maximum <= 0 || rates.Success >= 1 || rates.DamageAvoidance >= 1 || attempts <= 0)
+            return false;
+        if (hp <= maximum)
+            return true;
+        if (stock <= 1e-8 || food.Threshold <= 0)
+            return attempts * maximum >= hp;
+        return !CanAutoEatAboveHit(food, maximum);
+    }
+
     private static bool CanAutoEatAboveHit(Food food, int maximum) =>
-        food.Threshold >= maximum && !Enumerable.Range(1, Math.Min(maximum, food.MaximumHealth))
+        food.Threshold > maximum && !Enumerable.Range(1, Math.Min(maximum, food.MaximumHealth))
             .Any(hp => food.Heal(hp, food.Batch(hp)) <= maximum);
 
     public static long[] IntendedSessionSupplies(Method method, int level, bool suppliedSushi, double milliseconds)
@@ -258,16 +449,16 @@ public static class ThievingTraining
             var rates = method.At(level, mask, suppliedSushi);
             if (rates.Milliseconds <= 0)
                 break;
-            var attempts = Math.Min(milliseconds / rates.Milliseconds, Boundary(method, remaining));
+            var attempts = Math.Min(milliseconds / rates.Milliseconds, Boundary(method, remaining, rates));
             if (!(attempts > 0))
                 break;
             for (var index = 0; index < remaining.Length; index++)
             {
                 var supply = method.Supplies[index];
-                var expectedDebit = attempts * (1 - supply.Preservation);
+                var expectedDebit = attempts * Debit(supply, rates);
                 debits[index] += supply.Required ? expectedDebit : Math.Min(remaining[index], expectedDebit);
             }
-            Spend(method, remaining, attempts);
+            Spend(method, remaining, attempts, rates);
             milliseconds -= attempts * rates.Milliseconds;
         }
         return debits.Select((debit, index) => method.Supplies[index].Required
@@ -293,8 +484,9 @@ public static class ThievingTraining
                 return false;
             if (!sushi && food.AddsStealth && food.Stock > maxAttempts * (double)food.Batch(1))
                 return false;
-            return !method.Supplies.Where((supply, slot) => (index & (1 << slot)) == 0 &&
-                (supply.Equipped >= maxAttempts && supply.Equipped > 0 || supply.Preservation == 1 && supply.Equipped > 0)).Any();
+            return !method.Supplies.Where((supply, slot) => (index & (1 << slot)) == 0
+                ? supply.Equipped > 0 && (supply.Equipped >= maxAttempts || supply.Preservation == 1)
+                : supply.Equipped <= 0).Any();
         }
         var maximumBatch = food.Batch(1);
         var maximum = method.Damage;
@@ -329,7 +521,8 @@ public static class ThievingTraining
                     token.ThrowIfCancellationRequested();
                 lastAttempt = elapsed;
                 attempts++;
-                if (random.NextDouble() < rates.Success)
+                var successful = random.NextDouble() < rates.Success;
+                if (successful)
                 {
                     successes++;
                     xp += rates.Xp;
@@ -355,7 +548,8 @@ public static class ThievingTraining
                         elapsed += rates.Stun;
                 }
                 for (var index = 0; index < stock.Length; index++)
-                    if (stock[index] > 0 && random.NextDouble() >= method.Supplies[index].Preservation)
+                    if (stock[index] > 0 && (!method.Supplies[index].OnXp || successful && rates.Xp > 0) &&
+                        random.NextDouble() >= method.Supplies[index].Preservation)
                     {
                         stock[index]--;
                         used[index]++;
@@ -398,6 +592,20 @@ public static class ThievingTraining
         };
     }
 
+    private static double ExpectedDamage(Method method, Rates rates) =>
+        (1 - rates.Success) * (1 - rates.DamageAvoidance) * (method.Damage + 1d) / 2 * (method.Damage > 0 ? 1 : 0);
+
+    private static double FoodBoundary(Method method, Rates rates, Food? food, double hp, double stock) =>
+        food is { AddsStealth: true } && stock > 1e-8 && ExpectedDamage(method, rates) > 0
+            ? AttemptsUntilFoodDepletion(food, hp, stock, ExpectedDamage(method, rates))
+            : double.PositiveInfinity;
+
+    private static void AdvanceFood(Method method, Rates rates, Food? food, double attempts, ref double hp, ref double stock)
+    {
+        if (food is { AddsStealth: true } && ExpectedDamage(method, rates) > 0)
+            AdvanceExpectedFood(food, attempts * ExpectedDamage(method, rates), ref hp, ref stock);
+    }
+
     private static bool HasRequiredSupplies(Method method, double[] stock)
     {
         for (var index = 0; index < stock.Length; index++)
@@ -406,15 +614,18 @@ public static class ThievingTraining
         return true;
     }
 
-    private static double Boundary(Method method, double[] stock, bool spendRequired = false) => stock.Select((amount, index) =>
-        amount > 1e-8 && method.Supplies[index] is { Preservation: < 1 } supply && (spendRequired || !supply.Required)
-            ? amount / (1 - supply.Preservation) : double.PositiveInfinity).DefaultIfEmpty(double.PositiveInfinity).Min();
+    private static double Debit(Supply supply, Rates rates) =>
+        (1 - supply.Preservation) * (supply.OnXp ? rates.XpTriggerRate : 1);
 
-    private static void Spend(Method method, double[] stock, double attempts, bool spendRequired = false)
+    private static double Boundary(Method method, double[] stock, Rates rates, bool spendRequired = false) => stock.Select((amount, index) =>
+        amount > 1e-8 && method.Supplies[index] is { Preservation: < 1 } supply && (spendRequired || !supply.Required)
+            ? amount / Debit(supply, rates) : double.PositiveInfinity).DefaultIfEmpty(double.PositiveInfinity).Min();
+
+    private static void Spend(Method method, double[] stock, double attempts, Rates rates, bool spendRequired = false)
     {
         for (var index = 0; index < stock.Length; index++)
             if (spendRequired || !method.Supplies[index].Required)
-                stock[index] = Math.Max(0, stock[index] - attempts * (1 - method.Supplies[index].Preservation));
+                stock[index] = Math.Max(0, stock[index] - attempts * Debit(method.Supplies[index], rates));
     }
 
     private static int Mask(double[] stock)

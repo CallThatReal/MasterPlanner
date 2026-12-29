@@ -13,7 +13,10 @@ public static partial class ProductionChainCalculator
     public sealed record MiningGoldStep(string ActivityId, TimeSpan Duration, decimal EstimatedCredit,
         MiningRewardPhases? PotionPhases = null);
     public sealed record MiningGoldRoute(TimeSpan Duration, IReadOnlyList<MiningGoldStep> Steps,
-        IReadOnlyDictionary<string, MiningLogEstimate> Logs);
+        IReadOnlyDictionary<string, MiningLogEstimate> Logs)
+    {
+        internal IReadOnlyDictionary<string, long> FiniteSpent { get; init; } = new Dictionary<string, long>();
+    }
 
     private static MiningGoldRoute? ForecastMixedMiningGold(IReadOnlyList<GatheringActivitySnapshot> activities,
         long remaining, ProductionInventory inventory, TimeSpan? baseline, CancellationToken token)
@@ -45,7 +48,8 @@ public static partial class ProductionChainCalculator
                     if (tail.Duration is not { } time || time >= threshold - elapsed)
                         continue;
                     threshold = elapsed + time;
-                    best = new(threshold, [.. steps, new(source.ActivityId, time, needed, tail.MiningPhases)], logsUsed);
+                    best = new(threshold, [.. steps, new(source.ActivityId, time, needed, tail.MiningPhases)], logsUsed)
+                    { FiniteSpent = MiningDoses(dosesUsed, source, tail) };
                 }
             }
             foreach (var candidate in sightings)
@@ -66,7 +70,8 @@ public static partial class ProductionChainCalculator
                     var supply = new MiningLogEstimate(required, logs.Equipped, bank);
                     var selected = new Dictionary<string, MiningLogEstimate>(logsUsed) { [logs.ItemId] = supply };
                     threshold = elapsed + fullTime;
-                    best = new(threshold, [.. steps, new(source.ActivityId, fullTime, needed, complete.MiningPhases)], selected);
+                    best = new(threshold, [.. steps, new(source.ActivityId, fullTime, needed, complete.MiningPhases)], selected)
+                    { FiniteSpent = MiningDoses(dosesUsed, source, complete) };
                 }
 
                 // Reserve the final log before starting its hit. Use the funded prefix only when
@@ -80,18 +85,43 @@ public static partial class ProductionChainCalculator
                     continue;
 
                 var allocation = new Dictionary<string, MiningLogEstimate>(logsUsed) { [logs.ItemId] = new(used, logs.Equipped, bank) };
-                var doses = new Dictionary<string, long>(dosesUsed);
-                if (cycle.Consumable is { } potion && prefix.MiningDosesUsed > 0)
-                    doses[potion.ItemId] = doses.GetValueOrDefault(potion.ItemId) + prefix.MiningDosesUsed;
+                var doses = MiningDoses(dosesUsed, source, prefix);
                 Search(needed - prefix.Output.Value, elapsed + duration,
                     [.. steps, new(source.ActivityId, duration, prefix.Output.Value, prefix.MiningPhases)], allocation, doses);
             }
         }
     }
 
+    private static Dictionary<string, long> MiningDoses(IReadOnlyDictionary<string, long> opening,
+        GatheringActivitySnapshot source, GatheringCalculator.Estimate estimate)
+    {
+        var doses = new Dictionary<string, long>(opening, StringComparer.Ordinal);
+        if (source.Cycle is MiningCycle { Consumable: { } potion } && estimate.MiningDosesUsed > 0)
+            doses[potion.ItemId] = doses.GetValueOrDefault(potion.ItemId) + estimate.MiningDosesUsed;
+        if (estimate.MiningSupplyDosesUsed is { } spent)
+            foreach (var entry in spent) doses[entry.Key] = doses.GetValueOrDefault(entry.Key) + entry.Value;
+        return doses;
+    }
+
     private static GatheringActivitySnapshot WithRemainingDoses(GatheringActivitySnapshot activity,
         IReadOnlyDictionary<string, long> dosesUsed)
     {
+        if (activity.Cycle is MiningCycle { FiniteSupplies: { } profile } finite)
+        {
+            if (profile.Supplies.Count is < 1 or > 3 || profile.Profiles.Count != 1 << profile.Supplies.Count) return activity;
+            if (!profile.Supplies.Any(supply => dosesUsed.GetValueOrDefault(supply.ItemId) > 0)) return activity;
+            var supplies = profile.Supplies.Select(supply => supply with
+                { Equipped = Math.Max(0, supply.Equipped - dosesUsed.GetValueOrDefault(supply.ItemId)) }).ToArray();
+            var mask = 0;
+            for (var i = 0; i < supplies.Length; i++) if (supplies[i].Equipped > 0) mask |= 1 << i;
+            var stats = profile.Profiles[mask];
+            return activity with
+            {
+                RawHitInterval = stats.Interval, EffectiveYield = stats.Quantity, DoublableYield = stats.Quantity, RawDoubling = stats.Doubling,
+                Cycle = stats.Cycle with { SightingsLogs = finite.SightingsLogs, InitialProspecting = finite.InitialProspecting,
+                    RewardItemId = finite.RewardItemId, FiniteSupplies = mask == 0 ? null : profile with { Supplies = supplies } }
+            };
+        }
         if (activity.Cycle is not MiningCycle { Consumable: { } potion } rock ||
             !dosesUsed.TryGetValue(potion.ItemId, out var used) || used <= 0)
             return activity;

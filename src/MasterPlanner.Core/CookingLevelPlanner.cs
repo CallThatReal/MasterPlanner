@@ -147,7 +147,7 @@ public static partial class ProductionChainCalculator
                 var evaluated = new HashSet<(CookingSupply First, CookingSupply? Second)>();
                 var setups = CookingCoverage(optional, request.Inventory, attempts,
                     (supply, limit) => scenario.CookingBankProduction(supply.Id, limit, risk / 2, trainingProducts),
-                    () => bestOwned, AttemptsWith)
+                    () => bestOwned, AttemptsWith, batchSizes: scenario.CookingProcurementBatchSizes)
                     .Select<CookingSupply[], Func<LevelState, LevelState?>>(setup => best => EvaluateSetup(setup, best));
                 work.Resume();
                 try { result = CompareOptional(incumbent, setups, Elapsed); }
@@ -194,19 +194,20 @@ public static partial class ProductionChainCalculator
                     }
                 }
 
-                LevelState? CompareSetup(CookingSupply[] setup, LevelState best, out bool completedLoss)
+                LevelState? CompareSetup(CookingSupply[] setup, LevelState best, out bool completedLoss, bool refine = true)
                 {
                     completedLoss = false;
                     token.ThrowIfCancellationRequested();
                     work.Candidates++;
-                    if (!selectedMethods.Any(method => setup.Any(supply =>
+                    if (!scenario.CanProcureCooking(setup, equipped, out var potentialProcurement)) return null;
+                    if (!potentialProcurement && !selectedMethods.Any(method => setup.Any(supply =>
                         method.OptionalSupplies.Any(option => option.Id == supply.Id) &&
                         CookingSuccess(method.ProficiencyWithoutSupplies, method.Difficulty) <
                         CookingSuccess(method.ProficiencyWithoutSupplies + method.OptionalSupplies.First(option => option.Id == supply.Id).Proficiency, method.Difficulty))))
                         return null;
                     // Recursive preparation can award Cooking XP and replace training actions.
                     // Only use the training-only bound when that cannot happen.
-                    var bestTraining = selectedMethods.Any(method => method.Recipe.Stats.ItemCosts!.Count > 0 ||
+                    var bestTraining = potentialProcurement || selectedMethods.Any(method => method.Recipe.Stats.ItemCosts!.Count > 0 ||
                         method.Recipe.Stats.CurrencyCosts!.Count > 0) ? 0 : incumbent.Steps.Select((step, index) =>
                     {
                         var method = selectedMethods[index];
@@ -234,11 +235,15 @@ public static partial class ProductionChainCalculator
                         return null;
                     try
                     {
-                        var funded = scenario.CookingProcurement(Allocations.Empty, setup, equipped, risk, trainingProducts);
+                        var funded = scenario.CookingProcurement(Allocations.Empty, setup, equipped, risk, trainingProducts, creditSkill: "MelvorBase:Cooking");
                         if (funded.Preparation is not { } preparation || preparation >= Elapsed(best))
                             return null;
                         var supplyRows = CookingSupplyRows(setup, equipped, funded.Costs, request.Inventory).ToArray();
-                        var state = new LevelState(new(current, funded.Ledger), [], supplyRows, TimeSpan.Zero, preparation);
+                        var openingXp = Math.Min(cap, current + ProcurementXp(funded.Costs, node =>
+                            node.RecipeId is { } id && prepRecipes.TryGetValue(id, out var recipe) &&
+                            node.CookingExpectedSuccesses is > 0 and var successes ? recipe.Recipe.Xp * successes : 0));
+                        var opening = new LevelState(new(openingXp, funded.Ledger), [], supplyRows, TimeSpan.Zero, preparation);
+                        var state = opening;
                         for (var index = 0; index < selectedMethods.Length; index++)
                         {
                             var method = selectedMethods[index];
@@ -251,8 +256,11 @@ public static partial class ProductionChainCalculator
                             };
                             if (Advance(scenario, state, adjusted, Actions(state.Xp, end, method.Recipe.Xp))
                                 is not { Preparation: not null } next)
-                                return null;
-                            if (Elapsed(next) >= Elapsed(best))
+                            {
+                                if (openingXp == current) return null;
+                                break;
+                            }
+                            if (openingXp == current && Elapsed(next) >= Elapsed(best))
                             {
                                 completedLoss = next.Xp >= target &&
                                     (index == selectedMethods.Length - 1 || next.Xp >= incumbent.Steps[^1].EndXp) &&
@@ -260,16 +268,47 @@ public static partial class ProductionChainCalculator
                                 return null;
                             }
                             if (next.Costs.Any(HasFundingGap))
-                                return null;
+                            {
+                                if (openingXp == current) return null;
+                                break;
+                            }
                             state = next;
+                        }
+                        if (openingXp > current && openingXp < target)
+                        {
+                            try
+                            {
+                                var alternatives = methods.Select(method => method with { Supplies = ForRecipe(method, setup).ToArray() }).ToArray();
+                                var reranked = Search(scenario, target, false, out _, alternatives, opening: opening);
+                                if (reranked is not null && !reranked.Costs.Any(HasFundingGap) && (state.Xp < target || Elapsed(reranked) < Elapsed(state)))
+                                    state = reranked;
+                            }
+                            catch (OptionalSearchLimit.Exhausted) { }
                         }
                         if (state.Xp < target)
                             return null;
+                        if (state.Steps.Length == 0)
+                            state = state with { Steps = [new(selectedMethods[0].Recipe.Id, 0, current, openingXp)], StageCosts = [[]] };
                         if (funded.Costs.All(cost => cost.ShortageQuantity == 0))
                             bestOwned = setup;
                         if (state.StageCosts is [var first, ..])
                             state = state with { StageCosts = new[] { supplyRows.Concat(first).ToArray() }.Concat(state.StageCosts.Skip(1)).ToArray() };
                         work.EndCandidate(true, Elapsed(state) < Elapsed(best));
+                        if (refine && openingXp > current && openingXp < target && potentialProcurement && !work.IsExhausted)
+                        {
+                            var reduced = setup.Select(supply => supply with { Equipped = Math.Clamp(
+                                supply.Equipped - (int)state.Ledger.EquippedSupplies.GetValueOrDefault(supply.Id, supply.Equipped),
+                                0, supply.Equipped) }).Where(supply => supply.Equipped > 0).ToArray();
+                            if (reduced.Length > 0 && !reduced.SequenceEqual(setup))
+                            {
+                                try
+                                {
+                                    var smaller = CompareSetup(reduced, state, out _, false);
+                                    if (smaller is not null && Elapsed(smaller) < Elapsed(state)) state = smaller;
+                                }
+                                catch (OptionalSearchLimit.Exhausted) { }
+                            }
+                        }
                         return state;
                     }
                     finally { work.EndCandidate(false, false); }
@@ -277,7 +316,7 @@ public static partial class ProductionChainCalculator
             }
         }
         var first = methods.FirstOrDefault(m => m.Recipe.Id == result?.Steps.FirstOrDefault().ActivityId)?.Recipe ?? methods[0].Recipe;
-        var locked = !(first.UnlockXp <= current);
+        var locked = result?.Steps.Sum(step => step.Actions) != 0 && !(first.UnlockXp <= (result?.Steps.FirstOrDefault().StartXp ?? current));
         var costs = result?.Costs ?? [];
         var plan = new ProductionChainNode(ProductionMaterialKind.Item, first.ItemId, null, null, 0, null,
             null, first.Id, result?.Steps.Sum(step => step.Actions), [], result?.Production, result?.Preparation,
@@ -294,17 +333,17 @@ public static partial class ProductionChainCalculator
                 Materials = state.StageCosts.Count > index ? state.StageCosts[index] : [] }).ToArray() ?? [];
 
         LevelState? Search(Scenario scenario, double goal, bool onlyBank, out LevelState? partial,
-            CookingLevelRecipe[]? alternatives = null, Scenario? alternativeBank = null)
+            CookingLevelRecipe[]? alternatives = null, Scenario? alternativeBank = null, LevelState? opening = null)
         {
             var candidates = alternatives ?? methods;
             // The scenario also evaluates stock breakpoints for the timed search.
             // Its last working allocation is never a starting balance for a new forecast.
-            var start = new LevelState(new(current, Allocations.Empty), [], [], TimeSpan.Zero, TimeSpan.Zero);
+            var start = opening ?? new LevelState(new(current, Allocations.Empty), [], [], TimeSpan.Zero, TimeSpan.Zero);
             LevelState? best = onlyBank ? start : null;
             LevelState? untimed = null;
             // Keep completed fixed routes before exploring stock and unlock alternatives.
             foreach (var method in candidates.Where(EligibleAtStart))
-                Consider(Advance(scenario, start, method, Actions(current, goal, method.Recipe.Xp)));
+                Consider(Advance(scenario, start, method, Actions(start.Xp, goal, method.Recipe.Xp)));
             if (fixedRecipe is null && !onlyBank)
             {
                 var baseline = start;
@@ -339,8 +378,15 @@ public static partial class ProductionChainCalculator
                     var finish = Actions(state.Xp, goal, method.Recipe.Xp);
                     var boundary = Progression.NextBoundary(boundaries, state.Xp, goal);
                     var threshold = boundary is { } xp ? Actions(state.Xp, xp, method.Recipe.Xp) : 0;
-                    foreach (var count in new[] { finish, threshold }.Where(n => n > 0).Distinct())
+                    var supplyThresholds = fixedRecipe is null && candidates.Length > 1 &&
+                        method.Supplies.Any(item => state.Ledger.EquippedSupplies.GetValueOrDefault(item.Id, item.Equipped) > 0)
+                        ? GetBlock(state, method, finish, scenario.OptionalCookingWork)?.SupplyThresholds ?? []
+                        : [];
+                    foreach (var count in new[] { finish, threshold }.Concat(supplyThresholds)
+                        .Where(n => n > 0 && n <= finish).Distinct())
                     {
+                        if (probes >= LevelProbeLimit)
+                            break;
                         probes++;
                         var candidate = Advance(scenario, state, method, count);
                         Consider(candidate);
@@ -376,7 +422,7 @@ public static partial class ProductionChainCalculator
             partial = untimed;
             return best;
 
-            bool EligibleAtStart(CookingLevelRecipe method) => fixedRecipe is not null && !onlyBank || method.Recipe.UnlockXp <= current;
+            bool EligibleAtStart(CookingLevelRecipe method) => fixedRecipe is not null && !onlyBank || method.Recipe.UnlockXp <= start.Xp;
             void Consider(LevelState? candidate)
             {
                 if (candidate is not { } s)
@@ -551,6 +597,7 @@ public static partial class ProductionChainCalculator
             var supply = state.Ledger.EquippedSupplies;
             var xp = state.Xp;
             var successes = 0L;
+            List<long>? supplyThresholds = null;
             var elapsed = 0d;
             var minimum = 1d;
             var endXp = Progression.CarryXp(state.Xp, recipe.Xp, count, cap);
@@ -581,11 +628,22 @@ public static partial class ProductionChainCalculator
                     var attempts = equipped.Length == 0 ? left / chance :
                         Math.Min(left / chance, equipped.Min(item =>
                             supply.GetValueOrDefault(item.Id, item.Equipped) / (1 - item.Preservation)));
+                    var depleted = false;
                     foreach (var item in equipped)
-                        supply = supply.SetItem(item.Id, Math.Max(0, supply.GetValueOrDefault(item.Id, item.Equipped) -
-                            (long)Math.Ceiling(attempts * (1 - item.Preservation))));
+                    {
+                        var remainingDoses = Math.Max(0, supply.GetValueOrDefault(item.Id, item.Equipped) -
+                            (long)Math.Ceiling(attempts * (1 - item.Preservation)));
+                        depleted |= remainingDoses == 0 && item.Proficiency != 0;
+                        supply = supply.SetItem(item.Id, remainingDoses);
+                    }
                     elapsed += attempts * stats.RawInterval!.Value;
                     left -= attempts * chance;
+                    if (depleted)
+                    {
+                        var checkpoint = successes + (long)Math.Ceiling(batch - left - 1e-9);
+                        if (checkpoint > 0 && checkpoint < count)
+                            (supplyThresholds ??= []).Add(checkpoint);
+                    }
                 }
                 successes += batch;
                 xp = Progression.CarryXp(state.Xp, recipe.Xp, successes, cap);
@@ -610,12 +668,13 @@ public static partial class ProductionChainCalculator
                 .Concat(stats.CurrencyCosts!.GroupBy(cost => cost.CurrencyId).Select(group => new ProductionMaterialEstimate(
                     ProductionMaterialKind.Currency, group.Key, group.Sum(cost => (decimal)cost.Quantity) * funded.Attempts, null, null)))
                 .Where(cost => cost.RequiredQuantity > 0).ToArray();
-            return new(supply, funded.Attempts, funded.InputSets, new(TimeSpan.FromMilliseconds(elapsed), costs));
+            return new(supply, funded.Attempts, funded.InputSets, new(TimeSpan.FromMilliseconds(elapsed), costs),
+                supplyThresholds ?? []);
         }
     }
 
     private sealed record CookingBlock(System.Collections.Immutable.ImmutableDictionary<string, long> Supplies,
-        int Attempts, int Sets, LevelBudget Budget);
+        int Attempts, int Sets, LevelBudget Budget, IReadOnlyList<long> SupplyThresholds);
 
     private sealed partial class Scenario
     {

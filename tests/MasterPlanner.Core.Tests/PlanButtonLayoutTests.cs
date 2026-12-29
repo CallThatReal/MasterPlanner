@@ -15,6 +15,7 @@ internal static class PlanButtonLayoutTests
         (nameof(PlanButtonKeepsItsPositionOnNarrowCards), PlanButtonKeepsItsPositionOnNarrowCards),
         (nameof(PlanButtonWaitsForMeasuredLayout), PlanButtonWaitsForMeasuredLayout),
         (nameof(PlanButtonReservesSpaceForTheEllipsis), PlanButtonReservesSpaceForTheEllipsis),
+        (nameof(PlanButtonUsesUnicodeEllipsisOnlyForOverflow), PlanButtonUsesUnicodeEllipsisOnlyForOverflow),
         (nameof(CompletedCheckStaysAtTheRightWithHiddenProgress), CompletedCheckStaysAtTheRightWithHiddenProgress)
     ];
 
@@ -55,6 +56,23 @@ internal static class PlanButtonLayoutTests
     {
         Equal(110f, PlanButtonLayout.WidthBeforeEllipsis(126, 16));
         Equal(0f, PlanButtonLayout.WidthBeforeEllipsis(8, 16));
+    }
+
+    private static void PlanButtonUsesUnicodeEllipsisOnlyForOverflow()
+    {
+        Equal(1, PlanButtonLayout.Ellipsis.Length);
+        Equal(0x2026, (int)PlanButtonLayout.Ellipsis[0]);
+
+        // Representative shaped-line measurements, without loading the game font.
+        Equal("Complete 0 / 2,400 steps while creating Black Fang W\u2026",
+            "Complete 0 / 2,400 steps while creating Black Fang W" +
+            (PlanButtonLayout.NeedsEllipsis(2, 0, 350) ? PlanButtonLayout.Ellipsis : ""));
+        Equal("Create Gold Pieces worth of p\u2026",
+            "Create Gold Pieces worth of p" + (PlanButtonLayout.NeedsEllipsis(1, 351, 350) ? PlanButtonLayout.Ellipsis : ""));
+        Equal("Cook 7,771 / 72,000 Pies",
+            "Cook 7,771 / 72,000 Pies" + (PlanButtonLayout.NeedsEllipsis(1, 180, 350) ? PlanButtonLayout.Ellipsis : ""));
+        Equal(false, PlanButtonLayout.NeedsEllipsis(1, 350, 350));
+        Equal(false, PlanButtonLayout.NeedsEllipsis(0, 0, 350));
     }
 
     private static void CompletedCheckStaysAtTheRightWithHiddenProgress()

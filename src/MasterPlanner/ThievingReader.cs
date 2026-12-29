@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Data.DropTables;
@@ -69,9 +70,10 @@ internal static partial class ThievingReader
 
     private static bool IsHeist(ThievingRecipe recipe) => recipe.RecipeType.Id == "MelvorBase:Heist" && recipe.Stages > 1;
 
-    internal static IEnumerable<GatheringActivitySnapshot> ReadAcquisition(ThievingEntity skill)
+    internal static IEnumerable<GatheringActivitySnapshot> ReadAcquisition(ThievingEntity skill, bool preparationXp = false,
+        Game? optimizationGame = null, IReadOnlySet<string>? recursiveProducts = null)
     {
-        var finiteBoost = HasFiniteBoost(skill);
+        var finiteBoost = HasFiniteBoost(skill) || HasModifierFood(skill) || preparationXp;
         foreach (var recipe in Eligible(skill.Action))
         {
             var isHeist = IsHeist(recipe);
@@ -87,6 +89,7 @@ internal static partial class ThievingReader
             foreach (var itemId in primary.Items.Concat(completion.Where(row => row.Maximum > 0).Select(row => row.ItemId))
                 .Concat(secondary.Where(reward => reward.Success != 0).SelectMany(reward => reward.Items)).Distinct(StringComparer.Ordinal))
             {
+                var optimize = recursiveProducts?.Contains(itemId) == true ? optimizationGame : null;
                 var firstDrop = new ThievingItemReceipt(
                     ThievingRewards.WithSecondaryReceipt(primary.Receipt(itemId), proc, secondary, itemId),
                     ThievingRewards.ItemReceiptChance(itemId, 1, completion, primary.Fortune));
@@ -101,12 +104,12 @@ internal static partial class ThievingReader
                     {
                         ItemYield = Yield(true),
                         ItemYieldWithoutDoubling = Yield(false),
-                        Training = !isHeist && finiteBoost
+                        Training = finiteBoost || optimize is not null
                             ? ReadTraining(skill, recipe, stats!, skill.Experience.Level, skill.Experience.Level, null,
-                                cycle.Lockpicks, itemId) : null,
-                        TrainingWithoutDoubling = !isHeist && finiteBoost
+                                cycle.Lockpicks, itemId, optimizationGame: optimize) : null,
+                        TrainingWithoutDoubling = finiteBoost || optimize is not null
                             ? ReadTraining(skill, recipe, stats!, skill.Experience.Level, skill.Experience.Level, null,
-                                cycle.Lockpicks, itemId, doubling: false) : null,
+                                cycle.Lockpicks, itemId, doubling: false, optimizationGame: optimize) : null,
                         Heist = isHeist ? new(stats?.MaxStages?.Value, 0, FishingBaitReader.Total(stats?.SkipStageChance), null) : null
                     })
                 {
@@ -119,13 +122,13 @@ internal static partial class ThievingReader
         }
     }
 
-    internal static IEnumerable<GatheringActivitySnapshot> Read(ThievingEntity skill, string? rareItemId, string? selected, bool evaluateAll = false)
+    internal static IEnumerable<GatheringActivitySnapshot> Read(ThievingEntity skill, string? rareItemId, string? selected, bool evaluateAll = false, Game? optimizationGame = null)
     {
         foreach (var recipe in Eligible(skill.Action))
         {
             var requirements = ArtisanRecipeReader.ReadRequirements(Requirements(recipe));
             skill.Action.ActiveRecipes.TryGetValue(recipe, out var wrapper);
-            var cycle = evaluateAll || recipe.Id == selected ? ReadObjectiveCycle(skill, recipe, wrapper, rareItemId) : null;
+            var cycle = evaluateAll || recipe.Id == selected ? ReadObjectiveCycle(skill, recipe, wrapper, rareItemId, optimizationGame) : null;
             yield return new(recipe.Id, rareItemId ?? "", requirements?.AreMet != false, null, null, null, null,
                 cycle)
             {
@@ -160,7 +163,7 @@ internal static partial class ThievingReader
     }
 
     private static ThievingCycle ReadObjectiveCycle(ThievingEntity skill, ThievingRecipe recipe,
-        ActiveThievingRecipe? wrapper, string? rareItemId)
+        ActiveThievingRecipe? wrapper, string? rareItemId, Game? optimizationGame = null)
     {
         var stats = wrapper?.Stats;
         var isHeist = IsHeist(recipe);
@@ -168,7 +171,7 @@ internal static partial class ThievingReader
         var proc = SameAreaChance(skill.Action, recipe);
         var secondary = SecondaryRewards(skill.Action, recipe, proc);
         var cycle = stats is not null ? ReadCycle(skill, recipe, stats, rareItemId, isHeist,
-            PickpocketRewards(recipe, stats), proc, secondary) :
+            PickpocketRewards(recipe, stats), proc, secondary, optimizationGame: optimizationGame) :
             new ThievingCycle(null, null, null, null, null, recipe.Damage, null, false,
                 recipe.Category.DisplayName.Text, null, null);
         if (isHeist)
@@ -191,7 +194,7 @@ internal static partial class ThievingReader
 
     private static ThievingCycle ReadCycle(ThievingEntity skill, ThievingRecipe recipe, ThievingActionStats stats,
         string? rareItemId, bool isHeist, ThievingPickpocketRewards primary, double? proc,
-        IReadOnlyList<ThievingPickpocketRewards> secondary, bool acquisition = false)
+        IReadOnlyList<ThievingPickpocketRewards> secondary, bool acquisition = false, Game? optimizationGame = null)
     {
         var access = recipe.AccessRequirements?.Conditions.OfType<ToolbeltItemEquippedCondition>().ToArray() ?? [];
         var lockpick = access.FirstOrDefault(condition => condition.Item.Id == "MelvorBase:Lockpick");
@@ -218,8 +221,8 @@ internal static partial class ThievingReader
             proc is not (>= 0 and <= 1), recipe.Category.DisplayName.Text, odds, picks)
             {
                 HasSameAreaRewards = secondary.Count > 0,
-                Training = !acquisition && rareItemId is null && HasFiniteBoost(skill)
-                    ? ReadTraining(skill, recipe, stats, skill.Experience.Level, skill.Experience.Level, gold, picks)
+                Training = !acquisition && rareItemId is null && (optimizationGame is not null || HasFiniteBoost(skill) || HasModifierFood(skill))
+                    ? ReadTraining(skill, recipe, stats, skill.Experience.Level, skill.Experience.Level, gold, picks, optimizationGame: optimizationGame)
                     : null
             };
     }

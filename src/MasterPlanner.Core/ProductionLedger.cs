@@ -45,6 +45,8 @@ public static partial class ProductionChainCalculator
         public ImmutableDictionary<Material, FarmingHerbSchedule.Work>? SupplyWork { get; init; }
         public ImmutableDictionary<string, decimal>? Produced { get; init; }
         public ImmutableDictionary<string, decimal>? ProjectedOvergrowth { get; init; }
+        public ImmutableDictionary<string, HuntingPreparationProgress>? HuntingJournals { get; init; }
+        public double HuntingXp { get; init; }
 
         public static Allocations Empty { get; } = new(ImmutableDictionary<Material, Stock>.Empty,
             ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
@@ -62,19 +64,32 @@ public static partial class ProductionChainCalculator
             ReferenceEquals(Ledger.FarmPatches, other.Ledger.FarmPatches) && ReferenceEquals(Ledger.SupplyWork, other.Ledger.SupplyWork) &&
             (ReferenceEquals(Ledger.ProjectedOvergrowth, other.Ledger.ProjectedOvergrowth) ||
                 Ledger.ProjectedOvergrowth is { } growth && other.Ledger.ProjectedOvergrowth is { } otherGrowth && Same(growth, otherGrowth)) &&
+            Ledger.HuntingXp == other.Ledger.HuntingXp &&
+            (ReferenceEquals(Ledger.HuntingJournals, other.Ledger.HuntingJournals) ||
+                Ledger.HuntingJournals is { } journals && other.Ledger.HuntingJournals is { } otherJournals && Same(journals, otherJournals)) &&
             (ReferenceEquals(Ledger.Produced, other.Ledger.Produced) || Ledger.Produced is { } left &&
                 other.Ledger.Produced is { } right && Same(left, right));
         public override bool Equals(object? obj) => obj is AllocationCheckpointKey other && Equals(other);
-        public override int GetHashCode() => HashCode.Combine(Hash(Ledger.Stock), Hash(Ledger.Purchases),
+        public override int GetHashCode() => HashCode.Combine(HashCode.Combine(Hash(Ledger.Stock), Hash(Ledger.Purchases),
             Hash(Ledger.Overgrowth), Hash(Ledger.EquippedSupplies), Ledger.FarmPatches, Ledger.SupplyWork,
             Ledger.Produced is { } produced ? Hash(produced) : 0,
-            Ledger.ProjectedOvergrowth is { } growth ? Hash(growth) : 0);
+            Ledger.ProjectedOvergrowth is { } growth ? Hash(growth) : 0),
+            Ledger.HuntingJournals is { } journals ? Hash(journals) : 0, Ledger.HuntingXp);
 
-        private static bool Same<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> left, IReadOnlyDictionary<TKey, TValue> right)
-            where TKey : notnull => ReferenceEquals(left, right) || left.Count == right.Count && left.All(entry =>
-                right.TryGetValue(entry.Key, out var value) && EqualityComparer<TValue>.Default.Equals(entry.Value, value));
+        private static bool Same<TKey, TValue>(ImmutableDictionary<TKey, TValue> left, ImmutableDictionary<TKey, TValue> right)
+            where TKey : notnull
+        {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left.Count != right.Count)
+                return false;
+            foreach (var entry in left)
+                if (!right.TryGetValue(entry.Key, out var value) || !EqualityComparer<TValue>.Default.Equals(entry.Value, value))
+                    return false;
+            return true;
+        }
 
-        private static int Hash<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> map) where TKey : notnull
+        private static int Hash<TKey, TValue>(ImmutableDictionary<TKey, TValue> map) where TKey : notnull
         {
             var hash = 0;
             foreach (var entry in map)

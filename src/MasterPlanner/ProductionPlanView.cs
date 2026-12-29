@@ -85,11 +85,10 @@ internal sealed partial class ProductionPlanView
         AutowrapMode = TextServer.AutowrapMode.WordSmart
     };
     private const string SurvivalDisclaimer = ProductionPlanLabels.SurvivalDisclaimer;
-    private const string ThievingDamageWarning = "Failed attempts can deal damage.";
+    private readonly Label _survivalDisclaimerLabel;
     private const string AgilityDamageWarning = "Failed obstacles can deal damage.";
-    private const string ThievingDamageGap = ProductionPlanLabels.ThievingDamageGap;
     private readonly VBoxContainer _staticLootSource = new() { Visible = false };
-    private readonly Label _huntingRanking = new() { Text = "Finding best method...", Visible = false };
+    private readonly Label _huntingRanking = new() { Text = AddonWindow.CalculatingPlanText, Visible = false };
     internal sealed record DependencySource(EquipmentLootReader.Source Source, bool Unlocked, long? Stock,
         RecipeRequirementGroup? Requirements, RecipeRequirementGroup? Opening, ThievingReader.EquipmentOdds? ThievingOdds = null);
     internal sealed record DependencySources(IReadOnlyList<DependencySource> Routes, Func<string, int> Select,
@@ -117,6 +116,7 @@ internal sealed partial class ProductionPlanView
         _huntingBait.AddThemeConstantOverride("icon_max_width", RecipeIconWidth);
         Root.AddThemeConstantOverride("separation", RowGap);
         _breakdown.AddThemeConstantOverride("separation", RowGap);
+        Root.AddChild(_huntingRanking);
         Root.AddChild(_recipeSelector);
         Root.AddChild(_staticLootSource);
         Root.AddChild(_guaranteedAgility);
@@ -126,9 +126,8 @@ internal sealed partial class ProductionPlanView
         Root.AddChild(_huntingBait);
         Root.AddChild(_calculationOptions);
         Root.AddChild(_sacrificialAnvil);
-        Root.AddChild(_huntingRanking);
         Root.AddChild(_breakdown);
-        var disclaimer = WrappedText(SurvivalDisclaimer);
+        var disclaimer = _survivalDisclaimerLabel = WrappedText(SurvivalDisclaimer);
         if (_boldFont is not null)
             disclaimer.AddThemeFontOverride("font", _boldFont);
         disclaimer.HorizontalAlignment = HorizontalAlignment.Center;
@@ -155,11 +154,17 @@ internal sealed partial class ProductionPlanView
 
     public VBoxContainer Root { get; } = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
     public VBoxContainer Summary { get; } = new();
-    public void SetFindingBestMethod(bool finding, bool selectedRecipe = false)
+    public void SetFindingBestMethod(bool finding)
     {
         if (finding)
-            _huntingRanking.Text = selectedRecipe ? "Calculating plan..." : "Finding best method...";
+            _huntingRanking.Text = "Reading game data...";
         _huntingRanking.Visible = finding;
+    }
+
+    internal void SetCalculationPhase(string phase)
+    {
+        if (_huntingRanking.Visible && _huntingRanking.Text != phase)
+            _huntingRanking.Text = phase;
     }
     public CalculationModel Model => (CalculationModel)_calculationModel.GetSelectedId();
     internal bool UseBankedMaterials => _useBankedMaterials.ButtonPressed;
@@ -604,15 +609,17 @@ internal sealed partial class ProductionPlanView
     internal void RenderWoodcuttingRoute(Game game, string skill, Texture2D? skillIcon, string progress,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? activity, Texture2D? activityIcon,
         TimeSpan? duration, long? cuts, bool locked, IReadOnlyList<RecipeRequirement> prerequisites, string unit,
-        IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route = null)
+        IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route = null, IReadOnlyList<ProductionChainNode>? supplies = null, bool recommended = true)
     {
         RenderGatheringRoute(game, skill, skillIcon, progress, options, selected, activity, activityIcon, duration,
             cuts, locked, prerequisites, "cut", unit switch
             {
                 "level" => ProductionPlanLabels.WoodcuttingLevelTooltip,
-                "sticks" => "Approximate time using current Stick drop chances, doubling and Overgrowth.\n\nOvergrowth runs out as you cut bushes. Actual drops vary.",
+                "sticks" => null,
                 _ => ProductionPlanLabels.WoodcuttingGoldTooltip
-            }, unit == "level" ? "Effective XP or timing is unavailable." : "Effective rewards or timing are unavailable.", route);
+            }, unit == "level" ? "Effective XP or timing is unavailable." : "Effective rewards or timing are unavailable.", route, recommended: recommended);
+        if (supplies is { Count: > 0 })
+            RenderMaterialRows(game, _breakdown, supplies, true, false, "woodcutting-supplies");
     }
 
     internal void RenderMiningLevel(Game game, string skill, Texture2D? skillIcon, string progress,
@@ -623,7 +630,7 @@ internal sealed partial class ProductionPlanView
     {
         RenderGatheringRoute(game, skill, skillIcon, progress, options, selected, activity, activityIcon, duration, breaks,
             locked, prerequisites, "break",
-            "Uses current XP, break chance and Shatter. Estimates can include rocks unlocked by Mining levels and approximate the effects of equipment depletion.",
+            null,
             "Effective timing, XP or post-depletion stats are unavailable.", route);
         foreach (var (id, supply) in logs)
         {
@@ -631,12 +638,14 @@ internal sealed partial class ProductionPlanView
                 ? item.DisplayName.GetPluralText(2) : id;
             _breakdown.AddChild(WrappedText($"{name} · {supply.Required:N0} estimated · {supply.Equipped:N0} equipped · Bank {Quantity(supply.Bank)}"));
             if (supply.RequiresManualReplenishment)
-                _breakdown.AddChild(WrappedText(supply.NeedsExternalSupply
-                    ? "Time depends on obtaining more logs and manually refilling."
-                    : "Equip logs from the bank manually. Mining pauses when equipped logs run out. Refill time is excluded."));
+            {
+                if (supply.Shortage is > 0 and var missing)
+                    _breakdown.AddChild(WrappedText($"Obtain {missing:N0} more."));
+                else if (supply.Shortage is null)
+                    _breakdown.AddChild(WrappedText("Bank stock unavailable."));
+                _breakdown.AddChild(WrappedText("Mining pauses when equipped logs run out. Refill time is excluded."));
+            }
         }
-        if (partial && selected == 0)
-            _breakdown.AddChild(WrappedText("Some eligible rocks could not be fully estimated."));
     }
     internal void ShowGatheringRewardUnavailable()
     {
@@ -652,32 +661,38 @@ internal sealed partial class ProductionPlanView
     {
         RenderGatheringRoute(game, skill, skillIcon, progress, options, selected, activity, activityIcon, duration,
             casts, locked, prerequisites, "cast",
-            "Uses current XP bonuses and includes XP from junk catches. Recommended routes account for fishing spots unlocked as you level up, where possible.",
+            null,
             "Effective XP, timing or bait stats are unavailable.", route);
         if (baitNote is not null)
             _breakdown.AddChild(WrappedText(baitNote));
-        if (partial && selected == 0)
-            _breakdown.AddChild(WrappedText("Some fishing spots could not be estimated."));
+    }
+
+    internal void AddFishingLoadoutInstructions(ProductionChainCalculator.FishingLoadout? loadout,
+        bool hasNativePotion, bool hasNativeBait)
+    {
+        if (loadout is null) return;
+        if (hasNativePotion && loadout.PotionId is null)
+            _breakdown.AddChild(WrappedText("Unequip Fishing potion."));
+        if (hasNativeBait && loadout.BaitId is null)
+            _breakdown.AddChild(WrappedText("Clear bait selection."));
     }
 
     internal void RenderAstrologyLevelRoute(Game game, string skill, Texture2D? icon, string progress,
-        TimeSpan? duration, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, bool incomplete)
+        TimeSpan? duration, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route, TimeSpan? preparation)
     {
         RenderGatheringRoute(game, skill, icon, progress, [], 0, null, null, duration,
             null, false, [], "study",
-            "Uses current bonuses and accounts for eligible constellations unlocked by Astrology levels. Supported equipped potion charges are finite.",
-            "Effective Astrology XP or study timing is unavailable.", route, "studies", showMaterials: false);
+            null,
+            "Effective Astrology XP or study timing is unavailable.", route, "studies", showMaterials: route.Any(stage => stage.Materials.Count > 0), preparation: preparation);
         if (duration is null)
             _breakdown.AddChild(WrappedText("No complete study route available."));
-        else if (incomplete)
-            _breakdown.AddChild(WrappedText("Some constellation or equipped potion timing could not be fully estimated."));
     }
 
     private void RenderGatheringRoute(Game game, string skill, Texture2D? skillIcon, string progress,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, string? activity, Texture2D? activityIcon,
         TimeSpan? duration, long? actions, bool locked, IReadOnlyList<RecipeRequirement> prerequisites,
-        string action, string tooltip, string unavailable, IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route,
-        string? plural = null, bool showMaterials = true)
+        string action, string? tooltip, string unavailable, IReadOnlyList<ProductionPlanLabels.LevelRouteRow>? route,
+        string? plural = null, bool showMaterials = true, bool recommended = true, TimeSpan? preparation = null)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -688,7 +703,11 @@ internal sealed partial class ProductionPlanView
         summary.AddChild(NameLabel(skill));
         summary.AddChild(TruncatedText(progress, 13));
         Summary.AddChild(skillRow);
-        AddTimings(new(null, null, false, null), duration, gathering: true, completionTooltip: tooltip);
+        if (preparation is { Ticks: > 0 } prep)
+            AddTimings(new(prep, duration, false, null), duration - prep, gathering: true,
+                completionTooltip: tooltip, gatheringPreparation: "Production");
+        else
+            AddTimings(new(null, null, false, null), duration, gathering: true, completionTooltip: tooltip);
         if (route is { Count: > 0 })
             AddLevelRoute(game, route, action, plural ?? $"{action}s", showMaterials: showMaterials);
         else if (showMaterials || activity is not null)
@@ -698,10 +717,9 @@ internal sealed partial class ProductionPlanView
             activityLabels.AddChild(NameLabel(activity ?? "Unavailable"));
             if (actions is { } count)
                 activityLabels.AddChild(WrappedText($"Est. {action}s {count:N0}"));
-            if (selected == 0 && activity is not null && duration is not null)
-                AddRecommendedRoute(1).AddChild(activityRow);
-            else
-                _breakdown.AddChild(activityRow);
+            if (recommended && selected == 0 && activity is not null && duration is not null)
+                _breakdown.AddChild(InformationHeading(ProductionPlanLabels.LevelRouteHeading(1), null));
+            _breakdown.AddChild(activityRow);
         }
         if (locked)
             AddPrerequisiteRows(game, _breakdown, prerequisites,
@@ -713,9 +731,9 @@ internal sealed partial class ProductionPlanView
     internal void RenderTechnique(Game game, string name, Texture2D? icon, int? level, int targetLevel,
         IReadOnlyList<(string Label, Texture2D? Icon)> options, int selected, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route,
         TimeSpan? duration, bool canDealDamage, bool locked, IReadOnlyList<RecipeRequirement> prerequisites,
-        bool guaranteedOnly, bool? includeArenas, (AgilityTicketBudget Budget, long? Stock, Texture2D? Icon)? arenaTickets,
+        bool guaranteedOnly, bool? includeArenas, (AgilityTicketBudget Budget, long? Stock)? arenaTickets,
         string? limitation, Func<ProductionPlanLabels.LevelRouteRow, AgilitySuccessRequirements?> stageSuccess,
-        Func<string, (string Name, Texture2D? Icon)> technique)
+        Func<string, (string Name, Texture2D? Icon)> technique, AgilitySupplyResult? supplies = null, TimeSpan? preparation = null)
     {
         ClearChildren(Summary);
         ClearBreakdown();
@@ -733,35 +751,40 @@ internal sealed partial class ProductionPlanView
         if (locked)
             AddPrerequisiteRows(game, _breakdown, prerequisites,
                 prerequisites.Count > 0 ? "Locked · Requirements below." : "Locked · Requirements unavailable.");
-        AddTimings(new(null, null, false, null), duration, gathering: true,
-            completionTooltip: ProductionPlanLabels.AgilityTechniqueCompletionTooltip +
-                (arenaTickets.HasValue ? "\n\nEstimated time excludes obtaining additional Arena tickets."
-                    : ""));
+        var ticketTooltip = arenaTickets.HasValue ? "Estimated time excludes obtaining additional Arena tickets." : null;
+        if (preparation is { } prep && prep > TimeSpan.Zero && duration is { } total)
+            AddTimings(new(prep, total, false, null), total - prep, gathering: true,
+                completionTooltip: ticketTooltip, gatheringPreparation: "Production");
+        else
+            AddTimings(new(null, null, false, null), duration, gathering: true, completionTooltip: ticketTooltip);
         if (route.Count > 0)
             AddLevelRoute(game, route, "completion", "completions", showMaterials: false,
-                addStageDetails: (stage, rows) =>
-                {
-                    if (stageSuccess(stage) is { } success)
-                        AddTechniqueSuccessRequirements(rows, success, technique);
-                });
+                stageDetails: stage => stageSuccess(stage) is { } success
+                    ? rows => AddTechniqueSuccessRequirements(rows, success, technique) : null);
         else if (!locked && duration is null)
             _breakdown.AddChild(WrappedText(limitation ?? "Agility estimate unavailable."));
+        var materials = supplies?.Materials.ToList() ?? [];
         if (arenaTickets is { } tickets)
         {
-            var ticketRow = RowWithIcon(tickets.Icon, 22);
-            RowLabels(ticketRow).AddChild(WrappedText("Estimated Arena tickets"));
-            var amount = Text($"{Quantity(tickets.Stock)} / {Quantity(tickets.Budget.Required)}", 13, bold: true);
-            amount.HorizontalAlignment = HorizontalAlignment.Right;
-            amount.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-            if (tickets.Stock is { } stock && tickets.Budget.Required is { } required)
-                amount.AddThemeColorOverride("font_color", stock < required ? Insufficient : Sufficient);
-            amount.MouseFilter = Control.MouseFilterEnum.Pass;
-            amount.TooltipText = $"Stock / Est. required: {Quantity(tickets.Stock)} / {Quantity(tickets.Budget.Required)}\n\n" +
-                ProductionPlanLabels.AgilityTicketTooltip(tickets.Budget);
-            ticketRow.AddChild(amount);
-            _breakdown.AddChild(ticketRow);
+            var required = (decimal?)tickets.Budget.Required;
+            var used = tickets.Stock is { } stock && required is { } quantity ? Math.Min(stock, quantity) : (decimal?)null;
+            var shortage = required - used;
+            materials.Add(new(ProductionMaterialKind.Item, AgilityProgressionReader.ArenaTicketId, required,
+                used, 0, shortage, shortage, null, null, null, null, null, null, [], [])
+            { AvailableStock = tickets.Stock });
         }
-        if (canDealDamage)
+        if (materials.Count > 0)
+        {
+            _breakdown.AddChild(InformationHeading("Required Materials",
+                arenaTickets is { } entry ? ProductionPlanLabels.AgilityTicketTooltip(entry.Budget) : null));
+            RenderMaterialRows(game, _breakdown, materials, estimatedQuantities: true, showOwned: false, "agility-supplies");
+        }
+        if (supplies is not null)
+        {
+            if (supplies.Lethal)
+                RegisterDamageWarning(AgilityFiniteForecast.LethalWarning);
+        }
+        else if (canDealDamage)
             RegisterDamageWarning(AgilityDamageWarning);
     }
 
@@ -902,19 +925,11 @@ internal sealed partial class ProductionPlanView
             AddBankedLevelProgress(levelProgress);
 
         var timing = ProductionPlanLabels.SummarizeTimings(expected);
-        var hunting = levelProgress?.Skill == "Hunting" || gathering?.Unit == "captures" ||
-            gathering?.Unit == "GP" && expected.Gathering?.Identity?.SkillId == "MelvorBase:Hunting";
         var huntingPreparation = expected.Gathering?.HasHuntingPreparation == true;
-        var completionTooltip = hunting
-            ? ProductionPlanLabels.HuntingCompletionTooltip(expected.ProductionDuration.HasValue)
-            : miningReward?.Gold == true
-                ? "Estimated time uses the base sell value of primary and bonus rewards, including applicable doubling and Shatter. Actual time varies with drops."
-                : miningReward is not null
-                    ? "Estimated time uses the effective drop chance per hit and applicable doubling. Actual time varies with drops."
-                    : null;
-        if (miningReward?.Gold == true && expected.Gathering?.IsApproximate == true)
-            completionTooltip = ProductionPlanLabels.TooltipParagraphs(completionTooltip,
-                "Uses approximate timing for this target or equipment setup.");
+        var fishingPreparation = expected.Gathering?.Identity?.SkillId == "MelvorBase:Fishing" &&
+            expected.PreparationDuration is { Ticks: > 0 };
+        var thievingPreparation = ProductionPlanLabels.ShowThievingPreparation(expected);
+        string? completionTooltip = null;
         const string koExclusion = "Estimate excludes Ko’s extra pickpocket rewards.";
         if (thieving is not null)
         {
@@ -924,9 +939,10 @@ internal sealed partial class ProductionPlanView
             completionTooltip = notes.Count > 0 ? string.Join("\n\n", notes) : null;
         }
         var agility = gathering?.Unit is "course completions" or "tokens" or "marks";
+        var agilityPreparation = agility && timing.Preparation is { Ticks: > 0 };
         if (agility)
             completionTooltip = ProductionPlanLabels.AgilityCompletionTooltip(
-                excludesEntrySupplies: expected.Ingredients is { Count: > 0 } && expected.ProductionDuration is not null,
+                excludesEntrySupplies: expected.Gathering?.AgilityTicketBudget is not null && expected.ProductionDuration is not null,
                 locked: expected.IsLocked);
         if (!upgrade && !omitTimings && !fixedShop && gathering is not null &&
             expected.Ingredients?.Any(node => node.MiningLogs?.RequiresManualReplenishment == true) == true)
@@ -942,7 +958,7 @@ internal sealed partial class ProductionPlanView
                 preparationOnly: true);
         else if (!upgrade && !omitTimings && !fixedShop)
             AddTimings(timing, expected.ProductionDuration, gathering is not null, completionTooltip,
-                huntingPreparation: huntingPreparation);
+                huntingPreparation: huntingPreparation, gatheringPreparation: thievingPreparation || agilityPreparation ? "Production" : fishingPreparation ? "Fishing" : null);
         if (_sacrificialAnvil.Visible)
             _sacrificialAnvil.Reparent(_breakdown);
         if (miningReward is { } mining)
@@ -968,10 +984,30 @@ internal sealed partial class ProductionPlanView
         if (progressNote is not null)
             _breakdown.AddChild(WrappedText(progressNote));
         const string agilityDamage = AgilityDamageWarning + " " + SurvivalDisclaimer;
-        var visibleGaps = ProductionPlanLabels.WithoutThievingDamage(expected.DataGaps).Where(gap =>
+        var visibleGaps = ProductionPlanLabels.VisibleDataGaps(expected.DataGaps).Where(gap =>
             (!agility || gap.Reason != agilityDamage) &&
             (thieving is null || gap.Reason != koExclusion)).ToArray();
         AddDedicatedThievingDamageWarning();
+        if (agility && expected.Gathering?.AgilityTraining is { Count: > 0 } training &&
+            game.Entities.TryGetObjectById("MelvorBase:Agility", out var entity) &&
+            entity is GamesByMalcs.Melvor2.Entities.Agility.AgilityEntity skill)
+        {
+            _breakdown.AddChild(InformationHeading("Suggested Route", null, fontSize: 14, bold: true, parchment: true));
+            foreach (var batch in training)
+            {
+                var pathName = (from course in skill.Config.Courses
+                                from path in course.Paths
+                                where path.Id == batch.PathId
+                                select $"{course.DisplayName.Text} · {path.DisplayName.Text}").FirstOrDefault();
+                if (pathName is not null)
+                    _breakdown.AddChild(WrappedText($"{pathName} · {batch.Completions:N0} completions"));
+            }
+            if (expected.Gathering.CyclesRequired is null || expected.Gathering.CyclesRequired >
+                training.Where(batch => expected.Gathering.ActivityId == batch.PathId).Sum(batch => batch.Completions))
+                _breakdown.AddChild(WrappedText(gathering!.Value.Name));
+        }
+        if (agility && expected.Gathering?.AgilityLethalRisk == true)
+            RegisterDamageWarning(AgilityFiniteForecast.LethalWarning);
         if (agility && expected.DataGaps.Any(gap => gap.Reason == agilityDamage))
             RegisterDamageWarning(AgilityDamageWarning);
         if (visibleGaps.Length > 0)
@@ -979,18 +1015,18 @@ internal sealed partial class ProductionPlanView
 
         void AddDedicatedThievingDamageWarning()
         {
-            if (thieving is not null && (thieving.FailureCanDamage || expected.DataGaps.Any(gap => gap.Reason == ThievingDamageGap)))
-                RegisterDamageWarning(ThievingDamageWarning);
+            if (ProductionPlanLabels.HasThievingLethalRisk(expected))
+                RegisterDamageWarning(ProductionPlanLabels.ThievingLethalWarning);
         }
 
         if (levelProgress is not null)
         {
-            if (!UseBankedMaterials && levelProgress.Skill != "Beastcrafting")
+            if (!UseBankedMaterials && levelProgress.Skill is not ("Beastcrafting" or "Crafting"))
                 _breakdown.AddChild(WrappedText(ProductionPlanLabels.BankedMaterialsExcluded));
             if (levelProgress.Route is { Count: > 0 } route)
             AddLevelRoute(game, route, levelProgress.Skill switch { "Herblore" => "bottling action", "Hunting" => "capture", "Cooking" => "cook", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "craft", _ => "action" },
                 levelProgress.Skill switch { "Herblore" => "bottling actions", "Hunting" => "captures", "Cooking" => "cooks", "Smithing" or "Crafting" or "Fletching" or "Runecrafting" or "Beastcrafting" => "crafts", _ => "actions" },
-                showBankExclusion: levelProgress.Skill != "Beastcrafting");
+                showBankExclusion: levelProgress.Skill is not ("Beastcrafting" or "Crafting"));
             return;
         }
 
@@ -999,8 +1035,6 @@ internal sealed partial class ProductionPlanView
 
         var materialsTooltip = ProductionPlanLabels.RequiredMaterialsTooltip(_calculationOptions.Visible,
             ProductionPlanLabels.UsesAverageGatheringYields(expected), ProductionPlanLabels.IncludesHerbFarming(expected));
-        if (expected.CookingMaterialConfidenceNote is { } cookingConfidenceNote)
-            materialsTooltip = ProductionPlanLabels.TooltipParagraphs(materialsTooltip, cookingConfidenceNote);
         if (agility && expected.Ingredients is { Count: > 0 })
             materialsTooltip = ProductionPlanLabels.AgilityTicketTooltip(expected.Gathering?.AgilityTicketBudget);
         _breakdown.AddChild(InformationHeading("Required Materials", materialsTooltip,
@@ -1082,12 +1116,23 @@ internal sealed partial class ProductionPlanView
             var labels = RowLabels(row);
             var nameLabel = NameLabel(name);
             var gaps = node.PassiveAcquisitionSource is not null && node.RecipeId is null
-                ? [] : ProductionPlanLabels.WithoutThievingDamage(node.DataGaps).ToArray();
+                ? [] : ProductionPlanLabels.VisibleDataGaps(node.DataGaps).ToArray();
             if (gaps.Length > 0)
                 nameLabel.TooltipText = name + "\n" + string.Join("\n", gaps.Select(gap => gap.Reason));
             labels.AddChild(nameLabel);
 
-            var note = (node.MiningLogs ?? node.Lockpicks) is { } logs ? $"Equipped {logs.Equipped:N0}  ·  Bank {Quantity(logs.Bank)}"
+            var stock = node.AvailableStock;
+            var displayedShortage = node.ShortageQuantity;
+            if (wholeRoute)
+                (stock, displayedShortage) = ProductionPlanLabels.ChecklistAvailability(stock, node.RequiredQuantity);
+            else if (displayedShortage is > 0 && stock is { } partialStock)
+                stock = decimal.Floor(partialStock);
+            var showQuantities = !wholeRoute || node.RequiredQuantity != 0 || node.Ingredients is not { Count: > 0 };
+
+            var equippedStatus = depth > 0 && showQuantities && !showOwned
+                ? ProductionPlanLabels.NestedEquippedStatus(node, stock) : null;
+            var note = equippedStatus ?? ((node.MiningLogs ?? node.Lockpicks) is { } logs ? $"Equipped {logs.Equipped:N0}  ·  Bank {Quantity(logs.Bank)}"
+                : node.ManualFishingBait || node.ManualThievingFood ? $"From bank {Quantity(node.InventoryUsed)} · Missing {Quantity(node.ShortageQuantity)}"
                 : node.ManualCookingSupply ? $"Equipped {node.CookingEquipped:N0} · From bank {Quantity(node.InventoryUsed)} · Missing {Quantity(node.ShortageQuantity)}"
                 : node.EquippedConsumable ? $"Equipped {Quantity(node.AvailableStock)}"
                 : node.AgilityStartingCost is { } entryCost ? $"Starting cost {entryCost:N0}"
@@ -1095,27 +1140,30 @@ internal sealed partial class ProductionPlanView
                 : node.ShopPurchase is { } shop ? ProductionPlanLabels.Shop(shop) : node.Brewing is { } brewing
                 ? ProductionPlanLabels.BrewingBatches(brewing.Batches)
                 : node.UpgradeBatches is { } upgrades ? $"Upgrades {upgrades:N0}"
-                : node.CraftsRequired is > 0 ? $"Est. crafts {node.CraftsRequired:N0}" : null;
+                : node.CraftsRequired is > 0 ? $"Est. crafts {node.CraftsRequired:N0}" : null);
             DependencySources? sources = null;
             if (node.ShortageQuantity > 0 && node.Kind == ProductionMaterialKind.Item && node.Lockpicks is null &&
                 dependencySources?.TryGetValue(node.DependencyPath ?? node.Id, out var availableSources) == true &&
                 availableSources.Routes.Count > 0)
                 sources = availableSources;
             var chestSource = chestKey is not null && sources?.Routes[0].Source.Unit == EquipmentLoot.Unit.Thieving;
-            var activity = sources is null && node.Gathering?.Identity is { } identity ? ProductionPlanLabels.Gathering(identity, name) : null;
+            var huntingSetup = node.Gathering?.HuntingSetup;
+            var activity = sources is null && node.Gathering?.Identity is { } identity
+                ? ProductionPlanLabels.Gathering(identity, name, huntingSetup,
+                    id => items?.TryGetObjectById(id, out var item) == true ? item.DisplayName.GetPluralText(1) : null)
+                : null;
             if ((activity ?? node.UntimedAcquisitionSource ?? node.PassiveAcquisitionSource) is { } source)
                 note = note is null ? source : $"{note}  ·  {source}";
             if (note is not null)
-                labels.AddChild(node.ManualCookingSupply ? WrappedText(note) : TruncatedText(note, 12));
-            if (node.ManualCookingSupply && node.RequiredQuantity > node.CookingEquipped)
-                labels.AddChild(WrappedText("Equip and refill manually."));
+                labels.AddChild(node.ManualCookingSupply || node.ManualFishingBait || node.ManualThievingFood ||
+                    huntingSetup is not null && activity is not null ? WrappedText(note) : TruncatedText(note, 12));
             if (node.MiningLogs is { RequiresManualReplenishment: true } logUse)
             {
                 var instruction = logUse.Shortage switch
                 {
-                    > 0 => $"Obtain {logUse.Shortage:N0} more. Equip logs manually to continue.",
-                    null => "Bank stock unavailable. Equip logs manually to continue.",
-                    _ => "Equip logs from the bank manually. Mining pauses when equipped logs run out."
+                    > 0 => $"Obtain {logUse.Shortage:N0} more.",
+                    null => "Bank stock unavailable.",
+                    _ => "Mining pauses when equipped logs run out."
                 };
                 var supplyNote = WrappedText(instruction);
                 if (logUse.NeedsExternalSupply)
@@ -1133,16 +1181,15 @@ internal sealed partial class ProductionPlanView
                         shortageNote.AddThemeColorOverride("font_color", Insufficient);
                         labels.AddChild(shortageNote);
                     }
-                    labels.AddChild(WrappedText(picks.Equipped == 0
-                        ? "Equip Lockpicks to open the chest." : "Equip more Lockpicks as needed."));
+                    if (picks.Equipped == 0) labels.AddChild(WrappedText("Equip Lockpicks to open the chest."));
                 }
-                else
+                else if (picks.NeedsExternalSupply)
                 {
                     var supplyNote = WrappedText(picks.Shortage switch
                     {
-                        > 0 => $"Obtain {picks.Shortage:N0} more. Equip lockpicks manually to continue.",
-                        null => "Bank stock unavailable. Equip lockpicks manually to continue.",
-                        _ => "Equip lockpicks from the bank manually to continue."
+                        > 0 => $"Obtain {picks.Shortage:N0} more.",
+                        null => "Bank stock unavailable.",
+                        _ => ""
                     });
                     if (picks.NeedsExternalSupply)
                         supplyNote.AddThemeColorOverride("font_color", Insufficient);
@@ -1152,13 +1199,6 @@ internal sealed partial class ProductionPlanView
             if (!chestSource && node.SelectedRoute?.Kind != UpgradeRouteKind.Combat)
                 AddRoutePrerequisites(game, upgrade, labels, node);
 
-            var stock = node.AvailableStock;
-            var displayedShortage = node.ShortageQuantity;
-            if (wholeRoute)
-                (stock, displayedShortage) = ProductionPlanLabels.ChecklistAvailability(stock, node.RequiredQuantity);
-            else if (displayedShortage is > 0 && stock is { } partialStock)
-                stock = decimal.Floor(partialStock);
-            var showQuantities = !wholeRoute || node.RequiredQuantity != 0 || node.Ingredients is not { Count: > 0 };
             var chestPicks = chestKey is not null && node.Lockpicks is not null;
             var required = Quantity(node.RequiredQuantity, compact: !wholeRoute);
             var quantities = Text($"{Quantity(stock, compact: !wholeRoute)} / {required}", 13, bold: true);
@@ -1359,6 +1399,12 @@ internal sealed partial class ProductionPlanView
     private void UpdateDamageFooter()
     {
         _damageFooterText.Text = string.Join("\n", _damageSections.Values.Distinct(StringComparer.Ordinal));
+        if (_boldFont is not null && _damageSections.Values.Any(warning =>
+            warning is ProductionPlanLabels.ThievingLethalWarning or AgilityFiniteForecast.LethalWarning))
+            _damageFooterText.AddThemeFontOverride("font", _boldFont);
+        else
+            _damageFooterText.RemoveThemeFontOverride("font");
+        _survivalDisclaimerLabel.Visible = _damageSections.Values.Contains(AgilityDamageWarning);
         _survivalFooter.Visible = _damageSections.Count > 0;
     }
 
@@ -1551,7 +1597,7 @@ internal sealed partial class ProductionPlanView
         heading.AddChild(Text(progress.BankedLevel is { } level ? (Math.Floor(level * 10) / 10).ToString("N1") : "Unavailable", 13, bold: true));
         section.AddChild(heading);
         var bar = ForecastProgressBar(progress.Fraction, new Color(0.77f, 0.64f, 0.32f));
-        bar.TooltipText = "Uses banked materials and eligible crafting from banked ingredients under the selected material budget. The banked route may differ from the fastest route to the target.";
+
         section.AddChild(bar);
         var endpoints = new HBoxContainer();
         var current = Text($"Current level {progress.Current}", 12);
@@ -1565,7 +1611,7 @@ internal sealed partial class ProductionPlanView
 
     private void AddLevelRoute(Game game, IReadOnlyList<ProductionPlanLabels.LevelRouteRow> route,
         string singular = "action", string plural = "actions", bool showBankExclusion = true, bool showMaterials = true,
-        Action<ProductionPlanLabels.LevelRouteRow, VBoxContainer>? addStageDetails = null)
+        Func<ProductionPlanLabels.LevelRouteRow, Action<VBoxContainer>?>? stageDetails = null)
     {
         _breakdown.AddChild(InformationHeading("Suggested Route", null, fontSize: 14, bold: true, parchment: true));
         for (var index = 0; index < route.Count; index++)
@@ -1576,17 +1622,22 @@ internal sealed partial class ProductionPlanView
             var title = stage.Range is null ? stage.Method : $"{stage.Range} · {stage.Method}";
             var summary = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
             summary.AddChild(WrappedText(title));
-            summary.AddChild(Text($"Est. {stage.Actions:N0} {(stage.Actions == 1 ? singular : plural)}", 12));
+            if (stage.Actions != 0 || stage.Method != "Preparation")
+                summary.AddChild(Text($"Est. {stage.Actions:N0} {(stage.Actions == 1 ? singular : plural)}", 12));
             var key = $"level:{index}:{stage.ExpansionId ?? stage.Method}";
-            AddCard(title, key, summary, () => ProductionPlanLabels.ConsolidateLevelMaterials(stage.Materials),
-                duration: stage.Duration, detail: stage.Detail,
-                addDetails: addStageDetails is null ? null : rows => addStageDetails(stage, rows));
+            var addDetails = stageDetails?.Invoke(stage);
+            var hasMaterials = showMaterials && stage.Materials.Count > 0;
+            if (hasMaterials || stage.Duration.HasValue || !string.IsNullOrWhiteSpace(stage.Detail) || addDetails is not null)
+                AddCard(title, key, summary, hasMaterials ? () => ProductionPlanLabels.ConsolidateLevelMaterials(stage.Materials) : () => [],
+                    duration: stage.Duration, detail: stage.Detail, addDetails: addDetails);
+            else
+                _breakdown.AddChild(summary);
         }
-        if (showMaterials)
+        if (showMaterials && route.Any(stage => stage.Materials.Count > 0) &&
+            ProductionPlanLabels.TotalLevelMaterialTree(route) is { Length: > 0 } totalMaterials)
         {
-            if (route.Count > 0)
-                _breakdown.AddChild(MaterialBranchDivider(_breakdown));
-            AddCard("Total Materials", "level:total", null, () => ProductionPlanLabels.TotalLevelMaterialTree(route), wholeRoute: true);
+            _breakdown.AddChild(MaterialBranchDivider(_breakdown));
+            AddCard("Total Materials", "level:total", null, () => totalMaterials, wholeRoute: true);
         }
 
         void AddCard(string title, string key, Control? header, Func<ProductionChainNode[]> materials, bool wholeRoute = false,
@@ -1688,20 +1739,21 @@ internal sealed partial class ProductionPlanView
     private static Texture2D? LoadAvailabilityIcon(string path) => ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
 
     private void AddTimings(ProductionPlanLabels.TimingSummary timing, TimeSpan? production, bool gathering, string? completionTooltip,
-        bool preparationOnly = false, bool huntingPreparation = false)
+        bool preparationOnly = false, bool huntingPreparation = false, string? gatheringPreparation = null)
     {
         var grid = new GridContainer { Columns = 1 };
         grid.AddThemeConstantOverride("h_separation", 6);
         grid.AddThemeConstantOverride("v_separation", 4);
-        var showTotal = huntingPreparation || !preparationOnly && !gathering && (timing.Preparation is not null || timing.Total is not null);
-        if (huntingPreparation)
+        var preparationActivity = huntingPreparation ? "Hunting" : gatheringPreparation;
+        var showTotal = preparationActivity is not null || !preparationOnly && !gathering && (timing.Preparation is not null || timing.Total is not null);
+        if (preparationActivity is not null)
             AddTiming("Preparation", timing.Preparation, useCompletionTooltip: false);
         else if (!gathering && timing.Preparation is { } preparation)
             AddTiming(timing.Partial ? "Known preparation" : "Preparation", preparation);
         if (!preparationOnly)
-            AddTiming(huntingPreparation ? "Hunting" : gathering ? "Est. Completion Time" : "Production", production,
+            AddTiming(preparationActivity ?? (gathering ? "Est. Completion Time" : "Production"), production,
                 !gathering && !showTotal ? ProductionPlanLabels.TooltipParagraphs(completionTooltip, timing.ExclusionNote) : null,
-                useCompletionTooltip: !huntingPreparation);
+                useCompletionTooltip: preparationActivity is null);
         if (showTotal)
             AddTiming(timing.TotalHeading, timing.Total, ProductionPlanLabels.TooltipParagraphs(completionTooltip, timing.TotalTooltip));
         var cardCount = grid.GetChildCount();

@@ -6,7 +6,7 @@ Open the Mastery Guild and select **Plan** beside a supported objective.
 
 ## Mastery Support
 
-MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objectives in its verified Melvor Idle 2 0.11.8-alpha.1 baseline (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
+MasterPlanner V0.4.10 directly supports 1,617 of 3,253 assigned mastery objectives in its verified Melvor Idle 2 0.11.8-alpha.1 baseline (49.71%). The Astrology next-minor-slot timer indirectly supports another 96, bringing combined support to 1,713 (52.66%).
 
 - **Artisan skills:** Cooking, Crafting, Fletching, Smithing, Runecrafting, Beastcrafting and Herblore production objectives, plus Cooking, Smithing, Fletching, Crafting, Runecrafting, Beastcrafting and Herblore skill-level objectives.
 - **Gathering skills:** Woodcutting, Mining, Fishing and Hunting activity objectives. Also supports Woodcutting, Mining and Fishing skill-level objectives, Mining Geode objectives and Woodcutting Stick objectives.
@@ -23,16 +23,17 @@ MasterPlanner V0.4.9 directly supports 1,617 of 3,253 assigned mastery objective
 - Inventory-aware recursive production plans with shared resource and surplus accounting.
 - Estimated completion times, preparation requirements, material shortages and applicable modifier calculations.
 - Four material-budget options: Expected (95%), Conservative (99%), No Preservation, and No Preservation or Doubling.
-- Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including recursive use of banked ingredients before acquiring the remaining shortage. Supported equipped consumables can be forecast through depletion. Shop routes can show GP funding shortages alongside materials.
+- Recipe and acquisition source selection where supported. Automatic recommendations compare eligible ways to obtain missing materials, including recursive use of banked ingredients before acquiring the remaining shortage. Shop routes can show GP funding shortages alongside materials.
 - Future planning for locked activities, with unmet prerequisites clearly displayed.
 - Progression-aware Hunting, Agility, Woodcutting, Firemaking, Fishing, Cooking, Mining and Smithing forecasts. Firemaking, Cooking and Smithing level plans can show how far banked materials will take you. Hunting, Beastcrafting and Herblore level plans also show how far banked supplies can take you. Herblore can estimate Farming preparation for eight ordinary herbs using owned patches, watering and selected compost. Skill-level plans show expandable training stages and a consolidated Total Materials list. Hunting plans cover rare-species and collectable discoveries and can include preparation for traps and bait.
 - Material availability indicators show whether stock covers the displayed requirement without relying on color. Expandable preparation branches show requirements and availability. Firemaking, Cooking and Smithing level plans show actual owned quantities when banked materials are excluded.
 - Verified acquisition sources and drop probabilities for supported rare-item and equipment objectives.
 - Independent planner selections for applicable recipes, activities, traps and bait.
-- Native-styled, draggable, resizable and minimizable planner windows.
+- SMART Window Management provides automatically sized, draggable and resizable planner windows, with retained minimized planners and calculation status feedback. Restoring a minimized planner preserves its previous layout, selections and forecast.
 - Manual refresh and conditional 30-second checks for changes affecting the active plan.
-
-- Cooking production and level plans compare Rabbit Oven Mitts and all six Cooking potions using owned or obtainable supplies, including partial coverage and depletion.
+- Automatic consumable optimization across supported skills, comparing eligible potions, bait, tools, food and other consumables using equipped, banked and obtainable supplies.
+- Preparation-inclusive recommendations account for partial consumable coverage, depletion, compatible combinations and shared supplies across supported acquisition routes.
+- Skill-level forecasts account for qualifying preparation XP and can recommend activity changes as consumables run out.
 - Agility level plans show expandable training stages. Arena Token plans recommend eligible Arenas and show whole-plan ticket budgets.
 - Eligible Hunting dependencies compare trap preparation and hunting time. Complex forecasts reuse calculations to reduce repeated work and memory allocations.
 
@@ -42,7 +43,13 @@ Master Planner estimates completion times. Production material budgets target 95
 
 Combat acquisition, fixed upgrade transactions, manual shop transactions and Ranching are untimed. Farming timing applies to supported Herblore herb preparation. Preparation for shop item costs can still be included. Partial estimates identify known preparation and production time.
 
-Thieving plans can estimate food consumption, but do not guarantee survival. Other plans do not currently estimate food requirements. Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
+Thieving and Agility plans can estimate food consumption and identify applicable lethal-damage risks, but do not guarantee survival.
+
+Consumable and route recommendations compare a bounded selection of supported alternatives. Recommendations are not guaranteed to be globally optimal. Finite consumable coverage, random rewards and preservation can affect actual results. Particularly complex forecasts may take longer to calculate.
+
+Auroras are excluded from automatic consumable optimization. Consumable equipping and replenishment remain manual.
+
+Some modifier interactions and acquisition routes remain unavailable where the necessary mechanics or effective statistics cannot be verified.
 
 Unsupported mastery objectives do not receive Plan buttons. See [Estimation](docs/ESTIMATION.md) for calculation methods and skill-specific limitations.
 
@@ -54,7 +61,7 @@ MasterPlanner reads game data and performs its own calculations. It does not mod
 
 | Component | Verified version |
 |---|---|
-| Melvor Idle 2 | 0.11.9-alpha.1 (0.11.9.0 executable) |
+| Melvor Idle 2 | 0.11.9-alpha.6 |
 | Godot | 4.8 |
 | Melvor Mod Loader | 0.3.2 or later for the current game version |
 | Platform | Windows x64 |
